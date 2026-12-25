@@ -31,13 +31,13 @@ jobs:
         run: cargo fmt --all --check
 
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: cargo test
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
 
       - name: cargo build
-        run: cargo build --workspace
+        run: cargo build --locked --workspace
 
       - name: Open the window (smoke test)
         shell: pwsh
@@ -47,7 +47,7 @@ jobs:
           DISKMATE_EXIT_AFTER_MS: "3000"
           DISKMATE_DATA_DIR: ${{ runner.temp }}\diskmate
         run: |
-          cargo run -p diskmate
+          cargo run --locked -p diskmate
           if ($LASTEXITCODE -ne 0) { throw "diskmate exited with code $LASTEXITCODE" }
           $dir = $env:DISKMATE_DATA_DIR
           if (-not (Test-Path "$dir\config.toml")) { throw "config.toml was not created" }
