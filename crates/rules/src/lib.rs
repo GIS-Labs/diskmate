@@ -1,4 +1,35 @@
-//! Rule engine: loads TOML rules, expands paths, checks detection conditions and matches scan results.
+//! Rule engine: loads TOML rules, expands paths, checks detection conditions
+//! and matches scan results.
 //!
-//! Placeholder created by the M0 project skeleton; the implementation lands
-//! in a later milestone.
+//! The flow is:
+//!
+//! 1. [`load_dir`] (or [`parse_rule`]) reads rule files into a [`RuleSet`].
+//!    Broken files are reported as [`RuleError`]s and skipped; they never
+//!    panic.
+//! 2. [`RuleSet::resolve`] expands environment variables and wildcards,
+//!    checks each rule's detection conditions and finds the paths that
+//!    actually exist. Rules whose conditions fail are dropped.
+//! 3. [`Resolved::evaluate`] looks up the size of every matched path in the
+//!    scan results and works out how much space each rule can free.
+//!
+//! Forbidden rules (`risk = "forbidden"`) take priority over everything else:
+//! any matched path that is, contains or sits inside a forbidden path is
+//! marked as blocked, still shows its size, but never counts as reclaimable.
+//! Callers that execute actions should also check
+//! [`Resolved::forbidden_by`] right before touching a path.
+//!
+//! The rule file format is documented in `docs/rules.md`.
+
+mod detect;
+mod engine;
+mod error;
+mod load;
+mod model;
+mod pattern;
+
+pub use detect::{Environment, RegistryKey, RegistryRoot, SystemEnvironment};
+pub use engine::{PathMatch, Resolved, ResolvedRule, RuleMatch, SizeIndex, Usage};
+pub use error::RuleError;
+pub use load::{load_dir, load_file, parse_rule, LoadReport};
+pub use model::{Action, Detect, Lang, LocalizedText, Risk, Rule, RuleSet};
+pub use pattern::PathPattern;
