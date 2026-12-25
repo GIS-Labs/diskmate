@@ -1,0 +1,13 @@
+[package]
+name = "diskmate-rules"
+description = "Rule engine: loads TOML rules, expands paths, checks detection conditions and matches scan results."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
