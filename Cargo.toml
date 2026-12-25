@@ -33,7 +33,8 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `deny` rather than `forbid`: Slint-generated code needs a local `allow`.
+unsafe_code = "deny"
 
 [profile.release]
 lto = "thin"
