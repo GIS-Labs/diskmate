@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = [
+    "app",
+    "crates/actions",
+    "crates/journal",
+    "crates/rules",
+    "crates/scan",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/GIS-Labs/diskmate"
+publish = false
+
+[workspace.dependencies]
+diskmate-actions = { path = "crates/actions" }
+diskmate-journal = { path = "crates/journal" }
+diskmate-rules = { path = "crates/rules" }
+diskmate-scan = { path = "crates/scan" }
+
+anyhow = "1"
+dirs = "6"
+serde = { version = "1", features = ["derive"] }
+slint = "1"
+slint-build = "1"
+tempfile = "3"
+toml = "0.8"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[workspace.lints.rust]
+# `deny` rather than `forbid`: Slint-generated code needs a local `allow`.
+unsafe_code = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

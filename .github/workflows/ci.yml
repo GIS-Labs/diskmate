@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  check:
+    name: fmt / clippy / test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo fmt
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --locked --workspace
+
+      - name: cargo build
+        run: cargo build --locked --workspace
+
+      - name: Open the window (smoke test)
+        shell: pwsh
+        env:
+          # The runner has no OpenGL driver; use Slint's software renderer.
+          SLINT_BACKEND: winit-software
+          DISKMATE_EXIT_AFTER_MS: "3000"
+          DISKMATE_DATA_DIR: ${{ runner.temp }}\diskmate
+        run: |
+          cargo run --locked -p diskmate
+          if ($LASTEXITCODE -ne 0) { throw "diskmate exited with code $LASTEXITCODE" }
+          $dir = $env:DISKMATE_DATA_DIR
+          if (-not (Test-Path "$dir\config.toml")) { throw "config.toml was not created" }
+          $logs = Get-ChildItem "$dir\logs" -Filter "diskmate*.log"
+          if (-not $logs) { throw "no log file was written" }
+          Get-Content "$dir\config.toml"
+          Get-Content $logs[0].FullName
