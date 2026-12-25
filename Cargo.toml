@@ -23,6 +23,7 @@ diskmate-scan = { path = "crates/scan" }
 
 anyhow = "1"
 dirs = "6"
+jwalk = "0.9"
 serde = { version = "1", features = ["derive"] }
 slint = "1"
 slint-build = "1"
@@ -31,6 +32,7 @@ toml = "0.8"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+windows-sys = "0.61"
 
 [workspace.lints.rust]
 # `deny` rather than `forbid`: Slint-generated code needs a local `allow`.

@@ -1,0 +1,285 @@
+//! Scans directory trees built in a temporary directory.
+
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+use diskmate_scan::{scan, CancelToken, ScanError, ScanOptions, Usage};
+
+fn write(path: &Path, len: usize) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, vec![b'x'; len]).unwrap();
+}
+
+/// root/
+///   a.bin            100
+///   docs/
+///     b.bin         2000
+///     deep/
+///       c.bin       5000
+///       d.bin          0
+///   empty/
+///   media/
+///     e.bin        70000
+fn build(root: &Path) {
+    write(&root.join("a.bin"), 100);
+    write(&root.join("docs/b.bin"), 2000);
+    write(&root.join("docs/deep/c.bin"), 5000);
+    write(&root.join("docs/deep/d.bin"), 0);
+    fs::create_dir_all(root.join("empty")).unwrap();
+    write(&root.join("media/e.bin"), 70000);
+}
+
+fn total(output: &diskmate_scan::ScanOutput, path: &Path) -> Usage {
+    let id = output.tree.find(path).expect("directory in tree");
+    output.tree.node(id).total
+}
+
+#[test]
+fn aggregates_sizes_per_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    build(root);
+
+    let output = scan(&ScanOptions::new(root), &CancelToken::new(), |_| {}).unwrap();
+    let tree = &output.tree;
+
+    assert_eq!(tree.len(), 5, "root, docs, deep, empty, media");
+    assert!(output.skipped.is_empty(), "{:?}", output.skipped);
+
+    let all = tree.node(tree.root()).total;
+    assert_eq!(all.files, 5);
+    assert_eq!(all.logical, 100 + 2000 + 5000 + 70000);
+    assert_eq!(tree.node(tree.root()).own.logical, 100);
+
+    let docs = total(&output, &root.join("docs"));
+    assert_eq!((docs.files, docs.logical), (3, 7000));
+    let deep = total(&output, &root.join("docs").join("deep"));
+    assert_eq!((deep.files, deep.logical), (2, 5000));
+    let empty = total(&output, &root.join("empty"));
+    assert_eq!(empty, Usage::default());
+    let media = total(&output, &root.join("media"));
+    assert_eq!((media.files, media.logical), (1, 70000));
+
+    // On-disk size is at least the data size for non-empty files and is
+    // aggregated the same way.
+    assert!(media.allocated >= 70000);
+    assert!(all.allocated >= media.allocated + docs.allocated);
+    assert_eq!(
+        all.allocated,
+        tree.node(tree.root()).own.allocated + docs.allocated + empty.allocated + media.allocated
+    );
+}
+
+#[test]
+fn tree_paths_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    build(root);
+
+    let output = scan(&ScanOptions::new(root), &CancelToken::new(), |_| {}).unwrap();
+    let deep = root.join("docs").join("deep");
+    let id = output.tree.find(&deep).unwrap();
+    assert_eq!(output.tree.path(id), deep);
+    assert_eq!(output.tree.find(&root.join("missing")), None);
+    assert_eq!(output.tree.find(Path::new("/elsewhere")), None);
+}
+
+#[test]
+fn counts_hidden_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(&root.join(".hidden/file.bin"), 300);
+    write(&root.join(".dotfile"), 40);
+
+    let output = scan(&ScanOptions::new(root), &CancelToken::new(), |_| {}).unwrap();
+    let all = output.tree.node(output.tree.root()).total;
+    assert_eq!((all.files, all.logical), (2, 340));
+}
+
+#[test]
+fn excluded_directories_are_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    build(root);
+
+    let mut options = ScanOptions::new(root);
+    options.exclude_dirs = vec![root.join("media")];
+    let output = scan(&options, &CancelToken::new(), |_| {}).unwrap();
+
+    assert_eq!(output.tree.find(&root.join("media")), None);
+    let all = output.tree.node(output.tree.root()).total;
+    assert_eq!((all.files, all.logical), (4, 7100));
+}
+
+#[test]
+fn reports_progress_and_finishes_with_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    build(root);
+
+    let mut options = ScanOptions::new(root);
+    options.progress_interval = Duration::ZERO;
+    let mut reports = Vec::new();
+    scan(&options, &CancelToken::new(), |p| reports.push(p.clone())).unwrap();
+
+    assert!(reports.len() > 1);
+    let last = reports.last().unwrap();
+    assert_eq!(last.files, 5);
+    assert_eq!(last.dirs, 5);
+    assert_eq!(last.logical, 77100);
+    assert!(last.current_dir.starts_with(root));
+    assert!(reports.windows(2).all(|w| w[0].files <= w[1].files));
+}
+
+#[test]
+fn cancelled_scan_returns_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    build(root);
+
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let result = scan(&ScanOptions::new(root), &cancel, |_| {});
+    assert!(matches!(result, Err(ScanError::Cancelled)));
+}
+
+#[test]
+fn cancelling_from_progress_callback_stops_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for i in 0..50 {
+        write(&root.join(format!("d{i}/f.bin")), 10);
+    }
+
+    let mut options = ScanOptions::new(root);
+    options.progress_interval = Duration::ZERO;
+    let cancel = CancelToken::new();
+    let token = cancel.clone();
+    let mut calls = 0;
+    let result = scan(&options, &cancel, |_| {
+        calls += 1;
+        token.cancel();
+    });
+    assert!(matches!(result, Err(ScanError::Cancelled)));
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn missing_root_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let result = scan(
+        &ScanOptions::new(dir.path().join("nope")),
+        &CancelToken::new(),
+        |_| {},
+    );
+    assert!(matches!(result, Err(ScanError::Root { .. })));
+}
+
+#[test]
+fn file_root_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt");
+    write(&file, 1);
+    let result = scan(&ScanOptions::new(&file), &CancelToken::new(), |_| {});
+    assert!(matches!(result, Err(ScanError::NotADirectory(_))));
+}
+
+/// A junction (Windows) or symlink (Unix) to a directory must not be walked,
+/// otherwise its target would be counted twice.
+#[test]
+fn does_not_follow_directory_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(&root.join("real/big.bin"), 9000);
+    let link = root.join("link");
+    if !make_dir_link(&root.join("real"), &link) {
+        eprintln!("skipping: cannot create a directory link here");
+        return;
+    }
+    assert!(link.join("big.bin").exists());
+
+    let output = scan(&ScanOptions::new(root), &CancelToken::new(), |_| {}).unwrap();
+    let all = output.tree.node(output.tree.root()).total;
+    assert_eq!((all.files, all.logical), (1, 9000));
+    assert_eq!(output.tree.find(&link), None);
+}
+
+#[cfg(windows)]
+fn make_dir_link(target: &Path, link: &Path) -> bool {
+    // Junctions need no special privilege, unlike symlinks.
+    std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(unix)]
+fn make_dir_link(target: &Path, link: &Path) -> bool {
+    std::os::unix::fs::symlink(target, link).is_ok()
+}
+
+/// Directories that cannot be read are recorded and the scan carries on.
+#[cfg(unix)]
+#[test]
+fn unreadable_directory_is_skipped() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(&root.join("ok/a.bin"), 10);
+    write(&root.join("locked/b.bin"), 20);
+    let locked = root.join("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&locked).is_ok() {
+        // Running as root: permissions are not enforced.
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+
+    let output = scan(&ScanOptions::new(root), &CancelToken::new(), |_| {}).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(output.skipped.len(), 1, "{:?}", output.skipped);
+    assert_eq!(output.skipped[0].path, locked);
+    let all = output.tree.node(output.tree.root()).total;
+    assert_eq!((all.files, all.logical), (1, 10));
+    assert!(output.tree.find(&locked).is_some());
+}
+
+/// Directories that cannot be read are recorded and the scan carries on.
+#[cfg(windows)]
+#[test]
+fn unreadable_directory_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(&root.join("ok/a.bin"), 10);
+    write(&root.join("locked/b.bin"), 20);
+    let locked = root.join("locked");
+    let user = std::env::var("USERNAME").unwrap();
+    let denied = std::process::Command::new("icacls")
+        .arg(&locked)
+        .args(["/deny", &format!("{user}:(RD)")])
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false);
+    if !denied || fs::read_dir(&locked).is_ok() {
+        eprintln!("skipping: cannot deny read access here");
+        return;
+    }
+
+    let output = scan(&ScanOptions::new(root), &CancelToken::new(), |_| {});
+    let _ = std::process::Command::new("icacls")
+        .arg(&locked)
+        .args(["/remove:d", &user])
+        .output();
+    let output = output.unwrap();
+
+    assert_eq!(output.skipped.len(), 1, "{:?}", output.skipped);
+    assert_eq!(output.skipped[0].path, locked);
+    let all = output.tree.node(output.tree.root()).total;
+    assert_eq!((all.files, all.logical), (1, 10));
+}
