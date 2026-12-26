@@ -1,0 +1,198 @@
+# Chinese (Simplified) translation of the diskmate interface.
+# Source strings are the @tr() texts in app/ui/app-window.slint.
+msgid ""
+msgstr ""
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "About"
+msgstr "关于"
+
+msgid "Action: compact the virtual disk (needs administrator rights; close Docker Desktop or WSL first)."
+msgstr "动作：压缩虚拟磁盘（需要管理员权限；请先退出 Docker Desktop 或关闭 WSL）。"
+
+msgid "Action: move the ticked folders to another drive and leave a link in the old place."
+msgstr "动作：把勾选的文件夹迁移到其他盘，原位置留下目录链接。"
+
+msgid "Action: move the ticked items to the Recycle Bin (they can be restored)."
+msgstr "动作：把勾选的项目移到回收站（可以还原）。"
+
+msgid "Action: run a command that cleans everything listed below."
+msgstr "动作：运行命令，清理下面列出的全部内容。"
+
+msgid "An open-source tool that explains what is using space on your Windows C: drive and helps you clean it up safely."
+msgstr "开源的 Windows C 盘清理工具：说明每项占用是什么、能不能删，帮你安全地清理。"
+
+msgid "Back and scan again"
+msgstr "返回并重新扫描"
+
+msgid "Back"
+msgstr "返回"
+
+msgid "Better moved to another drive"
+msgstr "建议迁移"
+
+msgid "Caches and temporary files that are rebuilt when needed."
+msgstr "缓存和临时文件，需要时会自动重新生成。"
+
+msgid "Can be cleaned, but look at the details first."
+msgstr "可以清理，但请先看看详情再决定。"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Change in free space on C:"
+msgstr "C 盘可用空间变化"
+
+msgid "Checking which rules apply to this computer…"
+msgstr "正在检查哪些规则适用于这台电脑…"
+
+msgid "Clean selected safe items ({})"
+msgstr "一键清理（已选 {}）"
+
+msgid "Cleaning…"
+msgstr "正在清理…"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Done"
+msgstr "完成"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Files moved to the Recycle Bin still take space on C: until the Recycle Bin is emptied."
+msgstr "移到回收站的文件在清空回收站之前仍占用 C 盘空间。"
+
+msgid "Finished"
+msgstr "已完成"
+
+msgid "For example D:\\diskmate-migrated"
+msgstr "例如 D:\\diskmate-migrated"
+
+msgid "Free space on C: {}"
+msgstr "C 盘剩余空间：{}"
+
+msgid "Free space on C:"
+msgstr "C 盘剩余空间"
+
+msgid "Freed by the actions"
+msgstr "本次处理的空间"
+
+msgid "History and undo"
+msgstr "查看记录和撤销"
+
+msgid "Items (chosen: {})"
+msgstr "项目（已选 {}）"
+
+msgid "Licensed under MIT or Apache-2.0. Source code: https://github.com/GIS-Labs/diskmate"
+msgstr "按 MIT 或 Apache-2.0 协议开源。源代码：https://github.com/GIS-Labs/diskmate"
+
+msgid "Move to:"
+msgstr "迁移到："
+
+msgid "Needs your decision"
+msgstr "需要确认"
+
+msgid "No automatic action. Follow the explanation above."
+msgstr "没有自动操作，请按上面的说明手动处理。"
+
+msgid "Nothing to clean was found."
+msgstr "没有发现可以清理的内容。"
+
+msgid "Open log folder"
+msgstr "打开日志文件夹"
+
+msgid "Partly done"
+msgstr "部分完成"
+
+msgid "Paths"
+msgstr "路径"
+
+msgid "Protected"
+msgstr "受保护"
+
+msgid "Restart as administrator"
+msgstr "以管理员身份重启"
+
+msgid "Run this item"
+msgstr "执行这一项"
+
+msgid "Running"
+msgstr "进行中"
+
+msgid "Safe to clean"
+msgstr "可放心清理"
+
+msgid "Scan again"
+msgstr "重新扫描"
+
+msgid "See what is filling up your C: drive"
+msgstr "看看 C 盘被什么占满了"
+
+msgid "Space found that can be freed: {}"
+msgstr "已发现可释放的空间：{}"
+
+msgid "Space that can be freed"
+msgstr "预计可释放"
+
+msgid "Start cleaning?"
+msgstr "开始清理？"
+
+msgid "Start scan"
+msgstr "开始扫描"
+
+msgid "Start"
+msgstr "开始"
+
+msgid "Waiting"
+msgstr "等待"
+
+msgid "Your own data. Move it to another drive; a link keeps the old path working."
+msgstr "你自己的数据。建议迁移到其他盘，原路径通过目录链接继续可用。"
+
+msgid "diskmate explains each item, tells you whether it is safe to remove, and moves deleted files to the Recycle Bin."
+msgstr "diskmate 会说明每一项是什么、能不能删，删除的文件会先移到回收站。"
+
+msgid "diskmate is built with Slint, a toolkit for native user interfaces."
+msgstr "diskmate 的界面使用 Slint 构建。"
+
+msgid "History"
+msgstr "操作记录"
+
+msgid "Items moved to the Recycle Bin and migrated folders can be undone. Commands and compacted disks cannot."
+msgstr "移到回收站的项目和迁移过的文件夹可以撤销；运行的命令和压缩虚拟磁盘不能撤销。"
+
+msgid "Nothing has been done yet."
+msgstr "还没有任何操作。"
+
+msgid "Moved to the Recycle Bin"
+msgstr "移到回收站"
+
+msgid "Deleted permanently"
+msgstr "彻底删除"
+
+msgid "Ran a command"
+msgstr "运行命令"
+
+msgid "Migrated"
+msgstr "迁移"
+
+msgid "Compacted a virtual disk"
+msgstr "压缩虚拟磁盘"
+
+msgid "Undone"
+msgstr "已撤销"
+
+msgid "Interrupted"
+msgstr "未完成"
+
+msgid "Undo"
+msgstr "撤销"
+
+msgid "Refresh"
+msgstr "刷新"

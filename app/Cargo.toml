@@ -9,9 +9,14 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+diskmate-actions.workspace = true
+diskmate-journal.workspace = true
+diskmate-rules.workspace = true
+diskmate-scan.workspace = true
 dirs.workspace = true
 serde.workspace = true
 slint.workspace = true
+sys-locale.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
