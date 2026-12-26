@@ -104,6 +104,13 @@ fn recycle_then_undo_restores_the_files() {
     assert_eq!(entry.details.freed, 610);
     assert!(entry.can_undo());
 
+    // Shown when the test fails: how the recycle bin spells the paths.
+    for item in trash::os_limited::list().unwrap_or_default() {
+        if item.name.to_string_lossy().starts_with(&name) {
+            eprintln!("recycle bin: {}", item.original_path().display());
+        }
+    }
+    eprintln!("recorded: {:?}", entry.details.recycled);
     let undone = journal.undo(&id, &guard).unwrap();
     purge_recycle_bin(&name);
     assert_eq!(undone.undo_error, None);

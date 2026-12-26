@@ -53,25 +53,26 @@ pub fn restore_recycled(
     }
     let from = unix_secs(deleted_from) - WINDOW_SLACK_SECS;
     let until = unix_secs(deleted_until) + WINDOW_SLACK_SECS;
-    let mut pool: Vec<trash::TrashItem> = list_recycle_bin()?
+    let mut pool: Vec<(PathBuf, trash::TrashItem)> = list_recycle_bin()?
         .into_iter()
         .filter(|item| (from..=until).contains(&item.time_deleted))
+        .map(|item| (comparable(&item.original_path()), item))
         .collect();
 
     let mut report = RestoreReport::default();
     for path in paths {
-        let wanted = lower(path);
+        let wanted = comparable(path);
         let best = pool
             .iter()
             .enumerate()
-            .filter(|(_, item)| lower(&item.original_path()) == wanted)
-            .max_by_key(|(_, item)| item.time_deleted)
+            .filter(|(_, (original, _))| *original == wanted)
+            .max_by_key(|(_, (_, item))| item.time_deleted)
             .map(|(i, _)| i);
         let Some(index) = best else {
             report.not_found.push(path.clone());
             continue;
         };
-        let item = pool.swap_remove(index);
+        let (_, item) = pool.swap_remove(index);
         if path.symlink_metadata().is_ok() {
             report.occupied.push(path.clone());
             continue;
@@ -89,6 +90,36 @@ pub fn restore_recycled(
         }
     }
     Ok(report)
+}
+
+/// A form of `path` that compares equal for every spelling of the same
+/// location: the longest existing ancestor is resolved to its full long
+/// name (so `C:\Users\RUNNER~1\...` and `C:\Users\runneradmin\...` match),
+/// the rest is appended, and the result is lower-cased. The recycle bin
+/// stores long names, while recorded paths may come in short form, e.g.
+/// from `%TEMP%`.
+fn comparable(path: &Path) -> PathBuf {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    let resolved = loop {
+        if let Ok(full) = fs::canonicalize(existing) {
+            break Some(strip_verbatim(&full));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name);
+                existing = parent;
+            }
+            _ => break None,
+        }
+    };
+    let Some(mut full) = resolved else {
+        return lower(path);
+    };
+    for name in rest.iter().rev() {
+        full.push(name);
+    }
+    lower(&full)
 }
 
 fn unix_secs(time: SystemTime) -> i64 {
@@ -295,6 +326,65 @@ mod tests {
             strip_verbatim(Path::new(r"\\?\UNC\srv\share")),
             PathBuf::from(r"\\?\UNC\srv\share")
         );
+    }
+
+    #[test]
+    fn short_and_long_names_compare_equal() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = dir.path().join("a rather long folder name");
+        fs::create_dir(&long).unwrap();
+        let gone = long.join("deleted item");
+        assert_eq!(
+            comparable(&gone),
+            comparable(&PathBuf::from(gone.to_string_lossy().to_uppercase()))
+        );
+        // Only on volumes that keep 8.3 names (CI's temp folder does).
+        if let Some(short) = crate::sys::short_path(&long).filter(|s| *s != long) {
+            assert_eq!(comparable(&short.join("deleted item")), comparable(&gone));
+        }
+    }
+
+    /// Recycles a file through the short (8.3) form of its folder and
+    /// restores it through the same path.
+    #[cfg(windows)]
+    #[test]
+    fn restores_items_recycled_through_a_short_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = dir.path().join("a rather long folder name");
+        fs::create_dir(&long).unwrap();
+        let Some(short) = crate::sys::short_path(&long).filter(|s| *s != long) else {
+            return; // the volume keeps no short names
+        };
+        let name = format!("dmr-short-{}", std::process::id());
+        let file = short.join(&name);
+        fs::write(&file, b"short").unwrap();
+        let from = SystemTime::now();
+        trash::delete(&file).unwrap();
+        let until = SystemTime::now();
+
+        let report = restore_recycled(
+            std::slice::from_ref(&file),
+            from,
+            until,
+            &crate::NoForbiddenRules,
+        )
+        .unwrap();
+        // Clean up whatever is left, whatever the outcome.
+        let left: Vec<_> = trash::os_limited::list()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| i.name.to_string_lossy().starts_with(&name))
+            .collect();
+        let originals: Vec<_> = left.iter().map(|i| i.original_path()).collect();
+        if !left.is_empty() {
+            let _ = trash::os_limited::purge_all(left);
+        }
+        assert!(
+            report.complete(),
+            "{report:?}; recycle bin has {originals:?} for {}",
+            file.display()
+        );
+        assert_eq!(fs::read(long.join(&name)).unwrap(), b"short");
     }
 
     #[test]
