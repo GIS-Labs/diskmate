@@ -1,0 +1,19 @@
+[rule]
+id = "error-reports"
+group = "system"
+risk = "safe"
+action = { type = "delete" }
+paths = [
+    "%LOCALAPPDATA%/Microsoft/Windows/WER/ReportArchive/*",
+    "%LOCALAPPDATA%/Microsoft/Windows/WER/ReportQueue/*",
+    "%PROGRAMDATA%/Microsoft/Windows/WER/ReportArchive/*",
+    "%PROGRAMDATA%/Microsoft/Windows/WER/ReportQueue/*",
+]
+
+[rule.name]
+zh = "Windows 错误报告"
+en = "Windows error reports"
+
+[rule.explain]
+zh = "Windows 错误报告（WER）收集的问题报告，已经发送或排队等待发送给微软。删除后不影响使用，只是「可靠性监视器」里看不到这些报告的详情。ProgramData 下的需要管理员权限。默认移到回收站，可以还原。"
+en = "Problem reports collected by Windows Error Reporting (WER), sent or waiting to be sent to Microsoft. Removing them affects nothing except that Reliability Monitor loses the report details. Those under ProgramData need administrator rights. They go to the Recycle Bin by default and can be restored."

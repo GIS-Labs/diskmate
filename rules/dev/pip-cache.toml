@@ -1,0 +1,15 @@
+[rule]
+id = "pip-cache"
+group = "dev"
+risk = "safe"
+action = { type = "delete" }
+paths = ["%LOCALAPPDATA%/pip/Cache"]
+detect = { path = "%LOCALAPPDATA%/pip/Cache" }
+
+[rule.name]
+zh = "pip 缓存"
+en = "pip cache"
+
+[rule.explain]
+zh = "Python 的 pip 下载和编译过的包副本。删除后需要时会重新下载，已经装好的包不受影响。默认移到回收站，可以还原。"
+en = "Copies of packages pip (Python) has downloaded and built. They are downloaded again when needed; installed packages are not affected. They go to the Recycle Bin by default and can be restored."

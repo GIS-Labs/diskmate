@@ -1,0 +1,19 @@
+[rule]
+id = "crash-dumps"
+group = "system"
+risk = "safe"
+action = { type = "delete" }
+paths = [
+    "%LOCALAPPDATA%/CrashDumps/*",
+    "%WINDIR%/MEMORY.DMP",
+    "%WINDIR%/Minidump/*",
+    "%WINDIR%/LiveKernelReports/*",
+]
+
+[rule.name]
+zh = "崩溃转储"
+en = "Crash dumps"
+
+[rule.explain]
+zh = "程序或系统崩溃时保存的内存快照，只在排查崩溃原因时有用，单个可能有好几 GB。删除后不影响使用，只是没法再分析那次崩溃。Windows 目录下的需要管理员权限。默认移到回收站，可以还原。"
+en = "Memory snapshots saved when a program or Windows crashed. Only useful for investigating that crash; a single one can be several GB. Removing them affects nothing else. Those in the Windows folder need administrator rights. They go to the Recycle Bin by default and can be restored."

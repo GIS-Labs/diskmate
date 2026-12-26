@@ -106,7 +106,9 @@ Use `%TEMP%/*` to mean "everything inside the folder" and `%TEMP%` to mean
 "the folder itself". Only paths that exist are matched. When one matched
 path lies inside another of the same rule, only the outer one is kept, so
 nothing is counted twice. `**` walks the whole tree below it, so keep it
-under a narrow starting directory.
+under a narrow starting directory. The walk below `**` does not look inside
+a folder that already matched (so `**/node_modules` never enters a
+`node_modules` folder) and does not follow directory links or junctions.
 
 ### `detect`
 
@@ -166,3 +168,24 @@ reported with the file name and skipped; the remaining rules still load:
   type, ...): the message names the rule and the field.
 - Two files using the same `id`: the second is skipped, and the message
   names both files.
+
+## Bundled rules
+
+The rules shipped with diskmate are in `rules/`, one folder per group
+(`system`, `browser`, `chat`, `personal`, `dev`) plus `forbidden/` for the
+protected paths. A test loads them all and fails on any error:
+
+```powershell
+cargo test -p diskmate-rules --test bundled_rules
+```
+
+To see what each rule matches on your machine (and check that no rule
+reaches a forbidden path), run the ignored test by hand:
+
+```powershell
+cargo test -p diskmate-rules --test bundled_rules -- --ignored --nocapture
+```
+
+When adding a rule, run it on a real machine first and make the explanation
+say what the item is, what happens if it is removed, and whether it can be
+recovered.

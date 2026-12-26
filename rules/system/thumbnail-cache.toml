@@ -1,0 +1,17 @@
+[rule]
+id = "thumbnail-cache"
+group = "system"
+risk = "safe"
+action = { type = "delete" }
+paths = [
+    "%LOCALAPPDATA%/Microsoft/Windows/Explorer/thumbcache_*.db",
+    "%LOCALAPPDATA%/Microsoft/Windows/Explorer/iconcache_*.db",
+]
+
+[rule.name]
+zh = "缩略图缓存"
+en = "Thumbnail cache"
+
+[rule.explain]
+zh = "资源管理器为图片、视频和图标生成的缩略图。删除后再打开文件夹时会重新生成，第一次会稍慢。资源管理器正在使用的文件会被跳过，重启后再清理能释放更多。默认移到回收站，可以还原。"
+en = "Thumbnails File Explorer makes for pictures, videos and icons. They are rebuilt the next time you open a folder, a little slower the first time. Files Explorer is using are skipped; cleaning right after a restart frees more. They go to the Recycle Bin by default and can be restored."

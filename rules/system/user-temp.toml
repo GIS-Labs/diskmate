@@ -1,0 +1,14 @@
+[rule]
+id = "user-temp"
+group = "system"
+risk = "safe"
+action = { type = "delete" }
+paths = ["%TEMP%/*"]
+
+[rule.name]
+zh = "用户临时文件"
+en = "User temporary files"
+
+[rule.explain]
+zh = "程序运行时留在你的临时文件夹（%TEMP%）里的文件：解压的安装包、日志、缓存等。删除后程序需要时会重新生成；正在使用的文件会被跳过。默认移到回收站，可以还原。"
+en = "Files that programs leave in your temporary folder (%TEMP%): unpacked installers, logs, caches. Programs recreate them when needed; files in use are skipped. They go to the Recycle Bin by default and can be restored."

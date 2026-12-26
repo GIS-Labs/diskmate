@@ -1,0 +1,14 @@
+[rule]
+id = "windows-old"
+group = "system"
+risk = "confirm"
+action = { type = "delete" }
+paths = ["%SYSTEMDRIVE%/Windows.old"]
+
+[rule.name]
+zh = "旧版 Windows（Windows.old）"
+en = "Previous Windows installation (Windows.old)"
+
+[rule.explain]
+zh = "升级或重装 Windows 后留下的旧系统，通常有 10–30 GB，系统一般会在 10 天左右后自动删除。删除后不能再回退到之前的版本，也找不回旧系统里的个人文件，删前请确认没有要拿的东西。需要管理员权限。体积太大通常进不了回收站，删除后无法恢复。"
+en = "The old system left behind after upgrading or reinstalling Windows, usually 10-30 GB; Windows normally removes it by itself after about 10 days. Once deleted you cannot roll back to the previous version or recover personal files from it, so check for anything you still need. Needs administrator rights. It is usually too large for the Recycle Bin and cannot be recovered."

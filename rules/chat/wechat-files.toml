@@ -1,0 +1,15 @@
+[rule]
+id = "wechat-files"
+group = "chat"
+risk = "migrate"
+action = { type = "migrate" }
+paths = ["%USERPROFILE%/Documents/WeChat Files"]
+detect = { path = "%USERPROFILE%/Documents/WeChat Files" }
+
+[rule.name]
+zh = "微信聊天文件（旧版 3.x）"
+en = "WeChat files (version 3.x)"
+
+[rule.explain]
+zh = "旧版微信（3.x）保存的聊天记录、图片、视频和收发的文件，用久了常有几十 GB。不要直接删除，否则聊天记录和文件会丢失。建议迁移到其他盘：可以在微信「设置 → 文件管理」里更改位置，或由 diskmate 迁移并在原处留下目录链接。迁移前请先退出微信。迁移可以撤销。"
+en = "Chat history, pictures, videos and files sent or received in WeChat 3.x; often tens of GB after a while. Do not delete it, or the history and files are lost. Move it to another drive instead: change the location in WeChat Settings > Manage Files, or let diskmate move it and leave a directory link behind. Quit WeChat first. The move can be undone."

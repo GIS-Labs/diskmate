@@ -1,6 +1,6 @@
 //! Path patterns: `%VAR%` expansion and wildcards.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use glob::MatchOptions;
 
@@ -122,23 +122,101 @@ impl PathPattern {
 
     /// Expands the pattern and returns the paths that exist right now,
     /// sorted. Wildcards are matched case-insensitively.
+    ///
+    /// Below a `**`, the walk does not look inside a directory that already
+    /// matched and does not follow directory links. Matches nested inside
+    /// another match are dropped by the engine anyway, so this only saves
+    /// time: `%USERPROFILE%/source/**/node_modules` never walks into a
+    /// `node_modules` folder.
     pub fn resolve(&self, env: &dyn Environment) -> Vec<PathBuf> {
         let Some(pattern) = self.expand(env) else {
             return Vec::new();
         };
-        let options = MatchOptions {
-            case_sensitive: false,
-            require_literal_separator: true,
-            require_literal_leading_dot: false,
+        let mut found = match pattern.split_once("/**/") {
+            None if !pattern.ends_with("/**") => glob_paths(&pattern),
+            split => {
+                let (base, rest) = split.unwrap_or((&pattern[..pattern.len() - 3], ""));
+                let mut comps = vec!["**"];
+                comps.extend(rest.split('/').filter(|c| !c.is_empty()));
+                // `C:` alone means the current directory on drive C:.
+                let base = if base.ends_with(':') {
+                    format!("{base}/")
+                } else {
+                    base.to_string()
+                };
+                let mut found = Vec::new();
+                for dir in glob_paths(&base) {
+                    if dir.is_dir() {
+                        walk(&dir, &comps, &mut found);
+                    }
+                }
+                found
+            }
         };
-        let Ok(paths) = glob::glob_with(&pattern, options) else {
-            return Vec::new();
-        };
-        let mut found: Vec<PathBuf> = paths.filter_map(Result::ok).collect();
         found.sort();
         found.dedup();
         found
     }
+}
+
+const MATCH_OPTIONS: MatchOptions = MatchOptions {
+    case_sensitive: false,
+    require_literal_separator: true,
+    require_literal_leading_dot: false,
+};
+
+/// Paths matching a glob pattern that exist right now.
+fn glob_paths(pattern: &str) -> Vec<PathBuf> {
+    match glob::glob_with(pattern, MATCH_OPTIONS) {
+        Ok(paths) => paths.filter_map(Result::ok).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Matches the pattern components `comps` below `dir`, adding matches to
+/// `found`. `**` matches zero or more directories. Never looks inside a
+/// directory that is already in `found` and never follows directory links.
+fn walk(dir: &Path, comps: &[&str], found: &mut Vec<PathBuf>) {
+    let Some((first, rest)) = comps.split_first() else {
+        found.push(dir.to_path_buf());
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        if *first == "**" {
+            walk(dir, rest, found);
+        }
+        return;
+    };
+    let entries: Vec<_> = entries.filter_map(Result::ok).collect();
+    if *first == "**" {
+        walk(dir, rest, found);
+        for entry in &entries {
+            let child = entry.path();
+            if is_real_dir(entry) && !found.iter().any(|m| child.starts_with(m)) {
+                walk(&child, comps, found);
+            }
+        }
+        return;
+    }
+    let Ok(pattern) = glob::Pattern::new(first) else {
+        return;
+    };
+    for entry in &entries {
+        let name = entry.file_name();
+        if !pattern.matches_with(&name.to_string_lossy(), MATCH_OPTIONS) {
+            continue;
+        }
+        if rest.is_empty() {
+            found.push(entry.path());
+        } else if is_real_dir(entry) {
+            walk(&entry.path(), rest, found);
+        }
+    }
+}
+
+/// A directory that is not a symbolic link or junction.
+fn is_real_dir(entry: &std::fs::DirEntry) -> bool {
+    entry.file_type().is_ok_and(|t| t.is_dir())
 }
 
 impl std::fmt::Display for PathPattern {
@@ -270,6 +348,53 @@ mod tests {
         assert_eq!(plain.resolve(&env), vec![root.join("d")]);
 
         assert!(PathPattern::parse("%ROOT%/missing")
+            .unwrap()
+            .resolve(&env)
+            .is_empty());
+    }
+
+    #[test]
+    fn double_star_does_not_look_inside_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for p in [
+            "node_modules/x",
+            "proj/node_modules/foo/node_modules/bar",
+            "proj/src",
+            "a/b/node_modules",
+            "a/c/NODE_MODULES/node_modules",
+        ] {
+            std::fs::create_dir_all(root.join(p)).unwrap();
+        }
+        std::fs::write(root.join("proj/src/node_modules"), b"file").unwrap();
+        let env = FakeEnv::new().var("ROOT", root.to_str().unwrap());
+
+        let found = PathPattern::parse("%ROOT%/**/node_modules")
+            .unwrap()
+            .resolve(&env);
+        let names: Vec<_> = found
+            .iter()
+            .map(|p| p.strip_prefix(root).unwrap().to_path_buf())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                PathBuf::from("a/b/node_modules"),
+                PathBuf::from("a/c/NODE_MODULES"),
+                PathBuf::from("node_modules"),
+                PathBuf::from("proj/node_modules"),
+                PathBuf::from("proj/src/node_modules"),
+            ]
+        );
+
+        // `**` in the middle, then more components; and `**` at the end.
+        let bars = PathPattern::parse("%ROOT%/proj/**/foo/*")
+            .unwrap()
+            .resolve(&env);
+        assert_eq!(bars, vec![root.join("proj/node_modules/foo/node_modules")]);
+        let all = PathPattern::parse("%ROOT%/a/**").unwrap().resolve(&env);
+        assert_eq!(all, vec![root.join("a")]);
+        assert!(PathPattern::parse("%ROOT%/missing/**/x")
             .unwrap()
             .resolve(&env)
             .is_empty());

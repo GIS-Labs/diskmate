@@ -1,0 +1,15 @@
+[rule]
+id = "qq-files"
+group = "chat"
+risk = "migrate"
+action = { type = "migrate" }
+paths = ["%USERPROFILE%/Documents/Tencent Files"]
+detect = { path = "%USERPROFILE%/Documents/Tencent Files" }
+
+[rule.name]
+zh = "QQ 聊天文件"
+en = "QQ files"
+
+[rule.explain]
+zh = "QQ 保存的聊天记录、图片、视频和收发的文件，目录名是 Tencent Files。不要直接删除，否则聊天记录和文件会丢失。建议迁移到其他盘：可以在 QQ「设置 → 存储管理」里更改位置，或由 diskmate 迁移并在原处留下目录链接。迁移前请先退出 QQ。迁移可以撤销。"
+en = "Chat history, pictures, videos and files sent or received in QQ, in a folder named Tencent Files. Do not delete it, or the history and files are lost. Move it to another drive instead: change the location in QQ Settings > Storage, or let diskmate move it and leave a directory link behind. Quit QQ first. The move can be undone."

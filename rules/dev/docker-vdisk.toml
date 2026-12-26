@@ -1,0 +1,18 @@
+[rule]
+id = "docker-vdisk"
+group = "dev"
+risk = "confirm"
+action = { type = "compact-vdisk" }
+paths = [
+    "%LOCALAPPDATA%/Docker/wsl/disk/docker_data.vhdx",
+    "%LOCALAPPDATA%/Docker/wsl/data/ext4.vhdx",
+]
+detect = { path = "%LOCALAPPDATA%/Docker/wsl" }
+
+[rule.name]
+zh = "Docker Desktop 虚拟磁盘"
+en = "Docker Desktop virtual disk"
+
+[rule.explain]
+zh = "Docker Desktop 存放镜像、容器和数据卷的虚拟磁盘。删掉镜像后它不会自动变小，压缩可以把空出来的空间还给 C 盘，里面的数据不受影响。不要直接删除这个文件，否则所有镜像、容器和数据卷都会丢失。压缩前请先退出 Docker Desktop，可先运行 docker system prune 清掉不用的镜像。压缩不影响数据，无需撤销。"
+en = "The virtual disk where Docker Desktop keeps images, containers and volumes. It does not shrink when you delete images; compacting gives the free space back to drive C: and leaves the data intact. Never delete the file itself, or every image, container and volume is lost. Quit Docker Desktop first; running docker system prune beforehand frees more. Compacting does not change the data, so there is nothing to undo."

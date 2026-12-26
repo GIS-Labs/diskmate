@@ -1,0 +1,14 @@
+[rule]
+id = "windows-temp"
+group = "system"
+risk = "safe"
+action = { type = "delete" }
+paths = ["%WINDIR%/Temp/*"]
+
+[rule.name]
+zh = "Windows 临时文件"
+en = "Windows temporary files"
+
+[rule.explain]
+zh = "系统服务和安装程序放在 C:\\Windows\\Temp 里的临时文件。删除后需要时会重新生成；正在使用的文件会被跳过。需要管理员权限。默认移到回收站，可以还原。"
+en = "Temporary files that system services and installers keep in C:\\Windows\\Temp. They are recreated when needed; files in use are skipped. Needs administrator rights. They go to the Recycle Bin by default and can be restored."

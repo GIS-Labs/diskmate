@@ -1,0 +1,14 @@
+[rule]
+id = "recycle-bin"
+group = "system"
+risk = "confirm"
+action = { type = "command", run = 'powershell -NoProfile -Command "Clear-RecycleBin -DriveLetter $env:SystemDrive.Substring(0,1) -Force"', timeout_secs = 600 }
+paths = ["%SYSTEMDRIVE%/$Recycle.Bin"]
+
+[rule.name]
+zh = "回收站"
+en = "Recycle Bin"
+
+[rule.explain]
+zh = "系统盘（通常是 C 盘）回收站里你删除过的文件，仍然占着空间。清空前请先在回收站里看一眼有没有要留的。清空不能撤销，文件无法再从回收站还原。"
+en = "Files you deleted on the system drive (usually C:), which still take up space. Look through the Recycle Bin before emptying it. Emptying cannot be undone; the files can no longer be restored from the Recycle Bin."

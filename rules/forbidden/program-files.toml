@@ -1,0 +1,16 @@
+[rule]
+id = "forbidden-program-files"
+group = "system"
+risk = "forbidden"
+paths = [
+    "%PROGRAMFILES%",
+    "%PROGRAMFILES(X86)%",
+]
+
+[rule.name]
+zh = "已安装的程序（Program Files）"
+en = "Installed programs (Program Files)"
+
+[rule.explain]
+zh = "已安装软件的程序文件。直接删除或移动会让软件打不开，而且卸载记录还留在系统里。diskmate 只显示占用，不允许任何操作；要释放空间，请在「设置 → 应用」里卸载不用的软件。"
+en = "Program files of installed software. Deleting or moving them breaks the software and leaves its uninstall entry behind. diskmate shows the size only and allows no action; to free space, uninstall unused software in Settings > Apps."
