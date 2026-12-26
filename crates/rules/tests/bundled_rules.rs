@@ -1,6 +1,7 @@
 //! Checks the rule files shipped in the repository's `rules/` directory.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use diskmate_rules::{load_dir, Action, Environment, RegistryKey, Risk, SystemEnvironment};
 
@@ -86,6 +87,71 @@ fn node_modules_rule_keeps_only_the_outer_folder() {
             home.join("Desktop/demo/node_modules"),
             home.join("repos/group/lib/node_modules"),
             home.join("source/app/node_modules"),
+        ]
+    );
+}
+
+/// Creates `path` with `len` bytes (sparse where the file system allows) and
+/// a modification time `days_ago` days in the past.
+fn make_file(path: &Path, len: u64, days_ago: u64) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let file = std::fs::File::create(path).unwrap();
+    file.set_len(len).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(days_ago * 24 * 60 * 60))
+        .unwrap();
+}
+
+/// Paths matched by the bundled rule `id` below `home`, relative to it.
+fn matched(home: &Path, id: &str) -> Vec<PathBuf> {
+    let report = load_dir(&rules_dir());
+    let resolved = report
+        .rules
+        .resolve(&Profile(home.to_str().unwrap().to_string()));
+    let rule = resolved.rules().iter().find(|r| r.rule.id == id).unwrap();
+    rule.paths
+        .iter()
+        .map(|p| p.strip_prefix(home).unwrap().to_path_buf())
+        .collect()
+}
+
+#[test]
+fn user_large_files_rule_lists_files_of_1_gb_and_more() {
+    const GB: u64 = 1 << 30;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    make_file(&home.join("Videos/movie.mkv"), GB, 0);
+    make_file(&home.join("Documents/backup/disk.img"), 2 * GB, 400);
+    make_file(&home.join("Desktop/almost.iso"), GB - 1, 400);
+    make_file(&home.join("Music/song.flac"), 50 << 20, 400);
+    // Outside the personal folders the rule looks at.
+    make_file(&home.join("AppData/Local/Docker/disk.vhdx"), 2 * GB, 400);
+    make_file(&home.join("Downloads/big.iso"), 2 * GB, 400);
+
+    assert_eq!(
+        matched(home, "user-large-files"),
+        vec![
+            PathBuf::from("Documents/backup/disk.img"),
+            PathBuf::from("Videos/movie.mkv"),
+        ]
+    );
+}
+
+#[test]
+fn downloads_rule_lists_large_old_files_only() {
+    const MB: u64 = 1 << 20;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    make_file(&home.join("Downloads/old-setup.exe"), 100 * MB, 30);
+    make_file(&home.join("Downloads/videos/old.mp4"), 900 * MB, 200);
+    make_file(&home.join("Downloads/new-setup.exe"), 500 * MB, 29);
+    make_file(&home.join("Downloads/old-small.pdf"), 100 * MB - 1, 365);
+    make_file(&home.join("Documents/old-big.zip"), 500 * MB, 365);
+
+    assert_eq!(
+        matched(home, "downloads-large-old"),
+        vec![
+            PathBuf::from("Downloads/old-setup.exe"),
+            PathBuf::from("Downloads/videos/old.mp4"),
         ]
     );
 }

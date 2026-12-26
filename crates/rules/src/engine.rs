@@ -41,7 +41,8 @@ impl<F: Fn(&Path) -> Option<Usage>> SizeIndex for F {
 pub struct ResolvedRule {
     pub rule: Rule,
     /// Existing paths, sorted, without duplicates and without paths that
-    /// sit inside another path of the same rule.
+    /// sit inside another path of the same rule. For a rule with a file
+    /// filter, the files below those paths that pass the filter.
     pub paths: Vec<PathBuf>,
 }
 
@@ -93,13 +94,16 @@ impl RuleSet {
     pub fn resolve(&self, env: &dyn Environment) -> Resolved {
         let mut resolved = Resolved::default();
         for rule in self.rules() {
-            let paths = resolve_paths(&rule.paths, env);
+            let mut paths = resolve_paths(&rule.paths, env);
             if rule.risk == Risk::Forbidden {
                 for path in &paths {
                     resolved.forbidden.push((path_key(path), rule.id.clone()));
                 }
             }
             if detect_holds(&rule.detect, env) {
+                if !rule.filter.is_empty() {
+                    paths = rule.filter.files(&paths, env.now());
+                }
                 resolved.rules.push(ResolvedRule {
                     rule: rule.clone(),
                     paths,
@@ -481,6 +485,66 @@ en = "explain"
         let command = &matches[2];
         assert_eq!(command.reclaimable.allocated, 4_096);
         assert!(command.actionable());
+    }
+
+    #[test]
+    fn file_filters_keep_only_matching_files() {
+        use std::time::{Duration, SystemTime};
+
+        use crate::filter::tests::make_file;
+
+        let (dir, env) = tree(&["Windows/System32"]);
+        let root = dir.path();
+        let now = SystemTime::now();
+        let env = env.now(now);
+        let old = now - Duration::from_secs(60 * 24 * 60 * 60);
+        make_file(&root.join("Downloads/old-big.iso"), 3000, old);
+        make_file(&root.join("Downloads/sub/old-big.zip"), 2000, old);
+        make_file(&root.join("Downloads/new-big.iso"), 3000, now);
+        make_file(&root.join("Downloads/old-small.txt"), 10, old);
+        make_file(&root.join("Windows/System32/old-big.dll"), 3000, old);
+
+        let filtered = |id: &str, path: &str| {
+            let mut r = rule(id, "confirm", DELETE, &[path], "");
+            r.filter.min_size = Some(1000);
+            r.filter.older_than_days = Some(30);
+            r
+        };
+        let set = RuleSet::new(vec![
+            filtered("downloads", "%ROOT%/Downloads"),
+            filtered("windows", "%ROOT%/Windows"),
+            rule(
+                "system32",
+                "forbidden",
+                "",
+                &["%ROOT%/Windows/System32"],
+                "",
+            ),
+        ])
+        .unwrap();
+        let resolved = set.resolve(&env);
+        assert_eq!(
+            resolved.rules()[0].paths,
+            vec![
+                root.join("Downloads/old-big.iso"),
+                root.join("Downloads/sub/old-big.zip"),
+            ]
+        );
+
+        let sizes = |p: &Path| {
+            let len = std::fs::metadata(p).ok()?.len();
+            Some(Usage {
+                logical: len,
+                allocated: len,
+            })
+        };
+        let matches = resolved.evaluate(&sizes);
+        assert_eq!(matches[0].reclaimable.logical, 5000);
+        // A file inside a forbidden path is listed but blocked.
+        let windows = &matches[1];
+        assert_eq!(windows.paths.len(), 1);
+        assert_eq!(windows.paths[0].blocked_by.as_deref(), Some("system32"));
+        assert_eq!(windows.reclaimable, Usage::default());
     }
 
     #[test]

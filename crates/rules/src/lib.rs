@@ -8,7 +8,9 @@
 //!    panic.
 //! 2. [`RuleSet::resolve`] expands environment variables and wildcards,
 //!    checks each rule's detection conditions and finds the paths that
-//!    actually exist. Rules whose conditions fail are dropped.
+//!    actually exist. Rules whose conditions fail are dropped. Rules with a
+//!    file filter (`min_size`, `older_than_days`) keep only the files below
+//!    their paths that pass it.
 //! 3. [`Resolved::evaluate`] looks up the size of every matched path in the
 //!    scan results and works out how much space each rule can free.
 //!
@@ -23,6 +25,7 @@
 mod detect;
 mod engine;
 mod error;
+mod filter;
 mod load;
 mod model;
 mod pattern;
@@ -30,6 +33,7 @@ mod pattern;
 pub use detect::{Environment, RegistryKey, RegistryRoot, SystemEnvironment};
 pub use engine::{PathMatch, Resolved, ResolvedRule, RuleMatch, SizeIndex, Usage};
 pub use error::RuleError;
+pub use filter::Filter;
 pub use load::{load_dir, load_file, parse_rule, LoadReport};
 pub use model::{Action, Detect, Lang, LocalizedText, Risk, Rule, RuleSet};
 pub use pattern::PathPattern;
