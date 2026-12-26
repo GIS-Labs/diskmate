@@ -26,3 +26,9 @@ pub fn logs_dir() -> Result<PathBuf> {
 pub fn config_file() -> Result<PathBuf> {
     Ok(data_dir()?.join("config.toml"))
 }
+
+/// Directory of the operation journal: `<data dir>/journal`, the same place
+/// `diskmate_journal::Journal::default_dir` uses.
+pub fn journal_dir() -> Result<PathBuf> {
+    Ok(data_dir()?.join("journal"))
+}

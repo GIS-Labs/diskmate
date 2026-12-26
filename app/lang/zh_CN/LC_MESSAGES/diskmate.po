@@ -160,3 +160,39 @@ msgstr "diskmate 会说明每一项是什么、能不能删，删除的文件会
 
 msgid "diskmate is built with Slint, a toolkit for native user interfaces."
 msgstr "diskmate 的界面使用 Slint 构建。"
+
+msgid "History"
+msgstr "操作记录"
+
+msgid "Items moved to the Recycle Bin and migrated folders can be undone. Commands and compacted disks cannot."
+msgstr "移到回收站的项目和迁移过的文件夹可以撤销；运行的命令和压缩虚拟磁盘不能撤销。"
+
+msgid "Nothing has been done yet."
+msgstr "还没有任何操作。"
+
+msgid "Moved to the Recycle Bin"
+msgstr "移到回收站"
+
+msgid "Deleted permanently"
+msgstr "彻底删除"
+
+msgid "Ran a command"
+msgstr "运行命令"
+
+msgid "Migrated"
+msgstr "迁移"
+
+msgid "Compacted a virtual disk"
+msgstr "压缩虚拟磁盘"
+
+msgid "Undone"
+msgstr "已撤销"
+
+msgid "Interrupted"
+msgstr "未完成"
+
+msgid "Undo"
+msgstr "撤销"
+
+msgid "Refresh"
+msgstr "刷新"

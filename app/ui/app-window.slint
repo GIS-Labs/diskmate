@@ -28,6 +28,21 @@ export struct ExecRow {
     freed: string,
 }
 
+export struct HistoryRow {
+    id: string,
+    when: string,
+    name: string,
+    // 1 recycle bin, 2 permanent delete, 3 command, 4 migrate, 5 compact
+    action: int,
+    paths: string,
+    size: string,
+    // 0 running, 1 done, 2 failed, 3 interrupted
+    status: int,
+    detail: string,
+    can-undo: bool,
+    undone: bool,
+}
+
 global Theme {
     out property <color> page: #f5f6f8;
     out property <color> surface: #ffffff;
@@ -615,6 +630,119 @@ component ExecPage inherits Rectangle {
     }
 }
 
+component HistoryPage inherits Rectangle {
+    in property <[HistoryRow]> rows;
+    in property <bool> busy;
+    in property <string> message;
+    callback undo(string);
+    callback refresh();
+    callback back();
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        Heading { text: @tr("History"); }
+        Muted {
+            text: @tr("Items moved to the Recycle Bin and migrated folders can be undone. Commands and compacted disks cannot.");
+            wrap: word-wrap;
+        }
+        if root.message != "": Text {
+            text: root.message;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        if root.rows.length == 0: Muted { text: @tr("Nothing has been done yet."); }
+        ListView {
+            vertical-stretch: 1;
+            for row in root.rows: Rectangle {
+                height: historyLayout.preferred-height;
+                historyLayout := HorizontalLayout {
+                    padding: 8px;
+                    padding-right: 16px;
+                    spacing: 10px;
+                    Muted {
+                        text: row.when;
+                        min-width: 90px;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text {
+                            font-weight: 600;
+                            color: Theme.text;
+                            overflow: elide;
+                            text: (row.name != "" ? row.name + " · " : "")
+                                + (row.action == 1 ? @tr("Moved to the Recycle Bin")
+                                : row.action == 2 ? @tr("Deleted permanently")
+                                : row.action == 3 ? @tr("Ran a command")
+                                : row.action == 4 ? @tr("Migrated")
+                                : @tr("Compacted a virtual disk"));
+                        }
+                        Muted {
+                            text: row.paths;
+                            overflow: elide;
+                        }
+                        if row.detail != "": Text {
+                            text: row.detail;
+                            color: row.status == 1 ? Theme.muted : Theme.danger;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Text {
+                            text: row.size;
+                            color: Theme.text;
+                            horizontal-alignment: right;
+                            min-width: 70px;
+                        }
+                        Text {
+                            horizontal-alignment: right;
+                            font-size: 13px;
+                            color: row.status == 1 ? Theme.safe : row.status == 0 ? Theme.muted : Theme.danger;
+                            text: row.undone ? @tr("Undone")
+                                : row.status == 0 ? @tr("Running")
+                                : row.status == 1 ? @tr("Done")
+                                : row.status == 2 ? @tr("Failed")
+                                : @tr("Interrupted");
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        min-width: 80px;
+                        if row.can-undo: Button {
+                            text: @tr("Undo");
+                            enabled: !root.busy;
+                            clicked => { root.undo(row.id); }
+                        }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+            Button {
+                text: @tr("Refresh");
+                enabled: !root.busy;
+                clicked => { root.refresh(); }
+            }
+            Button {
+                text: @tr("Back");
+                primary: true;
+                enabled: !root.busy;
+                clicked => { root.back(); }
+            }
+        }
+    }
+}
+
 component AboutPage inherits Rectangle {
     in property <string> version;
     callback back();
@@ -669,9 +797,10 @@ export component AppWindow inherits Window {
     // A font with Chinese glyphs that ships with every Windows 10/11.
     default-font-family: "Microsoft YaHei UI";
 
-    // 0 scan, 1 results, 2 running actions, 3 about
+    // 0 scan, 1 results, 2 running actions, 3 about, 4 history
     in-out property <int> page: 0;
     property <int> page-before-about: 0;
+    property <int> page-before-history: 0;
     in property <string> version;
 
     // Scan page
@@ -728,7 +857,13 @@ export component AppWindow inherits Window {
     callback confirm-accepted();
     callback restart-admin();
     callback open-history();
+    callback undo(string);
     callback open-logs();
+
+    // History page
+    in property <[HistoryRow]> history-rows;
+    in property <bool> history-busy;
+    in property <string> history-message;
 
     VerticalLayout {
         Rectangle {
@@ -746,6 +881,19 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                 }
                 Rectangle { horizontal-stretch: 1; }
+                if root.page != 3 && root.page != 4: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: @tr("History");
+                        enabled: !root.exec-running && !root.scanning;
+                        clicked => {
+                            root.page-before-history = root.page;
+                            root.drawer-open = false;
+                            root.page = 4;
+                            root.open-history();
+                        }
+                    }
+                }
                 if root.page != 3: VerticalLayout {
                     alignment: center;
                     Button {
@@ -806,8 +954,22 @@ export component AppWindow inherits Window {
                 free-change: root.exec-free-change;
                 needs-admin: root.exec-needs-admin;
                 restart-admin => { root.restart-admin(); }
-                open-history => { root.open-history(); }
+                open-history => {
+                    root.page-before-history = root.page;
+                    root.page = 4;
+                    root.open-history();
+                }
                 done => { root.start-scan(); }
+            }
+            if root.page == 4: HistoryPage {
+                width: parent.width;
+                height: parent.height;
+                rows: root.history-rows;
+                busy: root.history-busy;
+                message: root.history-message;
+                undo(id) => { root.undo(id); }
+                refresh => { root.open-history(); }
+                back => { root.page = root.page-before-history; }
             }
             if root.page == 3: AboutPage {
                 width: parent.width;

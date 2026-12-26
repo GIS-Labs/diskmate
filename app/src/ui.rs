@@ -14,16 +14,22 @@ use diskmate_rules::{Action, Lang, Resolved};
 use diskmate_scan::CancelToken;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
+use diskmate_journal::Journal;
+use diskmate_rules::SystemEnvironment;
+
 use crate::exec::{self, t, Task};
 use crate::findings::{first_sentence, format_bytes, ActionKind, Finding, Group};
 use crate::scan_job::{self, Update};
-use crate::{AppWindow, Card, ExecRow, PathRow};
+use crate::{history, AppWindow, Card, ExecRow, HistoryRow, PathRow};
 
 /// State shared between the UI thread and the workers.
 struct State {
     lang: Lang,
     exclude_dirs: Vec<PathBuf>,
     logs_dir: PathBuf,
+    journal_dir: PathBuf,
+    /// Rule names by id, for the history page.
+    rule_names: HashMap<String, String>,
     findings: Vec<Finding>,
     resolved: Option<Arc<Resolved>>,
     rule_errors: Vec<String>,
@@ -51,6 +57,7 @@ pub struct Options {
     pub lang: Lang,
     pub exclude_dirs: Vec<PathBuf>,
     pub logs_dir: PathBuf,
+    pub journal_dir: PathBuf,
 }
 
 /// The drive Windows is installed on, e.g. `C:\`.
@@ -72,6 +79,13 @@ pub fn install(window: &AppWindow, options: Options) {
         lang: options.lang,
         exclude_dirs: options.exclude_dirs,
         logs_dir: options.logs_dir,
+        journal_dir: options.journal_dir,
+        rule_names: scan_job::bundled_rules()
+            .0
+            .rules()
+            .iter()
+            .map(|r| (r.id.clone(), r.name.get(options.lang).to_string()))
+            .collect(),
         findings: Vec::new(),
         resolved: None,
         rule_errors: Vec::new(),
@@ -179,8 +193,18 @@ pub fn install(window: &AppWindow, options: Options) {
     let s = state.clone();
     window.on_open_logs(move || open_folder(&lock(&s).logs_dir));
 
+    let weak = window.as_weak();
+    let s = state.clone();
+    window.on_open_history(move || {
+        if let Some(w) = weak.upgrade() {
+            w.set_history_message(SharedString::new());
+            load_history(&w, &s);
+        }
+    });
+
+    let weak = window.as_weak();
     let s = state;
-    window.on_open_history(move || open_folder(&lock(&s).logs_dir));
+    window.on_undo(move |id| undo(&weak, &s, id.to_string()));
 }
 
 fn open_folder(path: &Path) {
@@ -438,6 +462,7 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
     st.drawer = None;
     let tasks = std::mem::take(&mut st.pending);
     let lang = st.lang;
+    let journal_dir = st.journal_dir.clone();
     drop(st);
 
     let rows: Vec<ExecRow> = tasks
@@ -462,6 +487,10 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
     let state = state.clone();
     std::thread::spawn(move || {
         let before = free_space();
+        let journal = Journal::open(&journal_dir);
+        if let Err(err) = &journal {
+            tracing::error!(%err, "cannot open the journal; no action will run");
+        }
         let count = tasks.len();
         let mut freed = 0u64;
         let mut needs_admin = false;
@@ -474,7 +503,15 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
                 }
             });
             tracing::info!(rule = %task.rule_id, paths = task.paths.len(), "running action");
-            let outcome = exec::run(task, resolved.as_ref(), lang);
+            let outcome = match &journal {
+                Ok(journal) => exec::run(task, journal, resolved.as_ref(), lang),
+                Err(err) => exec::Outcome {
+                    status: exec::Status::Failed,
+                    freed: 0,
+                    message: exec::describe_error(err, lang),
+                    needs_admin: false,
+                },
+            };
             tracing::info!(
                 rule = %task.rule_id,
                 status = ?outcome.status,
@@ -547,4 +584,81 @@ fn try_restart_as_admin() -> Result<()> {
         let _ = slint::quit_event_loop();
     })?;
     Ok(())
+}
+
+fn history_row(row: history::Row) -> HistoryRow {
+    HistoryRow {
+        id: row.id.into(),
+        when: row.when.into(),
+        name: row.name.into(),
+        action: row.action,
+        paths: row.paths.into(),
+        size: row.size.into(),
+        status: row.status,
+        detail: row.detail.into(),
+        can_undo: row.can_undo,
+        undone: row.undone,
+    }
+}
+
+/// Reads the newest journal entries into the history page. The files are
+/// small, so this runs on the UI thread.
+fn load_history(w: &AppWindow, state: &Shared) {
+    let st = lock(state);
+    let entries = Journal::open(&st.journal_dir).and_then(|j| j.recent(history::LIMIT));
+    match entries {
+        Ok(entries) => {
+            let rows = history::rows(&entries, &st.rule_names, history::now_ms(), st.lang);
+            w.set_history_rows(model(rows.into_iter().map(history_row).collect()));
+        }
+        Err(err) => {
+            tracing::warn!(%err, "cannot read the journal");
+            w.set_history_rows(model(Vec::new()));
+            w.set_history_message(exec::describe_error(&err, st.lang).into());
+        }
+    }
+}
+
+/// Undoes a journal entry on a worker thread, then reloads the page.
+fn undo(weak: &Weak<AppWindow>, state: &Shared, id: String) {
+    let Some(w) = weak.upgrade() else { return };
+    let mut st = lock(state);
+    if st.busy {
+        return;
+    }
+    st.busy = true;
+    let lang = st.lang;
+    let journal_dir = st.journal_dir.clone();
+    let resolved = st.resolved.clone();
+    drop(st);
+    w.set_history_busy(true);
+    w.set_history_message(t(lang, "正在撤销…", "Undoing…").into());
+
+    let weak = weak.clone();
+    let state = state.clone();
+    std::thread::spawn(move || {
+        // Forbidden paths are refused during an undo too.
+        let resolved = resolved.unwrap_or_else(|| {
+            Arc::new(scan_job::bundled_rules().0.resolve(&SystemEnvironment))
+        });
+        let result = Journal::open(&journal_dir).and_then(|j| j.undo(&id, resolved.as_ref()));
+        let message = match &result {
+            Ok(entry) => match &entry.undo_error {
+                None => t(lang, "已撤销。", "Undone."),
+                Some(error) => match lang {
+                    Lang::Zh => format!("撤销没有完全成功：{error}"),
+                    Lang::En => format!("The undo did not fully work: {error}"),
+                },
+            },
+            Err(err) => exec::describe_error(err, lang),
+        };
+        tracing::info!(%id, %message, "undo finished");
+        let _ = weak.upgrade_in_event_loop(move |w| {
+            lock(&state).busy = false;
+            w.set_history_busy(false);
+            load_history(&w, &state);
+            w.set_history_message(message.into());
+            w.set_free_space(free_space().map(format_bytes).unwrap_or_default().into());
+        });
+    });
 }

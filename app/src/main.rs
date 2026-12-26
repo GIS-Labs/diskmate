@@ -4,6 +4,7 @@
 mod config;
 mod exec;
 mod findings;
+mod history;
 mod logging;
 mod paths;
 mod scan_job;
@@ -48,6 +49,7 @@ fn main() -> Result<()> {
             lang,
             exclude_dirs: config.exclude_dirs.clone(),
             logs_dir: paths::logs_dir()?,
+            journal_dir: paths::journal_dir()?,
         },
     );
 

@@ -1,4 +1,6 @@
-//! Running the actions the user chose, one rule at a time.
+//! Running the actions the user chose, one rule at a time. Every action is
+//! recorded in the journal (`diskmate_journal`) before it starts, so it can
+//! be listed, undone where possible, and found again after a crash.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -7,6 +9,7 @@ use diskmate_actions::{
     ActionError, CommandPlan, CommandStatus, CompactPlan, DeleteMode, DeletePlan, Guard,
     MigratePlan, MigrateRequest,
 };
+use diskmate_journal::{Journal, JournalError};
 use diskmate_rules::{Action, Lang};
 
 use crate::findings::{format_bytes, Finding};
@@ -71,12 +74,12 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    fn failed(err: &ActionError, lang: Lang) -> Self {
+    fn failed(err: &JournalError, lang: Lang) -> Self {
         Outcome {
             status: Status::Failed,
             freed: 0,
             message: describe_error(err, lang),
-            needs_admin: matches!(err, ActionError::NeedsAdmin),
+            needs_admin: needs_admin(err),
         }
     }
 }
@@ -89,7 +92,27 @@ pub fn t(lang: Lang, zh: &str, en: &str) -> String {
     }
 }
 
-fn describe_error(err: &ActionError, lang: Lang) -> String {
+fn needs_admin(err: &JournalError) -> bool {
+    matches!(err, JournalError::Action(ActionError::NeedsAdmin))
+}
+
+/// Describes a failed action or undo in the UI language.
+pub fn describe_error(err: &JournalError, lang: Lang) -> String {
+    let err = match err {
+        JournalError::Action(err) => err,
+        JournalError::CannotUndo { reason, .. } => {
+            return match lang {
+                Lang::Zh => format!("不能撤销：{reason}"),
+                Lang::En => format!("Cannot be undone: {reason}"),
+            }
+        }
+        other => {
+            return match lang {
+                Lang::Zh => format!("操作记录读写失败，没有执行：{other}"),
+                Lang::En => format!("The operation journal failed, nothing was run: {other}"),
+            }
+        }
+    };
     match err {
         ActionError::NeedsAdmin => t(
             lang,
@@ -135,8 +158,9 @@ fn processes_for(rule_id: &str) -> &'static [&'static str] {
     }
 }
 
-/// Runs one task. Blocks; call it on a worker thread.
-pub fn run(task: &Task, guard: &dyn Guard, lang: Lang) -> Outcome {
+/// Runs one task and records it in `journal`. Blocks; call it on a worker
+/// thread.
+pub fn run(task: &Task, journal: &Journal, guard: &dyn Guard, lang: Lang) -> Outcome {
     if task.paths.is_empty() {
         return Outcome {
             status: Status::Failed,
@@ -156,17 +180,24 @@ pub fn run(task: &Task, guard: &dyn Guard, lang: Lang) -> Outcome {
             ),
             needs_admin: false,
         }),
-        Action::Delete => delete(task, guard, lang),
-        Action::Command { run, timeout_secs } => command(task, run, *timeout_secs, guard, lang),
-        Action::Migrate => migrate(task, guard, lang),
-        Action::CompactVdisk => compact(task, guard, lang),
+        Action::Delete => delete(task, journal, guard, lang),
+        Action::Command { run, timeout_secs } => {
+            command(task, run, *timeout_secs, journal, guard, lang)
+        }
+        Action::Migrate => migrate(task, journal, guard, lang),
+        Action::CompactVdisk => compact(task, journal, guard, lang),
     };
     result.unwrap_or_else(|err| Outcome::failed(&err, lang))
 }
 
-fn delete(task: &Task, guard: &dyn Guard, lang: Lang) -> Result<Outcome, ActionError> {
+fn delete(
+    task: &Task,
+    journal: &Journal,
+    guard: &dyn Guard,
+    lang: Lang,
+) -> Result<Outcome, JournalError> {
     let plan = DeletePlan::new(task.paths.clone(), guard)?;
-    let report = plan.execute(DeleteMode::RecycleBin, guard)?;
+    let (_, report) = journal.run_delete(Some(&task.rule_id), &plan, DeleteMode::RecycleBin, guard)?;
     let left = report.skipped_in_use.len() + report.failed.len();
     for (path, reason) in &report.failed {
         tracing::warn!(rule = %task.rule_id, path = %path.display(), %reason, "delete failed");
@@ -198,16 +229,17 @@ fn command(
     task: &Task,
     run: &str,
     timeout_secs: Option<u64>,
+    journal: &Journal,
     guard: &dyn Guard,
     lang: Lang,
-) -> Result<Outcome, ActionError> {
+) -> Result<Outcome, JournalError> {
     let plan = CommandPlan::new(
         run,
         timeout_secs.map(Duration::from_secs),
         task.paths.clone(),
         guard,
     )?;
-    let report = plan.execute(guard)?;
+    let (_, report) = journal.run_command(Some(&task.rule_id), &plan, guard)?;
     let output = &report.output;
     if !output.success() {
         let detail = last_line(&output.stderr).or_else(|| last_line(&output.stdout));
@@ -252,17 +284,22 @@ fn command(
     })
 }
 
-fn migrate(task: &Task, guard: &dyn Guard, lang: Lang) -> Result<Outcome, ActionError> {
+fn migrate(
+    task: &Task,
+    journal: &Journal,
+    guard: &dyn Guard,
+    lang: Lang,
+) -> Result<Outcome, JournalError> {
     let Some(root) = task
         .destination
         .as_ref()
         .filter(|d| !d.as_os_str().is_empty())
     else {
-        return Err(ActionError::Invalid(t(
+        return Err(JournalError::Action(ActionError::Invalid(t(
             lang,
             "请先在详情里填写迁移到哪个文件夹。",
             "Choose a destination folder in the details first.",
-        )));
+        ))));
     };
     let mut freed = 0u64;
     let mut moved = Vec::new();
@@ -271,7 +308,10 @@ fn migrate(task: &Task, guard: &dyn Guard, lang: Lang) -> Result<Outcome, Action
         let name = source.file_name().unwrap_or(source.as_os_str());
         let request = MigrateRequest::new(source, root.join(name))
             .processes(processes_for(&task.rule_id).iter().copied());
-        match MigratePlan::new(request, guard).and_then(|plan| plan.execute(guard)) {
+        let result = MigratePlan::new(request, guard)
+            .map_err(JournalError::from)
+            .and_then(|plan| journal.run_migrate(Some(&task.rule_id), &plan, guard));
+        match result.map(|(_, report)| report) {
             Ok(report) => {
                 freed = freed.saturating_add(report.copied.bytes);
                 moved.push(report.destination.display().to_string());
@@ -307,15 +347,20 @@ fn migrate(task: &Task, guard: &dyn Guard, lang: Lang) -> Result<Outcome, Action
         },
         freed,
         message,
-        needs_admin: errors.iter().any(|e| matches!(e, ActionError::NeedsAdmin)),
+        needs_admin: errors.iter().any(needs_admin),
     })
 }
 
-fn compact(task: &Task, guard: &dyn Guard, lang: Lang) -> Result<Outcome, ActionError> {
+fn compact(
+    task: &Task,
+    journal: &Journal,
+    guard: &dyn Guard,
+    lang: Lang,
+) -> Result<Outcome, JournalError> {
     let mut freed = 0u64;
     for path in &task.paths {
         let plan = CompactPlan::new(path, guard)?;
-        let report = plan.execute(guard, None)?;
+        let (_, report) = journal.run_compact(Some(&task.rule_id), &plan, guard, None)?;
         freed = freed.saturating_add(report.freed);
     }
     Ok(Outcome {
@@ -363,6 +408,12 @@ mod tests {
 
     use super::*;
 
+    fn journal() -> (tempfile::TempDir, Journal) {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::open(dir.path().join("journal")).unwrap();
+        (dir, journal)
+    }
+
     fn task(action: Action, paths: Vec<PathBuf>) -> Task {
         Task {
             rule_id: "test".into(),
@@ -375,14 +426,22 @@ mod tests {
 
     #[test]
     fn nothing_selected_fails_without_touching_anything() {
-        let outcome = run(&task(Action::Delete, vec![]), &NoForbiddenRules, Lang::En);
+        let (_dir, journal) = journal();
+        let outcome = run(
+            &task(Action::Delete, vec![]),
+            &journal,
+            &NoForbiddenRules,
+            Lang::En,
+        );
         assert_eq!(outcome.status, Status::Failed);
     }
 
     #[test]
     fn refused_paths_are_reported() {
+        let (_dir, journal) = journal();
         let outcome = run(
             &task(Action::Delete, vec![PathBuf::from("relative")]),
+            &journal,
             &NoForbiddenRules,
             Lang::Zh,
         );
@@ -393,8 +452,10 @@ mod tests {
     #[test]
     fn migration_needs_a_destination() {
         let dir = tempfile::tempdir().unwrap();
+        let (_jdir, journal) = journal();
         let outcome = run(
             &task(Action::Migrate, vec![dir.path().to_path_buf()]),
+            &journal,
             &NoForbiddenRules,
             Lang::En,
         );
@@ -415,7 +476,8 @@ mod tests {
         std::fs::write(source.join("sub/a.txt"), b"hello").unwrap();
         let mut t = task(Action::Migrate, vec![source.clone()]);
         t.destination = Some(dir.path().join("dest"));
-        let outcome = run(&t, &NoForbiddenRules, Lang::En);
+        let journal = Journal::open(dir.path().join("journal")).unwrap();
+        let outcome = run(&t, &journal, &NoForbiddenRules, Lang::En);
         assert_eq!(outcome.status, Status::Done, "{}", outcome.message);
         assert_eq!(outcome.freed, 5);
         assert_eq!(
@@ -423,6 +485,16 @@ mod tests {
             b"hello"
         );
         // The old path still works through the junction.
+        assert_eq!(std::fs::read(source.join("sub/a.txt")).unwrap(), b"hello");
+
+        // The migration is in the journal and can be undone from there.
+        let entries = journal.recent(10).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].rule.as_deref(), Some("test"));
+        assert!(entries[0].can_undo());
+        let undone = journal.undo(&entries[0].id, &NoForbiddenRules).unwrap();
+        assert!(undone.undo_error.is_none(), "{:?}", undone.undo_error);
+        assert!(!dir.path().join("dest/Chat Files").exists());
         assert_eq!(std::fs::read(source.join("sub/a.txt")).unwrap(), b"hello");
     }
 
