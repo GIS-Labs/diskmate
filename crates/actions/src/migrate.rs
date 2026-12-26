@@ -294,7 +294,7 @@ fn on_local_drive(path: &Path) -> bool {
 }
 
 /// Path with lower-cased components, for case-insensitive comparison.
-fn lower(path: &Path) -> PathBuf {
+pub(crate) fn lower(path: &Path) -> PathBuf {
     path.components()
         .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
         .collect()
