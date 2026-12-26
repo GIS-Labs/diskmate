@@ -980,9 +980,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "dirs",
+ "diskmate-actions",
+ "diskmate-rules",
+ "diskmate-scan",
  "serde",
  "slint",
  "slint-build",
+ "sys-locale",
  "tempfile",
  "toml 0.8.23",
  "tracing",

@@ -29,6 +29,7 @@ jwalk = "0.9"
 serde = { version = "1", features = ["derive"] }
 slint = "1"
 slint-build = "1"
+sys-locale = "0.3"
 tempfile = "3"
 thiserror = "2"
 toml = "0.8"
