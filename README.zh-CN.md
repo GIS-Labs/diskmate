@@ -4,19 +4,37 @@
 
 diskmate 是开源的 Windows C 盘清理工具：说明每项占用是什么、能不能删，支持安全清理、迁移到其他盘和撤销。
 
-> 状态：早期开发中。目前只有工程骨架，扫描、规则、处理动作和正式界面正在开发。
+> 状态：v0.1。暂时没有安装包，需要从源码构建（见下文）。
+
+## v0.1 能做什么
+
+- **扫描**：统计每条规则在 C 盘上匹配到的内容（缓存、临时文件、聊天软件文件、虚拟磁盘等）占了多少空间、能腾出多少。结果分成“可放心清理”“建议迁移”“需要确认”三组。
+- **说明**：每一项都写明它是什么、删掉会怎样、能不能恢复，支持中文和英文。
+- **清理**：删除文件（进回收站）、运行 Windows 自带的清理命令（DISM、`powercfg` 等）、压缩 WSL 和 Docker Desktop 的虚拟磁盘。
+- **迁移**：把文件夹（例如微信、QQ 的文件）移到其他盘，在原位置留一个目录链接，程序照常能用。使用该文件夹的程序（例如微信）还在运行时不会开始迁移。
+- **撤销**：每次操作都记进操作日志。删除和迁移可以在“操作记录”页（入口是“查看记录和撤销”）撤销。
+
+v0.1 还不能做：
+
+- 单独的提权辅助进程。需要管理员权限的操作，只有整个程序以管理员身份运行时才能执行（见下文）。
+- C 盘占用的色块图（treemap）。
+- 安装包。
 
 ## 环境要求
 
 - Windows 10 1809 及以上
-- Rust stable（用 [rustup](https://rustup.rs/) 安装）和 MSVC 工具链
+- Rust stable（用 [rustup](https://rustup.rs/) 安装，使用 MSVC 工具链，Windows 上默认就是）
+- Visual Studio Build Tools，勾选“使用 C++ 的桌面开发”工作负载（提供 MSVC 链接器和 Windows SDK）
 
 ## 构建和运行
 
 ```powershell
-cargo build
-cargo run -p diskmate
+git clone https://github.com/GIS-Labs/diskmate.git
+cd diskmate
+cargo run -p diskmate --release
 ```
+
+第一次构建要下载并编译全部依赖，需要几分钟。生成的程序在 `target\release\diskmate.exe`。
 
 在本地跑和 CI 相同的检查：
 
@@ -25,6 +43,34 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+## 管理员权限
+
+diskmate 默认以普通用户身份启动，扫描和大部分操作这样就能做。以下几项需要管理员权限：
+
+- Windows 临时文件（`C:\Windows\Temp`）
+- Windows 更新下载缓存
+- 旧版 Windows（`Windows.old`）
+- 放在 `C:\Windows` 或 `C:\ProgramData` 下的崩溃转储和 Windows 错误报告（用户目录下的不需要）
+- 传递优化缓存
+- 休眠文件（`powercfg /hibernate off`）
+- 系统组件存储清理（WinSxS，用 DISM）
+- 压缩 WSL 和 Docker Desktop 的虚拟磁盘（用 `diskpart`）
+
+操作因权限不足失败时，结果里会出现“以管理员身份重启”，确认 UAC 提示后会打开一个以管理员身份运行的 diskmate。也可以一开始就右键“以管理员身份运行”。
+
+## 安全说明
+
+- **删除默认进回收站**。v0.1 没有永久删除。路径太长、进不了回收站的文件会跳过并列出来。`Windows.old` 这类特别大的内容，Windows 可能不会把它留在回收站里，这一项的说明里有提醒。
+- **删除和迁移可以撤销**：在“操作记录”页撤销，回收站里的文件放回原处，迁移的文件夹移回原位并去掉链接。命令（DISM、`powercfg` 等）和磁盘压缩没有可撤销的内容，每一项的说明里写了它的效果能不能、怎样还原。
+- **禁区路径永不处理**。`rules/forbidden/` 里的规则保护 `C:\Windows\System32`、`C:\Windows\Installer`、`C:\Program Files`、页面文件、`System Volume Information` 等位置。任何会碰到它们的操作都会被拒绝，撤销也一样。盘符根目录、相对路径和带 `..` 的路径同样会被拒绝。
+- 正在使用的文件会跳过并列出来，不会强行处理。
+
+## 规则
+
+diskmate 对每一项的认识来自 `rules/` 下的规则文件：一条规则一个 TOML 文件，按文件夹分组（`system`、`browser`、`chat`、`personal`、`dev`、`forbidden`）。规则在构建时打包进程序，改了或新增规则后重新 `cargo run` 构建即可。
+
+文件格式见 [docs/rules.md](docs/rules.md)。欢迎贡献规则：给某个占 C 盘的程序加一条规则，通常只是一个 TOML 文件。提交前请先在真机上跑一遍，说明里写清这是什么、删掉会怎样、能不能恢复。
 
 ## 目录结构
 
@@ -35,8 +81,9 @@ diskmate/
 │  ├─ rules/     规则加载、路径展开、匹配、检测条件
 │  ├─ actions/   删除、迁移、执行命令、压缩虚拟磁盘
 │  └─ journal/   操作日志和撤销
-├─ rules/        *.toml 规则文件
-└─ app/          Slint 界面
+├─ rules/        *.toml 规则文件（构建时打包进程序）
+├─ docs/         rules.md：规则文件格式
+└─ app/          Slint 界面和 diskmate 程序本身
 ```
 
 ## diskmate 写入的文件
@@ -45,6 +92,7 @@ diskmate/
 | --- | --- |
 | 配置文件 | `%LOCALAPPDATA%\diskmate\config.toml` |
 | 日志（按天滚动，保留最近 14 个） | `%LOCALAPPDATA%\diskmate\logs\` |
+| 操作日志（用于历史和撤销） | `%LOCALAPPDATA%\diskmate\journal\` |
 
 设置环境变量 `DISKMATE_DATA_DIR` 可以换成别的目录；设置 `RUST_LOG`（例如 `RUST_LOG=debug`）可以调整日志级别。
 

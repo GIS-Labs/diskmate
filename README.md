@@ -6,20 +6,51 @@ diskmate is an open-source cleanup tool for the Windows C: drive. For every
 item that takes up space it tells you what it is and whether it is safe to
 remove, and it can clean up safely, move data to another drive, and undo.
 
-> Status: early development. The project skeleton is in place; scanning,
-> rules, actions and the real UI are being built.
+> Status: v0.1. There is no installer yet; build it from source (see below).
+
+## What v0.1 does
+
+- **Scan**: measures what each rule matches on drive C: (caches, temp files,
+  chat app files, virtual disks and so on) and shows how much space can be
+  reclaimed. Results are grouped into "Safe to clean", "Better moved to
+  another drive" and "Needs your decision".
+- **Explain**: every item says what it is, what happens if it is removed, and
+  whether it can be recovered, in Chinese or English.
+- **Clean up**: deletes files (to the Recycle Bin), runs Windows' own cleanup
+  commands (DISM, `powercfg`, …), and compacts the virtual disks of WSL and
+  Docker Desktop.
+- **Migrate**: moves a folder (for example WeChat or QQ files) to another
+  drive and leaves a directory link in the old place, so programs keep
+  working. It refuses to start while the program that uses the folder (such
+  as WeChat) is still running.
+- **Undo**: every action is recorded in a journal. Deletions and migrations
+  can be undone on the History page ("History and undo").
+
+Not in v0.1 yet:
+
+- A separate elevated helper process. Actions that need administrator rights
+  only work when the whole app runs as administrator (see below).
+- A treemap (colored blocks) view of the drive.
+- An installer.
 
 ## Requirements
 
 - Windows 10 1809 or later
-- Rust stable (installed via [rustup](https://rustup.rs/)) with the MSVC toolchain
+- Rust stable, installed via [rustup](https://rustup.rs/) with the MSVC
+  toolchain (the default on Windows)
+- Visual Studio Build Tools with the "Desktop development with C++" workload
+  (the MSVC linker and the Windows SDK)
 
 ## Build and run
 
 ```powershell
-cargo build
-cargo run -p diskmate
+git clone https://github.com/GIS-Labs/diskmate.git
+cd diskmate
+cargo run -p diskmate --release
 ```
+
+The first build downloads and compiles all dependencies and takes several
+minutes. The program ends up in `target\release\diskmate.exe`.
 
 Run the same checks as CI:
 
@@ -28,6 +59,55 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+## Administrator rights
+
+diskmate starts as a normal user. Scanning and most actions work that way.
+These items need administrator rights:
+
+- Windows temporary files (`C:\Windows\Temp`)
+- Windows Update download cache
+- Old Windows installation (`Windows.old`)
+- Crash dumps and Windows error reports stored under `C:\Windows` or
+  `C:\ProgramData` (those in your user folder do not)
+- Delivery Optimization cache
+- Hibernation file (`powercfg /hibernate off`)
+- Component store cleanup (WinSxS, via DISM)
+- Compacting the WSL and Docker Desktop virtual disks (uses `diskpart`)
+
+When an action fails for lack of rights, the result offers "Restart as
+administrator", which asks for UAC confirmation and opens a new elevated
+diskmate. You can also start it with "Run as administrator" from the start.
+
+## Safety
+
+- **Deletion goes to the Recycle Bin.** v0.1 has no permanent delete. Paths
+  too long for the Recycle Bin are skipped and reported. Windows may not keep
+  very large items such as `Windows.old` in the Recycle Bin; that item's
+  explanation warns about it.
+- **Deletions and migrations can be undone** on the History page: recycled
+  files are put back, migrated folders are moved back and the link removed.
+  Commands (DISM, `powercfg`, …) and disk compaction cannot be undone; each
+  item's explanation says whether and how its effect can be reversed.
+- **Forbidden paths are never touched.** Rules in `rules/forbidden/` protect
+  places such as `C:\Windows\System32`, `C:\Windows\Installer`,
+  `C:\Program Files`, the page file and `System Volume Information`. Any action that would reach them is refused,
+  including undo. Drive roots, relative paths and paths with `..` are refused
+  too.
+- Files that are in use are skipped and reported, not forced.
+
+## Rules
+
+What diskmate knows about each item comes from rule files in `rules/`, one
+TOML file per rule, grouped by folder (`system`, `browser`, `chat`,
+`personal`, `dev`, `forbidden`). The rules are built into the program, so
+after changing or adding a rule, build again with `cargo run`.
+
+The file format is documented in [docs/rules.md](docs/rules.md). Rule
+contributions are welcome: a new rule for a program that fills up drive C:
+is usually a single TOML file. Please run it on a real machine first and make
+the explanation say what the item is, what happens if it is removed, and
+whether it can be recovered.
 
 ## Project layout
 
@@ -38,8 +118,9 @@ diskmate/
 │  ├─ rules/     rule loading, path expansion, matching, detection conditions
 │  ├─ actions/   delete, migrate, run commands, compact virtual disks
 │  └─ journal/   operation journal and undo
-├─ rules/        *.toml rule files
-└─ app/          Slint UI
+├─ rules/        *.toml rule files (built into the program)
+├─ docs/         rules.md: rule file format
+└─ app/          Slint UI and the diskmate program
 ```
 
 ## Files diskmate writes
@@ -48,6 +129,7 @@ diskmate/
 | --- | --- |
 | Config | `%LOCALAPPDATA%\diskmate\config.toml` |
 | Logs (daily, last 14 kept) | `%LOCALAPPDATA%\diskmate\logs\` |
+| Operation journal (for history and undo) | `%LOCALAPPDATA%\diskmate\journal\` |
 
 Set `DISKMATE_DATA_DIR` to use a different directory. Set `RUST_LOG` (for
 example `RUST_LOG=debug`) to change the log level.
