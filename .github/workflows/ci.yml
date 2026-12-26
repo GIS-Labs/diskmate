@@ -26,6 +26,11 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Only main writes the cache. PR runs restore main's cache but do not
+          # save their own: a PR's cache is scoped to its merge ref, no other
+          # branch can read it, and saving it took 1-4 minutes per run.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: cargo fmt
         run: cargo fmt --all --check
