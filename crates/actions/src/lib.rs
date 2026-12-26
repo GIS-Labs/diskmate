@@ -15,6 +15,9 @@
 //! action fail with [`ActionError::Forbidden`] or [`ActionError::UnsafePath`]
 //! before anything is touched.
 //!
+//! [`restore_recycled`] and [`undo_migration`] reverse a recycle-bin
+//! deletion and a migration; the journal crate uses them for undo.
+//!
 //! Actions that need administrator rights fail with
 //! [`ActionError::NeedsAdmin`]; the app then asks the user to restart it as
 //! administrator. There is no elevated helper process in v0.1.
@@ -27,6 +30,7 @@ mod guard;
 mod migrate;
 mod preview;
 mod process;
+mod restore;
 mod sys;
 mod vdisk;
 
@@ -37,6 +41,7 @@ pub use guard::{Guard, NoForbiddenRules};
 pub use migrate::{MigratePlan, MigrateReport, MigrateRequest};
 pub use preview::{PathPreview, Preview, Size};
 pub use process::running_processes;
+pub use restore::{restore_recycled, undo_migration, RestoreReport, UndoMigrateReport};
 pub use sys::{available_space, is_elevated};
 pub use vdisk::{CompactPlan, CompactReport, VdiskKind};
 
