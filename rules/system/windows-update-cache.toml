@@ -1,0 +1,14 @@
+[rule]
+id = "windows-update-cache"
+group = "system"
+risk = "safe"
+action = { type = "delete" }
+paths = ["%WINDIR%/SoftwareDistribution/Download/*"]
+
+[rule.name]
+zh = "Windows 更新下载缓存"
+en = "Windows Update download cache"
+
+[rule.explain]
+zh = "Windows 更新下载下来的安装文件，更新装完后一般不再需要。删除后，还没装完的更新会重新下载；正在下载或安装更新时请等它完成再清理。需要管理员权限。默认移到回收站，可以还原。"
+en = "Installation files downloaded by Windows Update; usually not needed once the updates are installed. Updates that are not installed yet are downloaded again; wait for a running update to finish first. Needs administrator rights. They go to the Recycle Bin by default and can be restored."

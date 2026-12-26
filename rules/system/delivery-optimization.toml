@@ -1,0 +1,14 @@
+[rule]
+id = "delivery-optimization"
+group = "system"
+risk = "safe"
+action = { type = "command", run = "powershell -NoProfile -Command Delete-DeliveryOptimizationCache -Force", timeout_secs = 300 }
+paths = ["%WINDIR%/ServiceProfiles/NetworkService/AppData/Local/Microsoft/Windows/DeliveryOptimization/Cache"]
+
+[rule.name]
+zh = "传递优化缓存"
+en = "Delivery Optimization cache"
+
+[rule.explain]
+zh = "Windows 用来和局域网或互联网上的其他电脑共享更新、应用的缓存。用系统自带命令清理，清理后只是不再分享给其他电脑，需要时会重新下载。需要管理员权限。清理不能撤销，但内容可以重新下载。"
+en = "Cache Windows uses to share updates and apps with other PCs on your network or the internet. Cleared with the built-in command; afterwards nothing is shared and content is downloaded again when needed. Needs administrator rights. Cannot be undone, but the content can be downloaded again."

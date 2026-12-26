@@ -1,0 +1,17 @@
+[rule]
+id = "wsl-vdisk"
+group = "dev"
+risk = "confirm"
+action = { type = "compact-vdisk" }
+paths = [
+    "%LOCALAPPDATA%/Packages/*/LocalState/ext4.vhdx",
+    "%LOCALAPPDATA%/wsl/*/ext4.vhdx",
+]
+
+[rule.name]
+zh = "WSL 虚拟磁盘"
+en = "WSL virtual disks"
+
+[rule.explain]
+zh = "WSL 里各个 Linux 发行版（如 Ubuntu）的虚拟磁盘。在 Linux 里删了文件后它不会自动变小，压缩可以把空出来的空间还给 C 盘，里面的数据不受影响。不要直接删除这个文件，否则整个发行版和里面的文件都会丢失。压缩前会先执行 wsl --shutdown 关闭所有发行版，请先保存在 WSL 里的工作。压缩不需要也不能撤销。"
+en = "Virtual disks of the Linux distributions (such as Ubuntu) in WSL. They do not shrink when you delete files in Linux; compacting gives the free space back to drive C: and leaves the data intact. Never delete the file itself, or the whole distribution and its files are lost. WSL is shut down (wsl --shutdown) before compacting, so save your work in WSL first. Compacting needs no undo and cannot be undone."

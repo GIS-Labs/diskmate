@@ -1,0 +1,13 @@
+[rule]
+id = "forbidden-windows-installer"
+group = "system"
+risk = "forbidden"
+paths = ["%WINDIR%/Installer"]
+
+[rule.name]
+zh = "Windows Installer 缓存"
+en = "Windows Installer cache"
+
+[rule.explain]
+zh = "已安装软件的安装包副本（.msi、.msp），常有几 GB。卸载、修复和打补丁时都要用到，删除后这些软件可能无法卸载或更新，而且很难恢复。diskmate 只显示占用，不允许任何操作；想减小它，请卸载不用的软件。"
+en = "Copies of the installers (.msi, .msp) of installed software, often several GB. They are needed to uninstall, repair and patch that software; once deleted it may be impossible to uninstall or update, and this is hard to fix. diskmate shows the size only and allows no action; uninstall software you no longer use to shrink it."

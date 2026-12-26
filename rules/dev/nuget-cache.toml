@@ -1,0 +1,18 @@
+[rule]
+id = "nuget-cache"
+group = "dev"
+risk = "safe"
+action = { type = "delete" }
+paths = [
+    "%USERPROFILE%/.nuget/packages",
+    "%LOCALAPPDATA%/NuGet/v3-cache",
+]
+detect = { path = "%USERPROFILE%/.nuget/packages" }
+
+[rule.name]
+zh = "NuGet 缓存"
+en = "NuGet cache"
+
+[rule.explain]
+zh = ".NET 的 NuGet 全局包目录和 HTTP 缓存。删除后下次还原或构建项目时会重新下载。请先关闭 Visual Studio 和正在运行的 dotnet 进程。默认移到回收站，可以还原。"
+en = "The NuGet global packages folder and HTTP cache used by .NET. Packages are downloaded again the next time a project is restored or built. Close Visual Studio and running dotnet processes first. They go to the Recycle Bin by default and can be restored."

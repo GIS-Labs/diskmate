@@ -1,0 +1,18 @@
+[rule]
+id = "forbidden-windows-system"
+group = "system"
+risk = "forbidden"
+paths = [
+    "%WINDIR%/System32",
+    "%WINDIR%/SysWOW64",
+    "%WINDIR%/Fonts",
+    "%WINDIR%/Boot",
+]
+
+[rule.name]
+zh = "Windows 系统文件"
+en = "Windows system files"
+
+[rule.explain]
+zh = "Windows 运行必需的程序、驱动和字体。删除或移动其中任何文件都可能让系统无法启动，只能重装或用安装盘修复。diskmate 只显示占用，不允许任何操作。"
+en = "Programs, drivers and fonts Windows needs to run. Deleting or moving anything here can leave Windows unable to start, fixable only by repair or reinstall. diskmate shows the size only and allows no action."

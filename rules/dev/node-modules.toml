@@ -1,0 +1,22 @@
+[rule]
+id = "node-modules"
+group = "dev"
+risk = "confirm"
+action = { type = "delete" }
+# `**` walks the whole tree, so only look under common project folders.
+paths = [
+    "%USERPROFILE%/source/**/node_modules",
+    "%USERPROFILE%/repos/**/node_modules",
+    "%USERPROFILE%/projects/**/node_modules",
+    "%USERPROFILE%/code/**/node_modules",
+    "%USERPROFILE%/dev/**/node_modules",
+    "%USERPROFILE%/Desktop/**/node_modules",
+]
+
+[rule.name]
+zh = "项目的 node_modules"
+en = "Project node_modules folders"
+
+[rule.explain]
+zh = "Node.js 项目安装的依赖包，每个项目一份，旧项目的常常没人管。删除后在项目里重新运行 npm install（或 yarn、pnpm install）就能装回来。只查找 source、repos、projects、code、dev 和桌面下的项目。请勾选不再常用的项目。默认移到回收站，可以还原。"
+en = "Dependencies installed by Node.js projects, one copy per project; those of old projects are often forgotten. Run npm install (or yarn / pnpm install) in the project to get them back. Only projects under source, repos, projects, code, dev and the Desktop are found. Select the projects you no longer use. They go to the Recycle Bin by default and can be restored."

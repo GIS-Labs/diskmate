@@ -166,3 +166,24 @@ reported with the file name and skipped; the remaining rules still load:
   type, ...): the message names the rule and the field.
 - Two files using the same `id`: the second is skipped, and the message
   names both files.
+
+## Bundled rules
+
+The rules shipped with diskmate are in `rules/`, one folder per group
+(`system`, `browser`, `chat`, `personal`, `dev`) plus `forbidden/` for the
+protected paths. A test loads them all and fails on any error:
+
+```powershell
+cargo test -p diskmate-rules --test bundled_rules
+```
+
+To see what each rule matches on your machine (and check that no rule
+reaches a forbidden path), run the ignored test by hand:
+
+```powershell
+cargo test -p diskmate-rules --test bundled_rules -- --ignored --nocapture
+```
+
+When adding a rule, run it on a real machine first and make the explanation
+say what the item is, what happens if it is removed, and whether it can be
+recovered.
