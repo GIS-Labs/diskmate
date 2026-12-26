@@ -1,0 +1,524 @@
+//! Reading rule files.
+
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::detect::RegistryKey;
+use crate::error::RuleError;
+use crate::model::{Action, Detect, LocalizedText, Risk, Rule, RuleSet};
+use crate::pattern::PathPattern;
+
+/// Result of loading a directory: the rules that loaded fine, and a list of
+/// problems with the others.
+#[derive(Debug, Default)]
+pub struct LoadReport {
+    pub rules: RuleSet,
+    pub errors: Vec<RuleError>,
+}
+
+/// Loads every `*.toml` file under `dir` (including subdirectories), in
+/// path order. A broken file is reported in [`LoadReport::errors`] and
+/// skipped; the others still load. A rule whose id is already taken is
+/// skipped as well.
+pub fn load_dir(dir: &Path) -> LoadReport {
+    let mut report = LoadReport::default();
+    let mut files = Vec::new();
+    collect_toml_files(dir, &mut files, &mut report.errors);
+    files.sort();
+    for file in files {
+        match load_file(&file).and_then(|rule| report.rules.insert(rule)) {
+            Ok(()) => {}
+            Err(err) => report.errors.push(err),
+        }
+    }
+    report
+}
+
+fn collect_toml_files(dir: &Path, files: &mut Vec<PathBuf>, errors: &mut Vec<RuleError>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(source) => {
+            errors.push(RuleError::Io {
+                path: dir.to_path_buf(),
+                source,
+            });
+            return;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(source) => {
+                errors.push(RuleError::Io {
+                    path: dir.to_path_buf(),
+                    source,
+                });
+                continue;
+            }
+        };
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            collect_toml_files(&path, files, errors);
+        } else if file_type.is_file()
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+        {
+            files.push(path);
+        }
+    }
+}
+
+/// Loads one rule file.
+pub fn load_file(path: &Path) -> Result<Rule, RuleError> {
+    let text = std::fs::read_to_string(path).map_err(|source| RuleError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    parse_rule(&text, &path.display().to_string())
+}
+
+/// Parses and validates the text of one rule file. `origin` names the
+/// source in error messages (usually the file path).
+pub fn parse_rule(text: &str, origin: &str) -> Result<Rule, RuleError> {
+    let raw: RawFile = toml::from_str(text).map_err(|err| RuleError::Parse {
+        origin: origin.to_string(),
+        message: err.to_string().trim_end().to_string(),
+    })?;
+    let id = raw.rule.id.clone();
+    raw.rule
+        .validate(origin)
+        .map_err(|message| RuleError::Invalid {
+            origin: origin.to_string(),
+            id,
+            message,
+        })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFile {
+    rule: RawRule,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRule {
+    id: String,
+    group: String,
+    risk: Risk,
+    #[serde(default)]
+    action: Option<RawAction>,
+    paths: Vec<String>,
+    #[serde(default)]
+    detect: Option<RawDetect>,
+    name: LocalizedText,
+    explain: LocalizedText,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAction {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    run: Option<String>,
+    #[serde(default)]
+    timeout_secs: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDetect {
+    #[serde(default)]
+    path: Option<OneOrMany>,
+    #[serde(default)]
+    command: Option<OneOrMany>,
+    #[serde(default)]
+    registry: Option<OneOrMany>,
+}
+
+/// A string or a list of strings.
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "a string or a list of strings")]
+enum OneOrMany {
+    One(String),
+    Many(Vec<String>),
+}
+
+fn into_vec(value: Option<OneOrMany>) -> Vec<String> {
+    match value {
+        None => Vec::new(),
+        Some(OneOrMany::One(s)) => vec![s],
+        Some(OneOrMany::Many(v)) => v,
+    }
+}
+
+impl RawRule {
+    fn validate(self, origin: &str) -> Result<Rule, String> {
+        check_slug("id", &self.id)?;
+        check_slug("group", &self.group)?;
+
+        let action = match self.action {
+            None => Action::None,
+            Some(raw) => raw.validate()?,
+        };
+        if self.risk == Risk::Forbidden && action != Action::None {
+            return Err(
+                "a rule with risk = \"forbidden\" must not have an action (omit `action` or use type = \"none\")"
+                    .into(),
+            );
+        }
+
+        if self.paths.is_empty() {
+            return Err("`paths` must list at least one path".into());
+        }
+        let paths = self
+            .paths
+            .iter()
+            .map(|p| PathPattern::parse(p).map_err(|e| format!("`paths`: {e}")))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let detect = match self.detect {
+            None => Detect::default(),
+            Some(raw) => raw.validate()?,
+        };
+
+        for (field, text) in [("name", &self.name), ("explain", &self.explain)] {
+            if text.zh.trim().is_empty() || text.en.trim().is_empty() {
+                return Err(format!("`{field}` needs non-empty `zh` and `en` text"));
+            }
+        }
+
+        Ok(Rule {
+            id: self.id,
+            group: self.group,
+            risk: self.risk,
+            action,
+            paths,
+            detect,
+            name: self.name,
+            explain: self.explain,
+            origin: origin.to_string(),
+        })
+    }
+}
+
+impl RawAction {
+    fn validate(self) -> Result<Action, String> {
+        let kind = self.kind.as_str();
+        if kind != "command" && (self.run.is_some() || self.timeout_secs.is_some()) {
+            return Err(format!(
+                "`action`: `run` and `timeout_secs` only apply to type = \"command\", not \"{kind}\""
+            ));
+        }
+        match kind {
+            "none" => Ok(Action::None),
+            "delete" => Ok(Action::Delete),
+            "migrate" => Ok(Action::Migrate),
+            "compact-vdisk" => Ok(Action::CompactVdisk),
+            "command" => {
+                let run = self
+                    .run
+                    .filter(|r| !r.trim().is_empty())
+                    .ok_or("`action`: type = \"command\" needs a non-empty `run`")?;
+                if self.timeout_secs == Some(0) {
+                    return Err("`action`: `timeout_secs` must be greater than 0".into());
+                }
+                Ok(Action::Command {
+                    run,
+                    timeout_secs: self.timeout_secs,
+                })
+            }
+            other => Err(format!(
+                "`action`: unknown type \"{other}\", expected one of none, delete, command, migrate, compact-vdisk"
+            )),
+        }
+    }
+}
+
+impl RawDetect {
+    fn validate(self) -> Result<Detect, String> {
+        let paths = into_vec(self.path)
+            .iter()
+            .map(|p| PathPattern::parse(p).map_err(|e| format!("`detect.path`: {e}")))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let commands = into_vec(self.command);
+        for command in &commands {
+            if command.trim().is_empty() || command.contains(['/', '\\', ' ']) {
+                return Err(format!(
+                    "`detect.command`: `{command}` must be a bare program name such as `npm`"
+                ));
+            }
+        }
+
+        let registry = into_vec(self.registry)
+            .iter()
+            .map(|k| RegistryKey::parse(k).map_err(|e| format!("`detect.registry`: {e}")))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(Detect {
+            paths,
+            commands,
+            registry,
+        })
+    }
+}
+
+fn check_slug(field: &str, value: &str) -> Result<(), String> {
+    let ok = !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !value.starts_with('-')
+        && !value.ends_with('-');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{field}` = \"{value}\" may only use lower-case letters, digits and `-`"
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The example from the design (GT-150), verbatim.
+    const NPM_CACHE: &str = r#"
+[rule]
+id = "npm-cache"
+group = "dev"
+risk = "safe"            # safe / confirm / migrate / forbidden
+action = { type = "command", run = "npm cache clean --force" }
+paths = ["%LOCALAPPDATA%/npm-cache"]
+detect = { command = "npm" }
+
+[rule.name]
+zh = "npm 缓存"
+en = "npm cache"
+
+[rule.explain]
+zh = "npm 下载过的包副本，删除后需要时会重新下载。"
+en = "Copies of downloaded npm packages; re-downloaded when needed."
+"#;
+
+    fn rule_with(extra: &str) -> String {
+        format!(
+            r#"
+[rule]
+id = "x"
+group = "dev"
+{extra}
+
+[rule.name]
+zh = "名"
+en = "name"
+
+[rule.explain]
+zh = "说明"
+en = "explain"
+"#
+        )
+    }
+
+    fn invalid_message(text: &str) -> String {
+        match parse_rule(text, "test.toml") {
+            Err(RuleError::Invalid { message, .. }) => message,
+            other => panic!("expected Invalid, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_the_design_example() {
+        let rule = parse_rule(NPM_CACHE, "npm-cache.toml").unwrap();
+        assert_eq!(rule.id, "npm-cache");
+        assert_eq!(rule.group, "dev");
+        assert_eq!(rule.risk, Risk::Safe);
+        assert_eq!(
+            rule.action,
+            Action::Command {
+                run: "npm cache clean --force".into(),
+                timeout_secs: None
+            }
+        );
+        assert_eq!(rule.paths[0].as_str(), "%LOCALAPPDATA%/npm-cache");
+        assert_eq!(rule.detect.commands, vec!["npm".to_string()]);
+        assert_eq!(rule.name.get(crate::Lang::Zh), "npm 缓存");
+        assert_eq!(
+            rule.explain.get(crate::Lang::En),
+            "Copies of downloaded npm packages; re-downloaded when needed."
+        );
+        assert_eq!(rule.origin, "npm-cache.toml");
+    }
+
+    #[test]
+    fn parses_all_action_types_and_detect_lists() {
+        let text = rule_with(
+            r#"risk = "migrate"
+action = { type = "migrate" }
+paths = ["%APPDATA%/Tencent", 'C:\Data\*']
+detect = { path = ["%APPDATA%/Tencent"], command = ["a", "b"], registry = 'HKCU\Software\Tencent' }"#,
+        );
+        let rule = parse_rule(&text, "t").unwrap();
+        assert_eq!(rule.action, Action::Migrate);
+        assert_eq!(rule.paths.len(), 2);
+        assert_eq!(rule.detect.paths.len(), 1);
+        assert_eq!(rule.detect.commands.len(), 2);
+        assert_eq!(rule.detect.registry.len(), 1);
+
+        for (ty, expected) in [
+            ("none", Action::None),
+            ("delete", Action::Delete),
+            ("compact-vdisk", Action::CompactVdisk),
+        ] {
+            let text = rule_with(&format!(
+                "risk = \"confirm\"\naction = {{ type = \"{ty}\" }}\npaths = [\"C:/x\"]"
+            ));
+            assert_eq!(parse_rule(&text, "t").unwrap().action, expected);
+        }
+
+        let text = rule_with(
+            r#"risk = "safe"
+action = { type = "command", run = "pip cache purge", timeout_secs = 60 }
+paths = ["C:/x"]"#,
+        );
+        assert_eq!(
+            parse_rule(&text, "t").unwrap().action,
+            Action::Command {
+                run: "pip cache purge".into(),
+                timeout_secs: Some(60)
+            }
+        );
+    }
+
+    #[test]
+    fn forbidden_rule_without_action() {
+        let text = rule_with("risk = \"forbidden\"\npaths = [\"%WINDIR%/System32\"]");
+        let rule = parse_rule(&text, "t").unwrap();
+        assert_eq!(rule.risk, Risk::Forbidden);
+        assert_eq!(rule.action, Action::None);
+    }
+
+    #[test]
+    fn forbidden_rule_with_action_is_rejected() {
+        let text = rule_with(
+            "risk = \"forbidden\"\naction = { type = \"delete\" }\npaths = [\"%WINDIR%/System32\"]",
+        );
+        assert!(invalid_message(&text).contains("forbidden"));
+    }
+
+    #[test]
+    fn syntax_errors_name_the_file_and_line() {
+        let err = parse_rule("[rule\nid = 1", "broken.toml").unwrap_err();
+        let RuleError::Parse { origin, message } = &err else {
+            panic!("expected Parse, got {err:?}");
+        };
+        assert_eq!(origin, "broken.toml");
+        assert!(message.contains("line 1"), "{message}");
+        assert!(err.to_string().starts_with("broken.toml: "));
+    }
+
+    #[test]
+    fn shape_errors_are_reported() {
+        let cases = [
+            // missing field
+            rule_with("risk = \"safe\""),
+            // unknown field
+            rule_with("risk = \"safe\"\npaths = [\"C:/x\"]\ncolour = \"red\""),
+            // unknown risk
+            rule_with("risk = \"maybe\"\npaths = [\"C:/x\"]"),
+            // wrong type
+            rule_with("risk = \"safe\"\npaths = \"C:/x\""),
+            // unknown field in action
+            rule_with(
+                "risk = \"safe\"\naction = { type = \"delete\", force = true }\npaths = [\"C:/x\"]",
+            ),
+            // unknown detect kind
+            rule_with("risk = \"safe\"\npaths = [\"C:/x\"]\ndetect = { process = \"x\" }"),
+        ];
+        for text in cases {
+            let err = parse_rule(&text, "t.toml").unwrap_err();
+            assert!(matches!(err, RuleError::Parse { .. }), "{err:?}");
+        }
+        // missing language
+        let text = r#"
+[rule]
+id = "x"
+group = "dev"
+risk = "safe"
+paths = ["C:/x"]
+[rule.name]
+zh = "名"
+[rule.explain]
+zh = "说明"
+en = "explain"
+"#;
+        let err = parse_rule(text, "t.toml").unwrap_err();
+        assert!(err.to_string().contains("en"), "{err}");
+    }
+
+    #[test]
+    fn value_errors_are_reported() {
+        let cases = [
+            ("risk = \"safe\"\npaths = []", "at least one path"),
+            ("risk = \"safe\"\npaths = [\"npm-cache\"]", "absolute"),
+            ("risk = \"safe\"\npaths = [\"%TEMP\"]", "unclosed"),
+            ("risk = \"safe\"\naction = { type = \"zap\" }\npaths = [\"C:/x\"]", "unknown type"),
+            ("risk = \"safe\"\naction = { type = \"command\" }\npaths = [\"C:/x\"]", "`run`"),
+            ("risk = \"safe\"\naction = { type = \"delete\", run = \"x\" }\npaths = [\"C:/x\"]", "only apply"),
+            ("risk = \"safe\"\naction = { type = \"command\", run = \"x\", timeout_secs = 0 }\npaths = [\"C:/x\"]", "greater than 0"),
+            ("risk = \"safe\"\npaths = [\"C:/x\"]\ndetect = { command = \"C:/bin/npm\" }", "bare program"),
+            ("risk = \"safe\"\npaths = [\"C:/x\"]\ndetect = { registry = \"HKXX/a\" }", "HKLM"),
+            ("risk = \"safe\"\npaths = [\"C:/x\"]\ndetect = { path = \"rel\" }", "detect.path"),
+        ];
+        for (extra, needle) in cases {
+            let message = invalid_message(&rule_with(extra));
+            assert!(message.contains(needle), "`{needle}` not in `{message}`");
+        }
+
+        let bad_id = rule_with("risk = \"safe\"\npaths = [\"C:/x\"]")
+            .replace("id = \"x\"", "id = \"Bad Id\"");
+        assert!(invalid_message(&bad_id).contains("`id`"));
+
+        let empty_text =
+            rule_with("risk = \"safe\"\npaths = [\"C:/x\"]").replace("en = \"name\"", "en = \" \"");
+        assert!(invalid_message(&empty_text).contains("`name`"));
+    }
+
+    #[test]
+    fn load_dir_keeps_good_files_and_reports_bad_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("dev")).unwrap();
+        std::fs::write(root.join("dev/npm-cache.toml"), NPM_CACHE).unwrap();
+        std::fs::write(root.join("broken.toml"), "[rule\n").unwrap();
+        std::fs::write(root.join("dup.toml"), NPM_CACHE).unwrap();
+        std::fs::write(root.join("readme.md"), "not a rule").unwrap();
+        let other = rule_with("risk = \"safe\"\npaths = [\"C:/x\"]");
+        std::fs::write(root.join("x.TOML"), other).unwrap();
+
+        let report = load_dir(root);
+        let ids: Vec<_> = report.rules.rules().iter().map(|r| r.id.as_str()).collect();
+        // Sorted by path: broken.toml, dev/npm-cache.toml, dup.toml, x.TOML.
+        assert_eq!(ids, vec!["npm-cache", "x"]);
+        assert_eq!(report.errors.len(), 2, "{:?}", report.errors);
+        assert!(matches!(report.errors[0], RuleError::Parse { .. }));
+        assert!(matches!(report.errors[1], RuleError::DuplicateId { .. }));
+        assert!(report.errors[1].to_string().contains("npm-cache.toml"));
+    }
+
+    #[test]
+    fn load_dir_on_missing_directory_reports_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = load_dir(&dir.path().join("nope"));
+        assert!(report.rules.is_empty());
+        assert!(matches!(report.errors[..], [RuleError::Io { .. }]));
+    }
+}

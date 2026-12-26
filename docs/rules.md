@@ -1,0 +1,168 @@
+# Rule file format
+
+Each rule describes one kind of space user on the C: drive: where it lives,
+what it is, how risky it is to remove, and what diskmate can do about it.
+Rules live in the `rules/` directory, one rule per `*.toml` file.
+Subdirectories are allowed (e.g. `rules/dev/npm-cache.toml`).
+
+The rule engine is in `crates/rules`.
+
+## Example
+
+```toml
+[rule]
+id = "npm-cache"
+group = "dev"
+risk = "safe"            # safe / confirm / migrate / forbidden
+action = { type = "command", run = "npm cache clean --force" }
+paths = ["%LOCALAPPDATA%/npm-cache"]
+detect = { command = "npm" }
+
+[rule.name]
+zh = "npm 缓存"
+en = "npm cache"
+
+[rule.explain]
+zh = "npm 下载过的包副本，删除后需要时会重新下载。"
+en = "Copies of downloaded npm packages; re-downloaded when needed."
+```
+
+## Fields
+
+Everything sits under `[rule]`. Unknown fields are an error, so typos are
+caught instead of silently ignored.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `id` | yes | Unique id. Lower-case letters, digits and `-`, e.g. `npm-cache`. |
+| `group` | yes | Category, same character set as `id`. Use `system`, `browser`, `chat`, `personal` or `dev`. |
+| `risk` | yes | `safe`, `confirm`, `migrate` or `forbidden`, see below. |
+| `action` | no | What diskmate does, see below. Omitted means `none`. |
+| `paths` | yes | One or more path patterns, see below. |
+| `detect` | no | Conditions for showing the rule, see below. |
+| `name.zh`, `name.en` | yes | Short name in Chinese and English. |
+| `explain.zh`, `explain.en` | yes | What it is, what happens if it is removed, whether it can be recovered. |
+
+### `risk`
+
+| Value | Meaning |
+| --- | --- |
+| `safe` | Can be cleaned without asking; it is regenerated when needed. |
+| `confirm` | Can be cleaned, but the user should look first. |
+| `migrate` | Should be moved to another drive rather than deleted. |
+| `forbidden` | Must never be touched. diskmate shows its size only. |
+
+### `action`
+
+An inline table with a `type`:
+
+| `type` | Extra fields | Meaning |
+| --- | --- | --- |
+| `none` | | Nothing to run; the explanation tells the user what to do. |
+| `delete` | | Delete the matched paths (to the recycle bin by default). |
+| `command` | `run` (required), `timeout_secs` (optional, > 0) | Run a command, e.g. `npm cache clean --force`. |
+| `migrate` | | Move to another drive and leave a directory junction. |
+| `compact-vdisk` | | Compact a virtual disk (Docker Desktop, WSL). |
+
+A `forbidden` rule must not have an action (omit it or use `none`).
+
+### `paths`
+
+A list of absolute path patterns. Both `/` and `\` work as separators. In
+TOML, write Windows paths in single quotes (`'C:\Windows\Temp'`) or use `/`,
+because `\` starts an escape inside double quotes.
+
+A pattern must start with a drive (`C:/`), a UNC prefix (`\\server`) or an
+environment variable. `..` is not allowed.
+
+**Environment variables** are written `%NAME%`, case-insensitive. Any
+variable of the running process can be used; the common ones are:
+
+| Variable | Typical value |
+| --- | --- |
+| `%USERPROFILE%` | `C:\Users\<name>` |
+| `%LOCALAPPDATA%` | `C:\Users\<name>\AppData\Local` |
+| `%APPDATA%` | `C:\Users\<name>\AppData\Roaming` |
+| `%TEMP%`, `%TMP%` | `C:\Users\<name>\AppData\Local\Temp` |
+| `%WINDIR%`, `%SYSTEMROOT%` | `C:\Windows` |
+| `%SYSTEMDRIVE%` | `C:` |
+| `%PROGRAMDATA%` | `C:\ProgramData` |
+| `%PROGRAMFILES%` | `C:\Program Files` |
+| `%PROGRAMFILES(X86)%` | `C:\Program Files (x86)` |
+
+If a variable is not set (or is empty), that pattern matches nothing.
+Wildcard characters inside a variable's value are taken literally.
+
+**Wildcards** are matched case-insensitively:
+
+| Wildcard | Matches |
+| --- | --- |
+| `*` | Any characters within one path component, e.g. `%TEMP%/*` |
+| `?` | One character |
+| `**` | Any number of directories, e.g. `%USERPROFILE%/**/node_modules` |
+| `[abc]`, `[!abc]` | One character from (or not from) the set |
+
+Use `%TEMP%/*` to mean "everything inside the folder" and `%TEMP%` to mean
+"the folder itself". Only paths that exist are matched. When one matched
+path lies inside another of the same rule, only the outer one is kept, so
+nothing is counted twice. `**` walks the whole tree below it, so keep it
+under a narrow starting directory.
+
+### `detect`
+
+Conditions that must **all** hold for the rule to be shown, e.g. only show
+the npm rule when npm is installed. Each key takes a string or a list of
+strings; with a list, every entry must hold.
+
+| Key | Holds when |
+| --- | --- |
+| `path` | At least one path matches the pattern (same syntax as `paths`). |
+| `command` | The program is found on `PATH`, trying the extensions in `PATHEXT` (so `npm` finds `npm.cmd`). Bare names only. |
+| `registry` | The registry key exists. Starts with `HKLM`, `HKCU`, `HKCR` or `HKU` (or the long `HKEY_...` form). |
+
+```toml
+detect = { command = "docker", registry = 'HKLM\SOFTWARE\Docker Inc.' }
+```
+
+A rule whose conditions fail is not shown. A rule whose conditions hold but
+whose paths do not exist is still returned with no paths; the UI decides
+whether to show it.
+
+## Forbidden paths
+
+A `forbidden` rule marks paths that must never be touched, such as
+`%WINDIR%/System32`. Forbidden rules take priority over all other rules:
+
+- A path matched by any rule is **blocked** when it is a forbidden path,
+  lies inside one, or contains one (acting on it would reach the forbidden
+  path). Comparison ignores case and the kind of separator.
+- Blocked paths still show their size, but never count as reclaimable and
+  no action may run on them.
+- Forbidden paths are protected even when the forbidden rule's own `detect`
+  conditions fail.
+
+Code that runs actions must check `Resolved::forbidden_by(path)` right
+before touching a path.
+
+## Reclaimable space
+
+After a scan, the engine looks up the size of every matched path (both the
+logical size and the space allocated on disk) and adds them up per rule:
+
+- `total`: all matched paths that were scanned.
+- `reclaimable`: the same, minus blocked paths. Zero for rules whose action
+  is `none` and for forbidden rules.
+
+Paths shared by two different rules are counted in both rules.
+
+## Errors
+
+Loading a rules directory never stops at a bad file. Each problem is
+reported with the file name and skipped; the remaining rules still load:
+
+- Invalid TOML, a missing or unknown field, or a wrong type: the message
+  gives the line and column.
+- A value that is not allowed (bad `id`, relative path, unknown action
+  type, ...): the message names the rule and the field.
+- Two files using the same `id`: the second is skipped, and the message
+  names both files.
