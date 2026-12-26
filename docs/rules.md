@@ -106,7 +106,9 @@ Use `%TEMP%/*` to mean "everything inside the folder" and `%TEMP%` to mean
 "the folder itself". Only paths that exist are matched. When one matched
 path lies inside another of the same rule, only the outer one is kept, so
 nothing is counted twice. `**` walks the whole tree below it, so keep it
-under a narrow starting directory.
+under a narrow starting directory. The walk below `**` does not look inside
+a folder that already matched (so `**/node_modules` never enters a
+`node_modules` folder) and does not follow directory links or junctions.
 
 ### `detect`
 

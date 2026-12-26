@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use diskmate_rules::{load_dir, Action, Risk, SystemEnvironment};
+use diskmate_rules::{load_dir, Action, Environment, RegistryKey, Risk, SystemEnvironment};
 
 const GROUPS: [&str; 5] = ["system", "browser", "chat", "personal", "dev"];
 
@@ -42,6 +42,52 @@ fn bundled_rules_load_without_errors() {
             );
         }
     }
+}
+
+/// An environment where only `%USERPROFILE%` is set.
+struct Profile(String);
+
+impl Environment for Profile {
+    fn var(&self, name: &str) -> Option<String> {
+        (name == "USERPROFILE").then(|| self.0.clone())
+    }
+
+    fn registry_key_exists(&self, _key: &RegistryKey) -> bool {
+        false
+    }
+}
+
+#[test]
+fn node_modules_rule_keeps_only_the_outer_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    for p in [
+        "source/app/node_modules/react/node_modules/x",
+        "source/app/src",
+        "repos/group/lib/node_modules/.bin",
+        "Desktop/demo/node_modules",
+        "Documents/other/node_modules",
+    ] {
+        std::fs::create_dir_all(home.join(p)).unwrap();
+    }
+
+    let report = load_dir(&rules_dir());
+    let resolved = report
+        .rules
+        .resolve(&Profile(home.to_str().unwrap().to_string()));
+    let rule = resolved
+        .rules()
+        .iter()
+        .find(|r| r.rule.id == "node-modules")
+        .unwrap();
+    assert_eq!(
+        rule.paths,
+        vec![
+            home.join("Desktop/demo/node_modules"),
+            home.join("repos/group/lib/node_modules"),
+            home.join("source/app/node_modules"),
+        ]
+    );
 }
 
 /// Resolves every rule on this machine and prints what it matched, to check
