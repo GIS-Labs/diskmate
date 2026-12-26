@@ -24,6 +24,7 @@ diskmate-scan = { path = "crates/scan" }
 anyhow = "1"
 dirs = "6"
 glob = "0.3"
+jwalk = "0.9"
 serde = { version = "1", features = ["derive"] }
 slint = "1"
 slint-build = "1"
@@ -33,6 +34,7 @@ toml = "0.8"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+windows-sys = "0.61"
 winreg = "0.55"
 
 [workspace.lints.rust]
