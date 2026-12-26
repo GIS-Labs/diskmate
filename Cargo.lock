@@ -981,6 +981,7 @@ dependencies = [
  "anyhow",
  "dirs",
  "diskmate-actions",
+ "diskmate-journal",
  "diskmate-rules",
  "diskmate-scan",
  "serde",
