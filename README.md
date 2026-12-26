@@ -56,7 +56,6 @@ want its config, logs and journal gone too.
 
 To build from source you need:
 
-
 - Windows 10 1809 or later
 - Rust stable, installed via [rustup](https://rustup.rs/) with the MSVC
   toolchain (the default on Windows)

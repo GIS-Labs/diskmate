@@ -34,7 +34,6 @@ v0.1 还不能做：
 
 从源码构建需要：
 
-
 - Windows 10 1809 及以上
 - Rust stable（用 [rustup](https://rustup.rs/) 安装，使用 MSVC 工具链，Windows 上默认就是）
 - Visual Studio Build Tools，勾选“使用 C++ 的桌面开发”工作负载（提供 MSVC 链接器和 Windows SDK）
