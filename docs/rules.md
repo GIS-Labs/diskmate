@@ -40,6 +40,8 @@ caught instead of silently ignored.
 | `action` | no | What diskmate does, see below. Omitted means `none`. |
 | `paths` | yes | One or more path patterns, see below. |
 | `detect` | no | Conditions for showing the rule, see below. |
+| `min_size` | no | List only files of at least this size, e.g. `"1GB"`. See [File filters](#file-filters). |
+| `older_than_days` | no | List only files not modified for at least this many days. See [File filters](#file-filters). |
 | `name.zh`, `name.en` | yes | Short name in Chinese and English. |
 | `explain.zh`, `explain.en` | yes | What it is, what happens if it is removed, whether it can be recovered. |
 
@@ -129,6 +131,33 @@ detect = { command = "docker", registry = 'HKLM\SOFTWARE\Docker Inc.' }
 A rule whose conditions fail is not shown. A rule whose conditions hold but
 whose paths do not exist is still returned with no paths; the UI decides
 whether to show it.
+
+### File filters
+
+`min_size` and `older_than_days` turn a rule from "these folders" into
+"these files": instead of the matched paths themselves, the rule lists the
+single files at or below them that pass **every** filter that is set. Only
+those files count towards the rule's size and reclaimable space.
+
+```toml
+paths = ["%USERPROFILE%/Downloads"]
+min_size = "100MB"       # at least 100 MB ...
+older_than_days = 30     # ... and not modified for 30 days or more
+```
+
+| Field | Value | A file passes when |
+| --- | --- | --- |
+| `min_size` | A whole number with `B`, `KB`, `MB`, `GB` or `TB` (case-insensitive, 1 KB = 1024 bytes), or no unit for bytes. Greater than 0. | Its size (the logical file length) is **at least** this. |
+| `older_than_days` | A whole number greater than 0. | Its last-modified time is **at least** this many days ago. A file with an unknown or future time never passes. |
+
+- A matched file is checked itself; a matched folder is searched all the
+  way down. The search does not follow directory links or junctions and
+  skips folders it cannot read.
+- The search walks everything below the matched folders, so point `paths`
+  at specific folders, not at `%USERPROFILE%` or a whole drive.
+- Filters only work with action `delete` or `none`, which act on single
+  files, and not on `forbidden` rules: protection never depends on file
+  size or age. A file inside a forbidden path is still listed as blocked.
 
 ## Forbidden paths
 

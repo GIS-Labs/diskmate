@@ -1,6 +1,7 @@
 //! Detection conditions and access to the machine's environment.
 
 use std::path::Path;
+use std::time::SystemTime;
 
 /// What the rule engine needs to know about the machine besides the file
 /// system: environment variables and the registry. Tests substitute a fake.
@@ -10,6 +11,11 @@ pub trait Environment {
 
     /// Whether a registry key exists. Always `false` outside Windows.
     fn registry_key_exists(&self, key: &RegistryKey) -> bool;
+
+    /// The current time, used by the `older_than_days` filter.
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
 }
 
 /// The real environment of the running process.
@@ -132,6 +138,7 @@ pub(crate) mod tests {
     pub(crate) struct FakeEnv {
         vars: HashMap<String, String>,
         keys: HashSet<RegistryKey>,
+        now: Option<SystemTime>,
     }
 
     impl FakeEnv {
@@ -149,6 +156,11 @@ pub(crate) mod tests {
             self.keys.insert(RegistryKey::parse(key).unwrap());
             self
         }
+
+        pub(crate) fn now(mut self, now: SystemTime) -> Self {
+            self.now = Some(now);
+            self
+        }
     }
 
     impl Environment for FakeEnv {
@@ -158,6 +170,10 @@ pub(crate) mod tests {
 
         fn registry_key_exists(&self, key: &RegistryKey) -> bool {
             self.keys.contains(key)
+        }
+
+        fn now(&self) -> SystemTime {
+            self.now.unwrap_or_else(SystemTime::now)
         }
     }
 

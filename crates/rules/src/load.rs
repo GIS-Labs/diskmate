@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 use crate::detect::RegistryKey;
 use crate::error::RuleError;
+use crate::filter::{parse_size, Filter};
 use crate::model::{Action, Detect, LocalizedText, Risk, Rule, RuleSet};
 use crate::pattern::PathPattern;
 
@@ -116,6 +117,10 @@ struct RawRule {
     paths: Vec<String>,
     #[serde(default)]
     detect: Option<RawDetect>,
+    #[serde(default)]
+    min_size: Option<String>,
+    #[serde(default)]
+    older_than_days: Option<u32>,
     name: LocalizedText,
     explain: LocalizedText,
 }
@@ -188,6 +193,33 @@ impl RawRule {
             Some(raw) => raw.validate()?,
         };
 
+        let filter = Filter {
+            min_size: self
+                .min_size
+                .as_deref()
+                .map(parse_size)
+                .transpose()
+                .map_err(|e| format!("`min_size`: {e}"))?,
+            older_than_days: self.older_than_days,
+        };
+        if filter.older_than_days == Some(0) {
+            return Err("`older_than_days` must be greater than 0".into());
+        }
+        if !filter.is_empty() {
+            if self.risk == Risk::Forbidden {
+                return Err(
+                    "a rule with risk = \"forbidden\" must not use `min_size` or `older_than_days`: protection never depends on file size or age"
+                        .into(),
+                );
+            }
+            if !matches!(action, Action::None | Action::Delete) {
+                return Err(
+                    "`min_size` and `older_than_days` only work with action type \"delete\" or \"none\", which act on single files"
+                        .into(),
+                );
+            }
+        }
+
         for (field, text) in [("name", &self.name), ("explain", &self.explain)] {
             if text.zh.trim().is_empty() || text.en.trim().is_empty() {
                 return Err(format!("`{field}` needs non-empty `zh` and `en` text"));
@@ -201,6 +233,7 @@ impl RawRule {
             action,
             paths,
             detect,
+            filter,
             name: self.name,
             explain: self.explain,
             origin: origin.to_string(),
@@ -399,6 +432,35 @@ paths = ["C:/x"]"#,
     }
 
     #[test]
+    fn parses_file_filters() {
+        let rule = parse_rule(
+            &rule_with(
+                "risk = \"confirm\"\naction = { type = \"delete\" }\npaths = [\"C:/x\"]\nmin_size = \"1GB\"\nolder_than_days = 30",
+            ),
+            "x.toml",
+        )
+        .unwrap();
+        assert_eq!(
+            rule.filter,
+            Filter {
+                min_size: Some(1 << 30),
+                older_than_days: Some(30),
+            }
+        );
+
+        let plain =
+            parse_rule(&rule_with("risk = \"safe\"\npaths = [\"C:/x\"]"), "x.toml").unwrap();
+        assert!(plain.filter.is_empty());
+
+        // A negative number of days is a type error.
+        let negative = rule_with("risk = \"confirm\"\npaths = [\"C:/x\"]\nolder_than_days = -1");
+        assert!(matches!(
+            parse_rule(&negative, "x.toml"),
+            Err(RuleError::Parse { .. })
+        ));
+    }
+
+    #[test]
     fn forbidden_rule_without_action() {
         let text = rule_with("risk = \"forbidden\"\npaths = [\"%WINDIR%/System32\"]");
         let rule = parse_rule(&text, "t").unwrap();
@@ -477,6 +539,11 @@ en = "explain"
             ("risk = \"safe\"\npaths = [\"C:/x\"]\ndetect = { command = \"C:/bin/npm\" }", "bare program"),
             ("risk = \"safe\"\npaths = [\"C:/x\"]\ndetect = { registry = \"HKXX/a\" }", "HKLM"),
             ("risk = \"safe\"\npaths = [\"C:/x\"]\ndetect = { path = \"rel\" }", "detect.path"),
+            ("risk = \"confirm\"\npaths = [\"C:/x\"]\nmin_size = \"1.5GB\"", "`min_size`"),
+            ("risk = \"confirm\"\npaths = [\"C:/x\"]\nolder_than_days = 0", "greater than 0"),
+            ("risk = \"forbidden\"\npaths = [\"C:/x\"]\nmin_size = \"1GB\"", "protection never depends"),
+            ("risk = \"safe\"\naction = { type = \"command\", run = \"x\" }\npaths = [\"C:/x\"]\nolder_than_days = 3", "single files"),
+            ("risk = \"migrate\"\naction = { type = \"migrate\" }\npaths = [\"C:/x\"]\nmin_size = \"1GB\"", "single files"),
         ];
         for (extra, needle) in cases {
             let message = invalid_message(&rule_with(extra));

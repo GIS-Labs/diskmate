@@ -1,0 +1,16 @@
+[rule]
+id = "downloads-large-old"
+group = "personal"
+risk = "confirm"
+action = { type = "delete" }
+paths = ["%USERPROFILE%/Downloads"]
+min_size = "100MB"
+older_than_days = 30
+
+[rule.name]
+zh = "下载文件夹里的大文件、旧文件"
+en = "Large, old files in Downloads"
+
+[rule.explain]
+zh = "下载文件夹里超过 100 MB、并且 30 天以上没改过的文件，多半是装过的安装包、看过的视频和解压过的压缩包。这些是你自己的文件，diskmate 只列出来，不会自动勾选，请逐个看过再决定删哪些。删除后需要的话只能重新下载，但默认移到回收站，清空回收站之前可以还原。"
+en = "Files in Downloads that are over 100 MB and have not changed for 30 days or more: mostly installers already used, videos already watched and archives already unpacked. These are your own files: diskmate only lists them and selects nothing by default, so look through them and pick what to delete. Once deleted they have to be downloaded again if needed, but they go to the Recycle Bin by default and can be restored until it is emptied."

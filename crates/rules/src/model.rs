@@ -3,6 +3,7 @@
 use serde::Deserialize;
 
 use crate::detect::RegistryKey;
+use crate::filter::Filter;
 use crate::pattern::PathPattern;
 
 /// How risky it is to act on a rule's paths.
@@ -95,6 +96,9 @@ pub struct Rule {
     /// Paths the rule covers. Never empty.
     pub paths: Vec<PathPattern>,
     pub detect: Detect,
+    /// Conditions on single files (`min_size`, `older_than_days`). When set,
+    /// the rule lists only the files below its paths that pass.
+    pub filter: Filter,
     pub name: LocalizedText,
     pub explain: LocalizedText,
     /// Where the rule came from (file path), for error messages.
