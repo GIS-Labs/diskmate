@@ -638,9 +638,8 @@ fn undo(weak: &Weak<AppWindow>, state: &Shared, id: String) {
     let state = state.clone();
     std::thread::spawn(move || {
         // Forbidden paths are refused during an undo too.
-        let resolved = resolved.unwrap_or_else(|| {
-            Arc::new(scan_job::bundled_rules().0.resolve(&SystemEnvironment))
-        });
+        let resolved = resolved
+            .unwrap_or_else(|| Arc::new(scan_job::bundled_rules().0.resolve(&SystemEnvironment)));
         let result = Journal::open(&journal_dir).and_then(|j| j.undo(&id, resolved.as_ref()));
         let message = match &result {
             Ok(entry) => match &entry.undo_error {

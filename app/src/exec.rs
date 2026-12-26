@@ -197,7 +197,8 @@ fn delete(
     lang: Lang,
 ) -> Result<Outcome, JournalError> {
     let plan = DeletePlan::new(task.paths.clone(), guard)?;
-    let (_, report) = journal.run_delete(Some(&task.rule_id), &plan, DeleteMode::RecycleBin, guard)?;
+    let (_, report) =
+        journal.run_delete(Some(&task.rule_id), &plan, DeleteMode::RecycleBin, guard)?;
     let left = report.skipped_in_use.len() + report.failed.len();
     for (path, reason) in &report.failed {
         tracing::warn!(rule = %task.rule_id, path = %path.display(), %reason, "delete failed");

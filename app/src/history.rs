@@ -64,10 +64,7 @@ pub fn ago(now_ms: u64, then_ms: u64, lang: Lang) -> String {
 
 /// Turns journal entries into rows. `names` maps rule ids to rule names.
 pub fn rows(entries: &[Entry], names: &HashMap<String, String>, now: u64, lang: Lang) -> Vec<Row> {
-    entries
-        .iter()
-        .map(|e| row(e, names, now, lang))
-        .collect()
+    entries.iter().map(|e| row(e, names, now, lang)).collect()
 }
 
 fn row(e: &Entry, names: &HashMap<String, String>, now: u64, lang: Lang) -> Row {
