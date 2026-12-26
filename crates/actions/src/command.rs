@@ -1,6 +1,6 @@
 //! Running cleanup commands (npm, pip, dotnet, DISM, docker, wsl, ...).
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -47,7 +47,7 @@ impl CommandOutput {
 /// Fails with [`ActionError::NeedsAdmin`] when the command needs
 /// administrator rights (Windows error 740).
 pub fn run_command(line: &str, timeout: Duration) -> Result<CommandOutput> {
-    let output = run(shell(line), "command", timeout)?;
+    let output = run(shell(line), None, "command", timeout)?;
     if output.status == CommandStatus::Exited(ERROR_ELEVATION_REQUIRED) {
         return Err(ActionError::NeedsAdmin);
     }
@@ -70,16 +70,22 @@ fn shell(line: &str) -> Command {
     cmd
 }
 
-/// Runs `cmd` with output captured and a timeout. `what` names it in
-/// errors.
+/// Runs `cmd` with output captured and a timeout. `input`, if given, is
+/// written to its standard input, which is then closed; otherwise standard
+/// input is empty. `what` names the command in errors.
 pub(crate) fn run(
     mut cmd: Command,
+    input: Option<&[u8]>,
     what: &'static str,
     timeout: Duration,
 ) -> Result<CommandOutput> {
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -95,6 +101,14 @@ pub(crate) fn run(
         }
     })?;
 
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        // From a thread, so a child that does not read cannot block us; the
+        // pipe closes when `stdin` is dropped.
+        let input = input.to_vec();
+        thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+    }
     let stdout = read_in_background(child.stdout.take());
     let stderr = read_in_background(child.stderr.take());
 
@@ -231,5 +245,32 @@ impl CommandPlan {
             output,
             freed: before.saturating_sub(after),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_is_fed_to_standard_input() {
+        #[cfg(windows)]
+        let cmd = {
+            let mut cmd = Command::new("findstr");
+            cmd.arg("^");
+            cmd
+        };
+        #[cfg(not(windows))]
+        let cmd = Command::new("cat");
+        let out = run(
+            cmd,
+            Some(b"select vdisk\r\nexit\r\n"),
+            "test",
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert!(out.success(), "{out:?}");
+        assert!(out.stdout.contains("select vdisk"), "{out:?}");
+        assert!(out.stdout.contains("exit"), "{out:?}");
     }
 }

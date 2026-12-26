@@ -10,7 +10,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::guard::{self, Guard};
@@ -182,19 +181,18 @@ fn detach_script(path: &str) -> String {
     format!("select vdisk file=\"{path}\"\r\ndetach vdisk noerr\r\nexit\r\n")
 }
 
+/// The diskpart invocation for `script`: the script goes to standard input,
+/// never through a file. diskmate runs as administrator, and a script file
+/// in a user-writable place (such as `%TEMP%`) could be swapped by another
+/// program between writing and reading, running any diskpart command with
+/// administrator rights.
+fn diskpart(script: &str) -> (Command, Vec<u8>) {
+    (Command::new("diskpart"), script.as_bytes().to_vec())
+}
+
 fn run_diskpart(script: &str, timeout: Duration) -> Result<CommandOutput> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let file = std::env::temp_dir().join(format!(
-        "diskmate-diskpart-{}-{}.txt",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::write(&file, script).map_err(|e| ActionError::io("write", &file, e))?;
-    let mut cmd = Command::new("diskpart");
-    cmd.arg("/s").arg(&file);
-    let result = command::run(cmd, "diskpart", timeout);
-    let _ = fs::remove_file(&file);
-    result
+    let (cmd, input) = diskpart(script);
+    command::run(cmd, Some(&input), "diskpart", timeout)
 }
 
 fn last_lines(text: &str, n: usize) -> String {
@@ -241,6 +239,15 @@ mod tests {
             ]
         );
         assert!(detach_script("a").contains("detach vdisk noerr"));
+    }
+
+    #[test]
+    fn script_goes_through_standard_input_not_a_file() {
+        let script = compact_script(r"C:\x\ext4.vhdx");
+        let (cmd, input) = diskpart(&script);
+        assert_eq!(cmd.get_program(), "diskpart");
+        assert_eq!(cmd.get_args().count(), 0, "no `/s <file>`");
+        assert_eq!(input, script.as_bytes());
     }
 
     #[test]
