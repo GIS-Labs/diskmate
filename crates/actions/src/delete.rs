@@ -138,7 +138,7 @@ impl DeletePlan {
 /// Both are looked for *before* calling the shell: given either, the
 /// Windows recycle operation can wait forever on an invisible prompt
 /// instead of failing.
-fn recycle(path: &Path, recycled: &mut Vec<PathBuf>, left: &mut Leftovers) {
+pub(crate) fn recycle(path: &Path, recycled: &mut Vec<PathBuf>, left: &mut Leftovers) {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,

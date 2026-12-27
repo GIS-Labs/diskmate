@@ -3,6 +3,7 @@
 
 use std::fs::{self, Metadata};
 use std::io;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use crate::{ActionError, Result, Size};
@@ -220,13 +221,30 @@ fn retry_read_only(
 /// the first error, and on links inside `src`, which a copy cannot keep
 /// intact. Returns what was copied.
 pub(crate) fn copy_tree(src: &Path, dst: &Path) -> Result<Size> {
+    copy_tree_with(src, dst, &mut |_| ControlFlow::Continue(()))
+}
+
+/// Like [`copy_tree`], calling `on_file` with what was copied so far after
+/// each file. When it returns `Break`, copying stops with
+/// [`ActionError::Cancelled`]; what was copied stays in `dst` for the caller
+/// to remove.
+pub(crate) fn copy_tree_with(
+    src: &Path,
+    dst: &Path,
+    on_file: &mut dyn FnMut(Size) -> ControlFlow<()>,
+) -> Result<Size> {
     fs::create_dir(dst).map_err(|e| ActionError::io("create", dst, e))?;
     let mut size = Size::default();
-    copy_dir_contents(src, dst, &mut size)?;
+    copy_dir_contents(src, dst, &mut size, on_file)?;
     Ok(size)
 }
 
-fn copy_dir_contents(src: &Path, dst: &Path, size: &mut Size) -> Result<()> {
+fn copy_dir_contents(
+    src: &Path,
+    dst: &Path,
+    size: &mut Size,
+    on_file: &mut dyn FnMut(Size) -> ControlFlow<()>,
+) -> Result<()> {
     let entries = fs::read_dir(src).map_err(|e| ActionError::io("read", src, e))?;
     for entry in entries {
         let entry = entry.map_err(|e| ActionError::io("read", src, e))?;
@@ -241,7 +259,7 @@ fn copy_dir_contents(src: &Path, dst: &Path, size: &mut Size) -> Result<()> {
         }
         if meta.is_dir() {
             fs::create_dir(&to).map_err(|e| ActionError::io("create", &to, e))?;
-            copy_dir_contents(&from, &to, size)?;
+            copy_dir_contents(&from, &to, size, on_file)?;
         } else {
             let bytes = fs::copy(&from, &to).map_err(|e| {
                 if is_in_use_error(&e) {
@@ -251,6 +269,9 @@ fn copy_dir_contents(src: &Path, dst: &Path, size: &mut Size) -> Result<()> {
                 }
             })?;
             *size += Size { files: 1, bytes };
+            if on_file(*size).is_break() {
+                return Err(ActionError::Cancelled);
+            }
         }
     }
     Ok(())
