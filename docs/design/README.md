@@ -266,6 +266,8 @@ GT-171 的设计稿，2026-12-27 选定方案 C。GT-172 照这份说明和 `dis
 - 色块画成一张图（按物理像素），窗口只合成这一张；悬停只移动描边和浮层，不重画色块。进入、返回、改变窗口大小（停下 30 ms 后）、切换深浅色时才重画。
 - 预览：`DISKMATE_PREVIEW=treemap`（虚构的 C 盘，40 万个文件夹；`treemap-<n>` 指定数量）、`DISKMATE_MAP_PATH=Users/zhou`（进入某个文件夹）、`DISKMATE_MAP_HOVER=npm-cache`（显示这一块的浮层）；`DISKMATE_PREVIEW=treemap-scan` 读取真实的系统盘。
 - 日志里 `space map drawn` 一行记录每次重画的块数、布局和绘制耗时。
+- 截图（2560 × 1440，150% 缩放，GitHub Actions 的 windows-latest，软件渲染）：`app/treemap-dark-2560-150.jpg`、`app/treemap-light-2560-150.jpg`（虚构的 C 盘，37.4 万个文件夹）、`app/treemap-zhou-dark-2560-150.jpg`、`app/treemap-zhou-light-2560-150.jpg`（进入 `C:\Users\zhou`）、`app/treemap-real-dark-2560-150.jpg`（runner 真实的 C 盘，22 万个文件夹、119 万个文件）。
+- 实测（同一环境，release 构建）：37.4 万个文件夹时一次重画约 1300 块，布局 0.7–1.0 ms，画到 2130 × 1185 像素的图 12–21 ms；真实 C 盘约 990 块，布局 1.5 ms，绘制 9–15 ms；读主文件表 16.7 秒。
 
 和本稿不同的地方：
 
