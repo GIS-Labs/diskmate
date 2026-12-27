@@ -44,6 +44,16 @@ jobs:
       - name: cargo build
         run: cargo build --locked --workspace
 
+      # TEMPORARY (GT-177): compare the MFT scan with the directory walk on
+      # the runner's C: drive. Reverted before merge.
+      - name: "TEMP: MFT vs walk on C:"
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          cargo run --locked --release -p diskmate-scan --example scan -- --compare 'C:\'
+          if ($LASTEXITCODE -ne 0) { throw "compare failed: $LASTEXITCODE" }
+          cargo run --locked --release -p diskmate-scan --example scan -- --mft 'C:\'
+
       - name: Open the window (smoke test)
         shell: pwsh
         env:
