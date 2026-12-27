@@ -9,6 +9,20 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+/// The `.slint` files of the UI, relative to the crate.
+fn slint_files() -> Vec<String> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".slint"))
+        .map(|name| format!("ui/{name}"))
+        .collect();
+    files.sort();
+    assert!(files.len() > 1, "found only {files:?}");
+    files
+}
+
 /// The first string literal of every `@tr(...)` call.
 fn ui_strings(slint: &str) -> BTreeSet<String> {
     slint
@@ -55,7 +69,10 @@ fn po_entries(po: &str) -> Vec<(String, String)> {
 
 #[test]
 fn chinese_translation_is_complete() {
-    let ui = ui_strings(&read("ui/app-window.slint"));
+    let ui: BTreeSet<String> = slint_files()
+        .iter()
+        .flat_map(|path| ui_strings(&read(path)))
+        .collect();
     assert!(ui.len() > 20, "found only {} strings", ui.len());
     let entries: Vec<_> = po_entries(&read("lang/zh_CN/LC_MESSAGES/diskmate.po"))
         .into_iter()

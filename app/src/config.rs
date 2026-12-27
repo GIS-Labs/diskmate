@@ -18,12 +18,47 @@ pub enum Language {
     En,
 }
 
+/// Light or dark interface.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// Follow the Windows setting.
+    #[default]
+    System,
+    /// Always dark.
+    Dark,
+    /// Always light.
+    Light,
+}
+
+impl Theme {
+    /// Index used by the UI.
+    pub fn index(self) -> i32 {
+        match self {
+            Theme::System => 0,
+            Theme::Dark => 1,
+            Theme::Light => 2,
+        }
+    }
+
+    /// Inverse of [`Theme::index`]; unknown indices follow the system.
+    pub fn from_index(index: i32) -> Self {
+        match index {
+            1 => Theme::Dark,
+            2 => Theme::Light,
+            _ => Theme::System,
+        }
+    }
+}
+
 /// Contents of `config.toml`. Missing fields fall back to their defaults.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Interface language.
     pub language: Language,
+    /// Light or dark interface.
+    pub theme: Theme,
     /// Directories the scanner should skip.
     pub exclude_dirs: Vec<PathBuf>,
 }
@@ -96,14 +131,31 @@ mod tests {
     fn parses_all_fields() {
         let text = r#"
             language = "zh"
+            theme = "dark"
             exclude_dirs = ['D:\data', 'C:\Projects']
         "#;
         let config = Config::from_toml(text).unwrap();
         assert_eq!(config.language, Language::Zh);
+        assert_eq!(config.theme, Theme::Dark);
         assert_eq!(
             config.exclude_dirs,
             vec![PathBuf::from(r"D:\data"), PathBuf::from(r"C:\Projects")]
         );
+    }
+
+    #[test]
+    fn files_without_a_theme_follow_the_system() {
+        // Config files written before the theme setting existed.
+        let config = Config::from_toml(r#"language = "en""#).unwrap();
+        assert_eq!(config.theme, Theme::System);
+    }
+
+    #[test]
+    fn theme_indices_round_trip() {
+        for theme in [Theme::System, Theme::Dark, Theme::Light] {
+            assert_eq!(Theme::from_index(theme.index()), theme);
+        }
+        assert_eq!(Theme::from_index(9), Theme::System);
     }
 
     #[test]
@@ -115,6 +167,7 @@ mod tests {
     fn round_trips() {
         let config = Config {
             language: Language::En,
+            theme: Theme::Light,
             exclude_dirs: vec![PathBuf::from(r"C:\Temp\keep")],
         };
         let text = config.to_toml().unwrap();

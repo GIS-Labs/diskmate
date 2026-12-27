@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use diskmate_rules::{Action, Deletion, Lang, Resolved};
@@ -17,12 +17,18 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use diskmate_journal::Journal;
 use diskmate_rules::SystemEnvironment;
 
+use crate::component_store::Unavailable;
 use crate::exec::{self, t, Task};
 use crate::findings::{
-    first_sentence, format_bytes, shown_path, total_reclaimable, ActionKind, Finding, Group,
+    format_bytes, shown_path, split_bytes, ActionKind, Category, Finding, Group, Reclaim,
 };
 use crate::scan_job::{self, Update};
-use crate::{history, AppWindow, Card, ExecRow, HistoryRow, PathRow};
+use crate::{
+    history, AppWindow, Card, CategoryChip, ExecRow, HistoryRow, LegendItem, PathRow, Segment,
+};
+
+/// Progress updates reach the window at most this often (20 a second).
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 
 /// State shared between the UI thread and the workers.
 struct State {
@@ -37,6 +43,10 @@ struct State {
     rule_errors: Vec<String>,
     /// Finding shown in the details drawer.
     drawer: Option<usize>,
+    /// Its path ticks when the drawer opened, restored on "Cancel".
+    drawer_ticks: Vec<bool>,
+    /// Category the results list is filtered to.
+    filter: Option<Category>,
     /// Migration destination per rule id, as last typed.
     destinations: HashMap<String, String>,
     default_destination: String,
@@ -92,6 +102,8 @@ pub fn install(window: &AppWindow, options: Options) {
         resolved: None,
         rule_errors: Vec::new(),
         drawer: None,
+        drawer_ticks: Vec::new(),
+        filter: None,
         destinations: HashMap::new(),
         default_destination,
         pending: Vec::new(),
@@ -100,7 +112,14 @@ pub fn install(window: &AppWindow, options: Options) {
     }));
 
     window.set_version(env!("CARGO_PKG_VERSION").into());
-    window.set_free_space(free_space().map(format_bytes).unwrap_or_default().into());
+    // Models the window keeps for its whole life, updated in place so that
+    // the ring segments animate between values.
+    window.set_scan_segments(model(empty_segments()));
+    window.set_result_segments(model(empty_segments()));
+    window.set_exec_segments(model(empty_segments()));
+    window.set_chips(model(chips(None)));
+    window.set_cards(ModelRc::new(VecModel::<Card>::default()));
+    show_disk(window);
 
     let weak = window.as_weak();
     let s = state.clone();
@@ -115,22 +134,39 @@ pub fn install(window: &AppWindow, options: Options) {
 
     let weak = window.as_weak();
     let s = state.clone();
-    window.on_open_card(move |group, index| {
+    window.on_open_card(move |id| {
         if let Some(w) = weak.upgrade() {
-            open_drawer(&w, &s, group, index);
+            open_drawer(&w, &mut lock(&s), id as usize);
         }
     });
 
     let weak = window.as_weak();
     let s = state.clone();
-    window.on_select_card(move |group, index, on| {
+    window.on_toggle_card(move |id| {
         let Some(w) = weak.upgrade() else { return };
         let mut st = lock(&s);
-        let Some(i) = finding_at(&st, group, index) else {
+        let i = id as usize;
+        let Some(f) = st.findings.get_mut(i) else {
             return;
         };
-        st.findings[i].selected = on;
-        update_totals(&w, &st);
+        // An item that needs confirming is ticked from its details.
+        if f.group == Group::Confirm && !f.confirmed && !f.selected {
+            open_drawer(&w, &mut st, i);
+            return;
+        }
+        f.selected = !f.selected;
+        refresh_results(&w, &st);
+    });
+
+    let weak = window.as_weak();
+    let s = state.clone();
+    window.on_set_filter(move |category| {
+        let Some(w) = weak.upgrade() else { return };
+        let mut st = lock(&s);
+        let picked = Category::ALL.get(category as usize).copied();
+        st.filter = if st.filter == picked { None } else { picked };
+        w.set_filter(st.filter.map_or(-1, |c| c.index() as i32));
+        refresh_results(&w, &st);
     });
 
     let weak = window.as_weak();
@@ -138,52 +174,79 @@ pub fn install(window: &AppWindow, options: Options) {
     window.on_path_toggled(move |row, on| {
         let Some(w) = weak.upgrade() else { return };
         let mut st = lock(&s);
+        let lang = st.lang;
         let Some(i) = st.drawer else { return };
         let Some(path) = st.findings[i].paths.get_mut(row as usize) else {
             return;
         };
+        if path.blocked {
+            return;
+        }
         path.checked = on;
-        let row_data = path_row(path);
+        let row_data = path_row(path, lang, SystemTime::now());
         w.get_drawer_paths().set_row_data(row as usize, row_data);
-        update_drawer_selection(&w, &st.findings[i]);
-        refresh_cards(&w, &st);
+        update_drawer_selection(&w, &st.findings[i], st.lang);
     });
 
     let weak = window.as_weak();
     let s = state.clone();
-    window.on_clean_safe(move || {
+    window.on_drawer_cancel(move || {
         let Some(w) = weak.upgrade() else { return };
         let mut st = lock(&s);
-        let lang = st.lang;
-        let tasks: Vec<Task> = st
-            .findings
-            .iter()
-            .filter(|f| f.group == Group::Safe && f.selected && f.runnable())
-            .map(|f| Task::from_finding(f, lang, None))
-            .collect();
-        let size: u64 = st
-            .findings
-            .iter()
-            .filter(|f| f.group == Group::Safe && f.selected)
-            .filter_map(Finding::chosen_size)
-            .sum();
-        ask_confirmation(&w, &mut st, tasks, Some(size));
+        if let Some(i) = st.drawer.take() {
+            let ticks = std::mem::take(&mut st.drawer_ticks);
+            for (path, checked) in st.findings[i].paths.iter_mut().zip(ticks) {
+                path.checked = checked;
+            }
+        }
+        w.set_drawer_open(false);
+        refresh_results(&w, &st);
     });
 
     let weak = window.as_weak();
     let s = state.clone();
-    window.on_run_drawer(move || {
+    window.on_drawer_accept(move || {
         let Some(w) = weak.upgrade() else { return };
         let mut st = lock(&s);
         let Some(i) = st.drawer else { return };
-        let destination = w.get_drawer_destination().trim().to_string();
-        let rule_id = st.findings[i].rule.id.clone();
-        st.destinations.insert(rule_id, destination.clone());
-        let finding = &st.findings[i];
-        let destination = (finding.kind == ActionKind::Migrate).then(|| PathBuf::from(destination));
-        let task = Task::from_finding(finding, st.lang, destination);
-        let size = finding.chosen_size();
-        ask_confirmation(&w, &mut st, vec![task], size);
+        if st.findings[i].kind == ActionKind::Migrate {
+            // Moving runs right away, after the confirmation dialog.
+            let destination = w.get_drawer_destination().trim().to_string();
+            let rule_id = st.findings[i].rule.id.clone();
+            st.destinations.insert(rule_id, destination.clone());
+            let finding = &st.findings[i];
+            let task = Task::from_finding(finding, st.lang, Some(PathBuf::from(destination)));
+            let size = finding.chosen_size();
+            ask_confirmation(&w, &mut st, vec![task], size);
+            return;
+        }
+        let f = &mut st.findings[i];
+        f.selected = f.runnable();
+        if f.group == Group::Confirm && f.selected {
+            f.confirmed = true;
+        }
+        st.drawer = None;
+        st.drawer_ticks.clear();
+        w.set_drawer_open(false);
+        refresh_results(&w, &st);
+    });
+
+    let weak = window.as_weak();
+    let s = state.clone();
+    window.on_clean(move || {
+        let Some(w) = weak.upgrade() else { return };
+        let mut st = lock(&s);
+        let lang = st.lang;
+        let chosen: Vec<&Finding> = st.findings.iter().filter(|f| cleans(f)).collect();
+        let tasks: Vec<Task> = chosen
+            .iter()
+            .map(|f| Task::from_finding(f, lang, None))
+            .collect();
+        let size: Option<u64> = chosen
+            .iter()
+            .map(|f| f.chosen_size())
+            .try_fold(0u64, |sum, size| size.map(|s| sum.saturating_add(s)));
+        ask_confirmation(&w, &mut st, tasks, size);
     });
 
     let weak = window.as_weak();
@@ -191,6 +254,14 @@ pub fn install(window: &AppWindow, options: Options) {
     window.on_confirm_accepted(move || start_actions(&weak, &s));
 
     window.on_restart_admin(restart_as_admin);
+
+    let weak = window.as_weak();
+    window.on_finish(move || {
+        if let Some(w) = weak.upgrade() {
+            show_disk(&w);
+            w.set_page(0);
+        }
+    });
 
     let s = state.clone();
     window.on_open_logs(move || open_folder(&lock(&s).logs_dir));
@@ -215,81 +286,348 @@ fn open_folder(path: &Path) {
     }
 }
 
-/// Index into `findings` of the `index`-th card of `group`.
-fn finding_at(st: &State, group: i32, index: i32) -> Option<usize> {
-    let group = Group::from_index(group)?;
-    st.findings
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.group == group)
-        .map(|(i, _)| i)
-        .nth(usize::try_from(index).ok()?)
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items))
 }
 
-fn card(finding: &Finding, lang: Lang) -> Card {
-    // Where the space taken and the space freed differ, the card says so
-    // instead of summing up the explanation.
-    let summary = finding
-        .note(lang)
-        .unwrap_or_else(|| first_sentence(finding.rule.explain.get(lang)).to_string());
-    Card {
-        name: finding.rule.name.get(lang).into(),
-        summary: summary.into(),
-        size: format_bytes(finding.total).into(),
-        selectable: finding.group == Group::Safe && finding.actionable,
-        selected: finding.selected,
-        actionable: finding.actionable,
-        deletion: finding.deletion_index(),
+/// Replaces the rows of a model the window keeps, row by row, so that
+/// unchanged rows stay as they are and changed ones animate.
+fn update_rows<T: Clone + PartialEq + 'static>(model: &ModelRc<T>, rows: Vec<T>) {
+    if model.row_count() != rows.len() {
+        if let Some(vec) = model.as_any().downcast_ref::<VecModel<T>>() {
+            vec.set_vec(rows);
+        }
+        return;
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        if model.row_data(i).as_ref() != Some(&row) {
+            model.set_row_data(i, row);
+        }
     }
 }
 
-fn path_row(path: &crate::findings::FoundPath) -> PathRow {
+/// Free and used space of the system drive, for the home page.
+fn show_disk(w: &AppWindow) {
+    let space = diskmate_actions::disk_space(&system_root()).ok();
+    let (free, total) = space.unwrap_or((0, 0));
+    let (number, unit) = match space {
+        Some(_) => split_bytes(free),
+        None => ("—".to_string(), String::new()),
+    };
+    w.set_free_number(number.into());
+    w.set_free_unit(unit.into());
+    let used = total.saturating_sub(free);
+    w.set_disk_used(space.map(|_| format_bytes(used)).unwrap_or_default().into());
+    w.set_disk_total(
+        space
+            .map(|_| format_bytes(total))
+            .unwrap_or_default()
+            .into(),
+    );
+    let fraction = if total > 0 {
+        used as f32 / total as f32
+    } else {
+        0.0
+    };
+    w.set_disk_segments(model(vec![Segment {
+        start: 0.0,
+        length: fraction,
+        category: -1,
+    }]));
+}
+
+fn empty_segments() -> Vec<Segment> {
+    Category::ALL
+        .iter()
+        .map(|c| Segment {
+            start: 0.0,
+            length: 0.0,
+            category: c.index() as i32,
+        })
+        .collect()
+}
+
+/// Ring segments for amounts per category: each takes its share of
+/// `scale` (the part of the circle to fill), one after the other.
+fn segments(amounts: &[u64; Category::COUNT], scale: f32) -> Vec<Segment> {
+    let total: u64 = amounts.iter().sum();
+    let mut start = 0.0;
+    Category::ALL
+        .iter()
+        .map(|c| {
+            let length = if total > 0 {
+                amounts[c.index()] as f32 / total as f32 * scale
+            } else {
+                0.0
+            };
+            let segment = Segment {
+                start,
+                length,
+                category: c.index() as i32,
+            };
+            start += length;
+            segment
+        })
+        .collect()
+}
+
+/// The category labels under the ring. With a scan update, they show which
+/// categories are done and what each found.
+fn chips(scan: Option<(&[u64; Category::COUNT], Category, bool)>) -> Vec<CategoryChip> {
+    Category::ALL
+        .iter()
+        .map(|c| {
+            let (state, size) = match scan {
+                None => (0, String::new()),
+                Some((found, current, finished)) => {
+                    let state = if finished || c.index() < current.index() {
+                        2
+                    } else if *c == current {
+                        1
+                    } else {
+                        0
+                    };
+                    (state, format_bytes(found[c.index()]))
+                }
+            };
+            CategoryChip {
+                category: c.index() as i32,
+                state,
+                size: size.into(),
+            }
+        })
+        .collect()
+}
+
+/// Group index used by the results list: safe, needs confirming, better
+/// moved, in the order the list shows them.
+fn ui_group(group: Group) -> i32 {
+    match group {
+        Group::Safe => 0,
+        Group::Confirm => 1,
+        Group::Migrate => 2,
+    }
+}
+
+/// How an item is handled, as `Card.how` in the UI.
+fn how(f: &Finding) -> i32 {
+    match f.kind {
+        ActionKind::None => 0,
+        ActionKind::Delete => match f.rule.deletion {
+            Deletion::Permanent => 1,
+            Deletion::Recycle => 2,
+        },
+        ActionKind::Command => 3,
+        ActionKind::Compact => 4,
+        ActionKind::Migrate => 5,
+    }
+}
+
+/// Icon of an item (see `Icons.item` in theme.slint).
+fn item_icon(f: &Finding) -> i32 {
+    let id = f.rule.id.as_str();
+    let has = |words: &[&str]| words.iter().any(|w| id.contains(w));
+    if has(&["npm", "pip", "gradle", "maven", "nuget", "node-modules"]) {
+        5
+    } else if has(&["thumbnail"]) {
+        6
+    } else if has(&["crash", "error-report"]) {
+        7
+    } else if has(&["temp"]) {
+        8
+    } else if has(&["download", "delivery", "update"]) {
+        9
+    } else if has(&["winsxs"]) {
+        10
+    } else if has(&["vdisk"]) {
+        11
+    } else if has(&["hibernation"]) {
+        12
+    } else if has(&["recycle"]) {
+        13
+    } else if has(&["windows-old", "large-files"]) {
+        14
+    } else {
+        f.category().index() as i32
+    }
+}
+
+/// Whether "clean selected" covers the finding.
+fn cleans(f: &Finding) -> bool {
+    f.selected && f.kind != ActionKind::Migrate && f.runnable()
+}
+
+/// Space a ticked finding frees, when known.
+fn chosen_known(f: &Finding) -> u64 {
+    if cleans(f) {
+        f.chosen_size().unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+fn card(f: &Finding, id: usize, header: i32, max_total: u64, elevated: bool, lang: Lang) -> Card {
+    // The figure is what it frees with the current ticks, or what it could
+    // free when it is not ticked; what it takes when neither is known.
+    let frees = if f.selected {
+        f.chosen_size()
+    } else {
+        match f.reclaim {
+            Reclaim::Measured | Reclaim::Analyzed(_) => Some(f.reclaimable()),
+            _ => None,
+        }
+    };
+    let (size, size_kind) = match frees {
+        _ if f.kind == ActionKind::Migrate => (f.total, 5),
+        Some(_) if !f.actionable => (f.total, 0),
+        Some(bytes) if bytes < f.total => (bytes, 1),
+        Some(bytes) => (bytes, 0),
+        None => match f.reclaim {
+            Reclaim::AfterAction if f.kind == ActionKind::Compact => (f.total, 2),
+            Reclaim::Unavailable(Unavailable::NeedsAdmin) => (f.total, 3),
+            _ => (f.total, 4),
+        },
+    };
+    let bar = if max_total > 0 {
+        (f.total as f64 / max_total as f64).sqrt() as f32
+    } else {
+        0.0
+    };
+    Card {
+        id: id as i32,
+        header,
+        name: f.rule.name.get(lang).into(),
+        category: f.category().index() as i32,
+        icon: item_icon(f),
+        how: how(f),
+        checkable: f.actionable && !matches!(f.kind, ActionKind::Migrate | ActionKind::None),
+        checked: f.selected,
+        confirmed: f.group == Group::Confirm && f.confirmed && f.selected,
+        admin: f.rule.admin && !elevated,
+        size: format_bytes(size).into(),
+        size_kind,
+        used: format_bytes(f.total).into(),
+        bar,
+    }
+}
+
+/// Rebuilds everything on the results page from the findings.
+fn refresh_results(w: &AppWindow, st: &State) {
+    let elevated = diskmate_actions::is_elevated();
+    let max_total = st.findings.iter().map(|f| f.total).max().unwrap_or(0);
+    let mut cards = Vec::new();
+    for group in [Group::Safe, Group::Confirm, Group::Migrate] {
+        let mut first = true;
+        for (i, f) in st.findings.iter().enumerate() {
+            if f.group != group || st.filter.is_some_and(|c| c != f.category()) {
+                continue;
+            }
+            let header = if first { ui_group(group) } else { -1 };
+            first = false;
+            cards.push(card(f, i, header, max_total, elevated, st.lang));
+        }
+    }
+    update_rows(&w.get_cards(), cards);
+    w.set_any_results(!st.findings.is_empty());
+
+    let mut by_category = [0u64; Category::COUNT];
+    let mut movable = [0u64; Category::COUNT];
+    let mut present = [false; Category::COUNT];
+    let (mut direct, mut recycled, mut count) = (0u64, 0u64, 0);
+    for f in &st.findings {
+        let c = f.category().index();
+        present[c] = true;
+        if f.kind == ActionKind::Migrate {
+            movable[c] = movable[c].saturating_add(f.total);
+        }
+        if !cleans(f) {
+            continue;
+        }
+        count += 1;
+        let bytes = chosen_known(f);
+        by_category[c] = by_category[c].saturating_add(bytes);
+        if f.deletion() == Some(Deletion::Recycle) {
+            recycled = recycled.saturating_add(bytes);
+        } else {
+            direct = direct.saturating_add(bytes);
+        }
+    }
+    let chosen = direct.saturating_add(recycled);
+    let (number, unit) = split_bytes(chosen);
+    w.set_chosen_number(number.into());
+    w.set_chosen_unit(unit.into());
+    w.set_chosen(format_bytes(chosen).into());
+    w.set_chosen_count(count);
+    w.set_chosen_direct(format_bytes(direct).into());
+    w.set_chosen_recycled(format_bytes(recycled).into());
+    w.set_runnable(st.findings.iter().any(cleans));
+    update_rows(&w.get_result_segments(), segments(&by_category, 1.0));
+    let legend: Vec<LegendItem> = Category::ALL
+        .iter()
+        .filter(|c| present[c.index()])
+        .map(|c| {
+            let i = c.index();
+            let migrate = by_category[i] == 0 && movable[i] > 0;
+            LegendItem {
+                category: i as i32,
+                value: format_bytes(if migrate { movable[i] } else { by_category[i] }).into(),
+                migrate,
+            }
+        })
+        .collect();
+    w.set_legend(model(legend));
+    let unknown: Vec<String> = st
+        .findings
+        .iter()
+        .filter(|f| f.actionable && f.chosen_size().is_none())
+        .map(|f| short_name(f.rule.name.get(st.lang)))
+        .collect();
+    let separator = if st.lang == Lang::Zh { "、" } else { ", " };
+    w.set_unknown_names(unknown.join(separator).into());
+}
+
+/// A rule name without its explanation in brackets: "WinSxS" for
+/// "系统组件存储（WinSxS）".
+fn short_name(name: &str) -> String {
+    for (open, close) in [('（', '）'), ('(', ')')] {
+        if let (Some(a), Some(b)) = (name.find(open), name.rfind(close)) {
+            if a < b {
+                return name[a + open.len_utf8()..b].trim().to_string();
+            }
+        }
+    }
+    name.to_string()
+}
+
+fn path_row(path: &crate::findings::FoundPath, lang: Lang, now: SystemTime) -> PathRow {
+    let age = std::fs::symlink_metadata(&path.path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|modified| {
+            let now = now.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+            let then = modified.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+            Some(history::ago(
+                now.as_millis() as u64,
+                then.as_millis() as u64,
+                lang,
+            ))
+        })
+        .unwrap_or_default();
     PathRow {
         path: shown_path(&path.path).into(),
+        age: age.into(),
         size: path.size.map(format_bytes).unwrap_or_default().into(),
         checked: path.checked,
         blocked: path.blocked,
     }
 }
 
-fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-    ModelRc::new(VecModel::from(items))
-}
-
-fn refresh_cards(w: &AppWindow, st: &State) {
-    let cards = |group: Group| {
-        model(
-            st.findings
-                .iter()
-                .filter(|f| f.group == group)
-                .map(|f| card(f, st.lang))
-                .collect(),
-        )
-    };
-    w.set_safe_cards(cards(Group::Safe));
-    w.set_migrate_cards(cards(Group::Migrate));
-    w.set_confirm_cards(cards(Group::Confirm));
-    update_totals(w, st);
-}
-
-fn update_totals(w: &AppWindow, st: &State) {
-    let reclaimable = total_reclaimable(&st.findings);
-    let safe = st
-        .findings
-        .iter()
-        .filter(|f| f.group == Group::Safe && f.selected);
-    let chosen: u64 = safe.clone().filter_map(Finding::chosen_size).sum();
-    w.set_reclaimable(format_bytes(reclaimable).into());
-    w.set_safe_chosen(format_bytes(chosen).into());
-    w.set_safe_runnable(safe.into_iter().any(Finding::runnable));
-}
-
-fn open_drawer(w: &AppWindow, state: &Shared, group: i32, index: i32) {
-    let mut st = lock(state);
-    let Some(i) = finding_at(&st, group, index) else {
+fn open_drawer(w: &AppWindow, st: &mut State, i: usize) {
+    if i >= st.findings.len() || st.busy {
         return;
-    };
+    }
     st.drawer = Some(i);
+    st.drawer_ticks = st.findings[i].paths.iter().map(|p| p.checked).collect();
     let lang = st.lang;
     let destination = st
         .destinations
@@ -298,30 +636,43 @@ fn open_drawer(w: &AppWindow, state: &Shared, group: i32, index: i32) {
         .unwrap_or_else(|| st.default_destination.clone());
     let f = &st.findings[i];
     w.set_drawer_name(f.rule.name.get(lang).into());
+    w.set_drawer_category(f.category().index() as i32);
+    w.set_drawer_icon(item_icon(f));
+    w.set_drawer_group(ui_group(f.group));
+    w.set_drawer_how(how(f));
+    w.set_drawer_used(format_bytes(f.total).into());
     let explain = match f.note(lang) {
         Some(note) => format!("{}\n\n{note}", f.rule.explain.get(lang)),
         None => f.rule.explain.get(lang).to_string(),
     };
     w.set_drawer_explain(explain.into());
-    w.set_drawer_size(format_bytes(f.total).into());
-    w.set_drawer_action(f.kind.index());
-    w.set_drawer_deletion(f.deletion_index());
     w.set_drawer_command(match &f.rule.action {
         Action::Command { run, .. } => run.as_str().into(),
         _ => SharedString::new(),
     });
     w.set_drawer_per_path(f.kind.per_path());
-    w.set_drawer_actionable(f.actionable);
-    w.set_drawer_paths(model(f.paths.iter().map(path_row).collect()));
+    w.set_drawer_actionable(f.actionable && f.kind != ActionKind::None);
+    let now = SystemTime::now();
+    w.set_drawer_paths(model(
+        f.paths.iter().map(|p| path_row(p, lang, now)).collect(),
+    ));
     w.set_drawer_destination(destination.into());
-    update_drawer_selection(w, f);
+    update_drawer_selection(w, f, lang);
     w.set_drawer_open(true);
 }
 
-fn update_drawer_selection(w: &AppWindow, f: &Finding) {
-    // Only shown for actions on single paths, whose size is always known.
-    w.set_drawer_chosen(format_bytes(f.chosen_size().unwrap_or(0)).into());
-    w.set_drawer_runnable(f.runnable());
+fn update_drawer_selection(w: &AppWindow, f: &Finding, lang: Lang) {
+    w.set_drawer_chosen(
+        match f.chosen_size() {
+            Some(bytes) => format_bytes(bytes),
+            None => t(lang, "执行后才知道", "Known afterwards"),
+        }
+        .into(),
+    );
+    let checked = f.paths.iter().filter(|p| p.checked && !p.blocked).count();
+    w.set_drawer_checked_count(i32::try_from(checked).unwrap_or(i32::MAX));
+    // Saving no ticks is allowed for the safe group: it unticks the item.
+    w.set_drawer_runnable(f.runnable() || f.group == Group::Safe);
 }
 
 /// `size` is the space expected to be freed, `None` when it is only known
@@ -427,6 +778,7 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
     }
     st.busy = true;
     st.drawer = None;
+    st.filter = None;
     let cancel = CancelToken::new();
     st.cancel = Some(cancel.clone());
     let excludes = st.exclude_dirs.clone();
@@ -434,14 +786,19 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
     drop(st);
 
     w.set_drawer_open(false);
+    w.set_filter(-1);
     w.set_page(0);
     w.set_scan_error(SharedString::new());
     w.set_scanning(true);
     w.set_resolving(true);
     w.set_scan_progress(0.0);
-    w.set_scan_found(format_bytes(0).into());
+    let (number, unit) = split_bytes(0);
+    w.set_scan_found_number(number.into());
+    w.set_scan_found_unit(unit.into());
     w.set_scan_current(SharedString::new());
-    w.set_free_space(free_space().map(format_bytes).unwrap_or_default().into());
+    update_rows(&w.get_scan_segments(), empty_segments());
+    update_rows(&w.get_chips(), chips(None));
+    show_disk(&w);
 
     let weak = weak.clone();
     let state = state.clone();
@@ -449,11 +806,11 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
         let mut last = Instant::now() - Duration::from_secs(1);
         let progress_weak = weak.clone();
         let outcome = scan_job::run(&excludes, &cancel, |update| {
-            // At most ~12 updates a second reach the UI thread; the last
+            // At most 20 updates a second reach the UI thread; the last
             // measurement and the start of the analysis always do.
             let must_show = matches!(update, Update::Measuring { fraction, .. } if fraction >= 1.0)
                 || update == Update::AnalyzingComponentStore;
-            if !must_show && last.elapsed() < Duration::from_millis(80) {
+            if !must_show && last.elapsed() < PROGRESS_INTERVAL {
                 return;
             }
             last = Instant::now();
@@ -462,12 +819,24 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
                 Update::Measuring {
                     fraction,
                     found,
+                    found_by_category,
+                    category,
                     current,
                 } => {
                     w.set_resolving(false);
                     w.set_scan_progress(fraction);
-                    w.set_scan_found(format_bytes(found).into());
+                    let (number, unit) = split_bytes(found);
+                    w.set_scan_found_number(number.into());
+                    w.set_scan_found_unit(unit.into());
                     w.set_scan_current(shown_path(&current).into());
+                    update_rows(
+                        &w.get_scan_segments(),
+                        segments(&found_by_category, fraction),
+                    );
+                    update_rows(
+                        &w.get_chips(),
+                        chips(Some((&found_by_category, category, fraction >= 1.0))),
+                    );
                 }
                 Update::AnalyzingComponentStore => {
                     w.set_resolving(false);
@@ -490,6 +859,13 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
             match outcome {
                 Some(outcome) => {
                     st.findings = outcome.findings;
+                    // Items that need administrator rights are not ticked
+                    // for the user unless diskmate already has them.
+                    if !diskmate_actions::is_elevated() {
+                        for f in st.findings.iter_mut().filter(|f| f.rule.admin) {
+                            f.selected = false;
+                        }
+                    }
                     st.resolved = Some(outcome.resolved);
                     st.rule_errors = outcome.rule_errors;
                     let notice = if st.rule_errors.is_empty() {
@@ -507,13 +883,25 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
                         }
                     };
                     w.set_notice(notice.into());
-                    refresh_cards(&w, &st);
+                    refresh_results(&w, &st);
                     w.set_page(1);
                 }
                 None => w.set_page(0),
             }
         });
     });
+}
+
+fn exec_row(task: &Task, category: Category, icon: i32) -> ExecRow {
+    ExecRow {
+        name: task.name.as_str().into(),
+        category: category.index() as i32,
+        icon,
+        status: 0,
+        message: SharedString::new(),
+        freed: SharedString::new(),
+        recycled: false,
+    }
 }
 
 fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
@@ -530,25 +918,35 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
     let tasks = std::mem::take(&mut st.pending);
     let lang = st.lang;
     let journal_dir = st.journal_dir.clone();
+    let looks: Vec<(Category, i32)> = tasks
+        .iter()
+        .map(|task| {
+            st.findings
+                .iter()
+                .find(|f| f.rule.id == task.rule_id)
+                .map(|f| (f.category(), item_icon(f)))
+                .unwrap_or((Category::System, 0))
+        })
+        .collect();
     drop(st);
 
     let rows: Vec<ExecRow> = tasks
         .iter()
-        .map(|task| ExecRow {
-            name: task.name.as_str().into(),
-            status: 0,
-            message: SharedString::new(),
-            freed: SharedString::new(),
-            recycled: false,
-        })
+        .zip(&looks)
+        .map(|(task, (category, icon))| exec_row(task, *category, *icon))
         .collect();
     w.set_drawer_open(false);
     w.set_exec_rows(model(rows));
     w.set_exec_running(true);
     w.set_exec_progress(0.0);
-    w.set_exec_freed(format_bytes(0).into());
-    w.set_exec_recycled(format_bytes(0).into());
+    w.set_exec_done(0);
+    update_rows(&w.get_exec_segments(), empty_segments());
+    w.set_exec_freed_value(0.0);
+    w.set_exec_freed_unit("B".into());
+    w.set_exec_recycled(SharedString::new());
     w.set_exec_skipped(0);
+    w.set_exec_free_before(SharedString::new());
+    w.set_exec_free_after(SharedString::new());
     w.set_exec_free_change(SharedString::new());
     w.set_exec_needs_admin(false);
     w.set_page(2);
@@ -563,6 +961,7 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
         }
         let count = tasks.len();
         let mut totals = exec::Totals::default();
+        let mut freed_by_category = [0u64; Category::COUNT];
         let mut needs_admin = false;
         for (i, task) in tasks.iter().enumerate() {
             let _ = weak.upgrade_in_event_loop(move |w| {
@@ -590,8 +989,11 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
                 "action finished"
             );
             totals.add(&outcome);
+            let slot = &mut freed_by_category[looks[i].0.index()];
+            *slot = slot.saturating_add(outcome.freed);
             needs_admin |= outcome.needs_admin;
             let progress = (i + 1) as f32 / count as f32;
+            let by_category = freed_by_category;
             let _ = weak.upgrade_in_event_loop(move |w| {
                 let rows = w.get_exec_rows();
                 if let Some(mut row) = rows.row_data(i) {
@@ -605,23 +1007,31 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
                     rows.set_row_data(i, row);
                 }
                 w.set_exec_progress(progress);
-                w.set_exec_freed(format_bytes(totals.freed).into());
-                w.set_exec_recycled(format_bytes(totals.recycled).into());
+                w.set_exec_done(i32::try_from(i + 1).unwrap_or(i32::MAX));
+                update_rows(&w.get_exec_segments(), segments(&by_category, 1.0));
                 w.set_exec_skipped(i32::try_from(totals.skipped_in_use).unwrap_or(i32::MAX));
             });
         }
         let after = free_space();
         let _ = weak.upgrade_in_event_loop(move |w| {
             lock(&state).busy = false;
-            let change = match (before, after) {
-                (Some(before), Some(after)) if after >= before => {
+            let (number, unit) = split_bytes(totals.freed);
+            w.set_exec_freed_value(number.parse().unwrap_or(0.0));
+            w.set_exec_freed_unit(unit.into());
+            w.set_exec_recycled(match totals.recycled {
+                0 => SharedString::new(),
+                bytes => format_bytes(bytes).into(),
+            });
+            if let (Some(before), Some(after)) = (before, after) {
+                w.set_exec_free_before(format_bytes(before).into());
+                w.set_exec_free_after(format_bytes(after).into());
+                let change = if after >= before {
                     format!("+{}", format_bytes(after - before))
-                }
-                (Some(before), Some(after)) => format!("-{}", format_bytes(before - after)),
-                _ => String::new(),
-            };
-            w.set_exec_free_change(change.into());
-            w.set_free_space(after.map(format_bytes).unwrap_or_default().into());
+                } else {
+                    format!("-{}", format_bytes(before - after))
+                };
+                w.set_exec_free_change(change.into());
+            }
             w.set_exec_needs_admin(needs_admin);
             w.set_exec_running(false);
         });
@@ -729,7 +1139,48 @@ fn undo(weak: &Weak<AppWindow>, state: &Shared, id: String) {
             w.set_history_busy(false);
             load_history(&w, &state);
             w.set_history_message(message.into());
-            w.set_free_space(free_space().map(format_bytes).unwrap_or_default().into());
+            show_disk(&w);
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segments_share_the_scale_by_amount() {
+        let s = segments(&[300, 100, 0, 0, 0], 0.5);
+        assert_eq!(s.len(), Category::COUNT);
+        assert!((s[0].length - 0.375).abs() < 1e-6);
+        assert!((s[1].start - 0.375).abs() < 1e-6);
+        assert!((s[1].length - 0.125).abs() < 1e-6);
+        assert_eq!(s[2].length, 0.0);
+        assert!(segments(&[0; Category::COUNT], 1.0)
+            .iter()
+            .all(|s| s.length == 0.0));
+    }
+
+    #[test]
+    fn chips_follow_the_category_being_scanned() {
+        let found = [10, 20, 0, 0, 0];
+        let states: Vec<i32> = chips(Some((&found, Category::Dev, false)))
+            .iter()
+            .map(|c| c.state)
+            .collect();
+        assert_eq!(states, vec![2, 2, 1, 0, 0]);
+        assert!(chips(Some((&found, Category::Chat, true)))
+            .iter()
+            .all(|c| c.state == 2));
+    }
+
+    #[test]
+    fn short_names_drop_the_explanation() {
+        assert_eq!(short_name("系统组件存储（WinSxS）"), "WinSxS");
+        assert_eq!(short_name("Component store (WinSxS)"), "WinSxS");
+        assert_eq!(
+            short_name("Docker Desktop 虚拟磁盘"),
+            "Docker Desktop 虚拟磁盘"
+        );
+    }
 }

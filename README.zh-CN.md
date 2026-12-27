@@ -118,6 +118,9 @@ diskmate/
 ```toml
 # "auto" 跟随系统语言；"zh" 或 "en" 固定为中文或英文。
 language = "auto"
+# "system" 跟随 Windows 的深浅色设置；"dark" 或 "light" 固定为深色或浅色。
+# 也可以在标题栏的外观按钮里切换。
+theme = "system"
 # 扫描时跳过的目录。
 exclude_dirs = ['D:\data']
 ```

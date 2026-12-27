@@ -238,3 +238,24 @@ GT-171 的设计稿，2026-12-27 选定方案 C。GT-172 照这份说明和 `dis
 | 虚拟列表 | 可以 | `ListView` |
 | 宽屏两栏、窄屏单栏 | 可以 | 按 `root.width` 用 `if` 切两种布局，内容区设 `max-width` 居中 |
 | 自定义勾选框、按钮、标签 | 可以 | 自己写小组件（`Rectangle` + `TouchArea`），颜色才能和稿一致；`ScrollView`、`ListView`、`LineEdit` 用 std-widgets 的 `fluent` 样式 |
+
+## 实现情况（GT-172）
+
+界面代码在 `app/ui/`：`theme.slint`（取值）、`widgets.slint`（环形图、勾选框、按钮等）、`scan.slint`（首页和扫描中）、`results.slint`（结果页和详情抽屉）、`done.slint`（清理中和完成页）、`other.slint`（操作记录、关于、确认框、外观菜单）、`app-window.slint`（标题栏和页面切换）。
+
+`app/` 下的对照图：
+
+- `compare-<页面>.jpg`：设计稿和实现逐页对照，深浅两套。
+- `sizes-1080p100.jpg`、`sizes-1080p150.jpg`、`sizes-2560.jpg`：三种分辨率和缩放下的 5 个页面。
+- `extras.jpg`：外观菜单、关于页、960 宽单栏。
+
+截图用示例数据生成：`DISKMATE_PREVIEW=home|scanning|results|drawer|done|menu|about` 填入本稿的示例数字，`DISKMATE_SNAPSHOT=<文件.png>` 配合 `DISKMATE_EXIT_AFTER_MS` 在关闭前保存窗口画面，`DISKMATE_WINDOW_SIZE=1280x800`、`DISKMATE_THEME=dark|light`、`SLINT_SCALE_FACTOR=1.5` 控制尺寸、深浅和缩放。`DISKMATE_PREVIEW=scan` 启动后直接开始真实扫描，`DISKMATE_FPS=1` 每秒记录一次帧数。
+
+和本稿不同的地方：
+
+- 窗口背景用纯色（`mica-solid`、`card-solid`），没有开 Mica：Mica 需要窗口透明，和 Slint 的 OpenGL 渲染配合要另做验证。因此也不画模拟 Mica 的背景光晕。
+- 首页外圈的虚线圆画成淡色实线：Slint 的 `Path` 不支持虚线。
+- 数字的文字光晕省略（Slint 做不到，见上表）。
+- 悬停最大化按钮不弹出贴靠布局（winit 不提供 `WM_NCHITTEST` 的入口）；拖标题栏到屏幕边缘贴靠、`Win + Z` 照常可用。
+- 没有系统边框后窗口没有可拖的边，四边和四角各有一条细的拖拽区用来调整大小。
+- 建议迁移的项右侧小字写「可迁移」。

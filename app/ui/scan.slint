@@ -1,0 +1,278 @@
+// Home page (before a scan) and the scan in progress.
+
+import { Theme, Icons } from "theme.slint";
+import { Ring, Segment, Spinner, PillButton, Button, Figure } from "widgets.slint";
+
+// One category label under the ring.
+export struct CategoryChip {
+    category: int,
+    // 0 waiting, 1 being scanned, 2 done
+    state: int,
+    // Space found so far (scan page only).
+    size: string,
+}
+
+export global Names {
+    public pure function category(index: int) -> string {
+        if index == 1 { return @tr("Browser"); }
+        if index == 2 { return @tr("Development"); }
+        if index == 3 { return @tr("Personal"); }
+        if index == 4 { return @tr("Chat"); }
+        return @tr("System");
+    }
+
+    public pure function covers(index: int) -> string {
+        if index == 1 { return @tr("Chrome and Edge caches"); }
+        if index == 2 { return @tr("npm, pip, Gradle, Maven and NuGet caches, node_modules, Docker and WSL disks"); }
+        if index == 3 { return @tr("Large and old files in Downloads and your user folder"); }
+        if index == 4 { return @tr("WeChat, WeCom and QQ files"); }
+        return @tr("Temporary files, update caches, crash dumps, thumbnails, WinSxS, hibernation file");
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <CategoryChip> chip;
+    in property <bool> scanning;
+    in property <bool> tooltip;
+    out property <bool> hovered: touch.has-hover;
+    height: 30px;
+    border-radius: self.height / 2;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: root.scanning && root.chip.state == 1 ? Theme.category(root.chip.category) : Theme.stroke;
+    opacity: root.scanning && root.chip.state == 0 ? 0.5 : 1;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            if root.scanning && root.chip.state == 1: Spinner {
+                tint: Theme.category(root.chip.category);
+            }
+            if !(root.scanning && root.chip.state == 1): Image {
+                source: root.scanning && root.chip.state == 2 ? Icons.check : Icons.category(root.chip.category);
+                colorize: Theme.category(root.chip.category);
+                width: 14px;
+                height: 14px;
+            }
+        }
+        Text {
+            text: Names.category(root.chip.category);
+            font-size: Theme.caption;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+        if root.scanning && root.chip.state > 0: Text {
+            text: root.chip.size;
+            font-size: Theme.caption;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea { }
+}
+
+component ChipRow inherits HorizontalLayout {
+    in property <[CategoryChip]> chips;
+    in property <bool> scanning;
+    out property <int> hovered: -1;
+    alignment: center;
+    spacing: 8px;
+    for chip[i] in root.chips: c := Chip {
+        chip: chip;
+        scanning: root.scanning;
+        changed hovered => {
+            if self.hovered {
+                root.hovered = i;
+            } else if root.hovered == i {
+                root.hovered = -1;
+            }
+        }
+    }
+}
+
+export component HomePage inherits Rectangle {
+    in property <bool> scanning;
+    in property <bool> resolving;
+    in property <float> progress;
+    in property <string> found-number;
+    in property <string> found-unit;
+    in property <string> current;
+    in property <string> free-number;
+    in property <string> free-unit;
+    in property <string> used;
+    in property <string> total;
+    in property <[Segment]> disk-segments;
+    in property <[Segment]> scan-segments;
+    in property <[CategoryChip]> chips;
+    in property <string> error;
+    callback start();
+    callback cancel();
+
+    VerticalLayout {
+        alignment: center;
+        padding: Theme.page-padding;
+        spacing: 0px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 316px;
+                height: 316px;
+                // Faint outer circle (the design's dashed one; Slint paths
+                // have no dashes).
+                if !root.scanning: Rectangle {
+                    border-radius: self.width / 2;
+                    border-width: 1px;
+                    border-color: Theme.stroke;
+                }
+                Ring {
+                    size: 280px;
+                    thickness: 12px;
+                    segments: root.scanning ? root.scan-segments : root.disk-segments;
+                    gaps: root.scanning;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Text {
+                            text: root.scanning ? @tr("Found so far") : @tr("Free on C:");
+                            font-size: Theme.caption;
+                            color: Theme.text-2;
+                            horizontal-alignment: center;
+                        }
+                        Figure {
+                            number: root.scanning ? root.found-number : root.free-number;
+                            unit: root.scanning ? root.found-unit : root.free-unit;
+                            size: Theme.hero-large;
+                            unit-size: 20px;
+                        }
+                        Text {
+                            text: root.scanning
+                                ? (root.resolving ? @tr("Preparing…") : @tr("Scanned {}%", round(root.progress * 100)))
+                                : (root.total != "" ? @tr("Used {} / {}", root.used, root.total) : "");
+                            font-size: Theme.caption;
+                            color: Theme.text-3;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        if !root.scanning: VerticalLayout {
+            spacing: 0px;
+            padding-top: 12px;
+            Text {
+                text: @tr("See what is filling up your C: drive");
+                font-size: Theme.title;
+                font-weight: 600;
+                color: Theme.text;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            Rectangle { height: 6px; }
+            Text {
+                text: @tr("Each item says what it is and whether it can go. Caches are deleted directly; your own files go to the Recycle Bin first.");
+                font-size: Theme.body;
+                color: Theme.text-2;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            Rectangle { height: 28px; }
+            HorizontalLayout {
+                alignment: center;
+                PillButton {
+                    text: @tr("Start scan");
+                    clicked => { root.start(); }
+                }
+            }
+            Rectangle { height: 26px; }
+            home-chips := ChipRow {
+                chips: root.chips;
+                scanning: false;
+            }
+            Rectangle {
+                height: 34px;
+                Text {
+                    visible: home-chips.hovered >= 0;
+                    text: home-chips.hovered >= 0 ? Names.covers(root.chips[home-chips.hovered].category) : "";
+                    font-size: Theme.caption;
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                Image {
+                    source: Icons.shield;
+                    colorize: Theme.text-3;
+                    width: 14px;
+                    height: 14px;
+                }
+                Text {
+                    text: @tr("Only reads, changes nothing. System32 and Program Files are never touched.");
+                    font-size: Theme.caption;
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        if root.scanning: VerticalLayout {
+            spacing: 0px;
+            padding-top: 16px;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: min(640px, root.width - 2 * Theme.page-padding);
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: Theme.track;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * root.progress;
+                        border-radius: 1.5px;
+                        background: Theme.accent;
+                        animate width { duration: 150ms; easing: ease-out; }
+                    }
+                }
+            }
+            Rectangle { height: 10px; }
+            HorizontalLayout {
+                alignment: center;
+                Text {
+                    width: min(640px, root.width - 2 * Theme.page-padding);
+                    text: root.resolving ? @tr("Checking which rules apply to this computer…") : root.current;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.caption;
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Rectangle { height: 24px; }
+            ChipRow {
+                chips: root.chips;
+                scanning: true;
+            }
+            Rectangle { height: 24px; }
+            HorizontalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Cancel");
+                    clicked => { root.cancel(); }
+                }
+            }
+        }
+
+        if root.error != "": Text {
+            text: root.error;
+            color: Theme.critical;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

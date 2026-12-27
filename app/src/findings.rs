@@ -19,9 +19,6 @@ pub enum Group {
 }
 
 impl Group {
-    /// All groups, in the order the page shows them.
-    pub const ALL: [Group; 3] = [Group::Safe, Group::Migrate, Group::Confirm];
-
     /// The group for a rule's risk; forbidden rules are not shown.
     pub fn of(risk: Risk) -> Option<Group> {
         match risk {
@@ -31,19 +28,50 @@ impl Group {
             Risk::Forbidden => None,
         }
     }
+}
 
-    /// Index used by the UI.
-    pub fn index(self) -> i32 {
-        match self {
-            Group::Safe => 0,
-            Group::Migrate => 1,
-            Group::Confirm => 2,
+/// The five categories the interface colours items by (the rule's
+/// `group`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Category {
+    System,
+    Browser,
+    Dev,
+    Personal,
+    Chat,
+}
+
+impl Category {
+    pub const COUNT: usize = 5;
+    /// All categories, in the order the interface shows them.
+    pub const ALL: [Category; Category::COUNT] = [
+        Category::System,
+        Category::Browser,
+        Category::Dev,
+        Category::Personal,
+        Category::Chat,
+    ];
+
+    /// The category of a rule group; unknown groups count as system.
+    pub fn of(group: &str) -> Self {
+        match group {
+            "browser" => Category::Browser,
+            "dev" => Category::Dev,
+            "personal" => Category::Personal,
+            "chat" => Category::Chat,
+            _ => Category::System,
         }
     }
 
-    /// Inverse of [`Group::index`].
-    pub fn from_index(index: i32) -> Option<Group> {
-        Group::ALL.into_iter().find(|g| g.index() == index)
+    /// Index used by the UI, and position in [`Category::ALL`].
+    pub fn index(self) -> usize {
+        match self {
+            Category::System => 0,
+            Category::Browser => 1,
+            Category::Dev => 2,
+            Category::Personal => 3,
+            Category::Chat => 4,
+        }
     }
 }
 
@@ -65,17 +93,6 @@ impl ActionKind {
             Action::Command { .. } => ActionKind::Command,
             Action::Migrate => ActionKind::Migrate,
             Action::CompactVdisk => ActionKind::Compact,
-        }
-    }
-
-    /// Index used by the UI.
-    pub fn index(self) -> i32 {
-        match self {
-            ActionKind::None => 0,
-            ActionKind::Delete => 1,
-            ActionKind::Command => 2,
-            ActionKind::Migrate => 3,
-            ActionKind::Compact => 4,
         }
     }
 
@@ -139,26 +156,23 @@ pub struct Finding {
     pub reclaim: Reclaim,
     /// Whether any action may run.
     pub actionable: bool,
-    /// Ticked on its card (only the "safe" group has card checkboxes).
+    /// Ticked on its card: included in "clean selected". Items that need
+    /// confirming are only ticked once the user confirmed them.
     pub selected: bool,
+    /// An item that needs confirming was confirmed in the details drawer.
+    pub confirmed: bool,
 }
 
 impl Finding {
+    /// The category the interface colours it by.
+    pub fn category(&self) -> Category {
+        Category::of(&self.rule.group)
+    }
+
     /// How the action deletes, for rules whose action is `delete`; `None`
     /// for every other action.
     pub fn deletion(&self) -> Option<Deletion> {
         (self.rule.action == Action::Delete).then_some(self.rule.deletion)
-    }
-
-    /// [`Finding::deletion`] as the UI's index: 0 no deletion, 1 deleted
-    /// directly (regenerated when needed), 2 moved to the recycle bin
-    /// (can be restored).
-    pub fn deletion_index(&self) -> i32 {
-        match self.deletion() {
-            None => 0,
-            Some(Deletion::Permanent) => 1,
-            Some(Deletion::Recycle) => 2,
-        }
     }
 
     /// Paths the action will touch, given the current ticks.
@@ -269,16 +283,6 @@ impl Finding {
     }
 }
 
-/// Space all findings can free, as far as it is known: the figure at the top
-/// of the results page. Virtual disks and an unanalyzed component store add
-/// nothing.
-pub fn total_reclaimable(findings: &[Finding]) -> u64 {
-    findings
-        .iter()
-        .map(Finding::reclaimable)
-        .fold(0u64, u64::saturating_add)
-}
-
 /// A path as shown to the user: with `\` separators, as Windows shows it.
 pub fn shown_path(path: &Path) -> String {
     path.display().to_string().replace('/', "\\")
@@ -319,6 +323,7 @@ pub fn build(matches: &[RuleMatch<'_>]) -> Vec<Finding> {
                 reclaim: Reclaim::of(m.rule.estimate),
                 actionable,
                 selected: group == Group::Safe && actionable,
+                confirmed: false,
             })
         })
         .collect();
@@ -330,19 +335,14 @@ pub fn build(matches: &[RuleMatch<'_>]) -> Vec<Finding> {
     findings
 }
 
-/// First sentence of an explanation, for the one-line card summary.
-pub fn first_sentence(text: &str) -> &str {
-    let text = text.trim();
-    for (i, c) in text.char_indices() {
-        let end = i + c.len_utf8();
-        let next = text[end..].chars().next();
-        if matches!(c, '。' | '！' | '？' | '；')
-            || (matches!(c, '.' | '!' | '?' | ';') && next.is_none_or(char::is_whitespace))
-        {
-            return &text[..end];
-        }
+/// [`format_bytes`] split into number and unit, for the large figures
+/// whose unit is set smaller: `("12.4", "GB")`.
+pub fn split_bytes(bytes: u64) -> (String, String) {
+    let text = format_bytes(bytes);
+    match text.split_once(' ') {
+        Some((number, unit)) => (number.to_string(), unit.to_string()),
+        None => (text, String::new()),
     }
-    text
 }
 
 /// Human-readable size with binary units: `0 B`, `512 KB`, `1.5 GB`.
@@ -472,19 +472,17 @@ en = "explain"
                 reclaim: Reclaim::Measured,
                 actionable: true,
                 selected: true,
+                confirmed: false,
             }
         };
         let recycle = finding(DELETE);
         assert_eq!(recycle.deletion(), Some(Deletion::Recycle));
-        assert_eq!(recycle.deletion_index(), 2);
 
         let permanent = finding("action = { type = \"delete\" }\ndelete = \"permanent\"");
         assert_eq!(permanent.deletion(), Some(Deletion::Permanent));
-        assert_eq!(permanent.deletion_index(), 1);
 
         let command = finding(r#"action = { type = "command", run = "x" }"#);
         assert_eq!(command.deletion(), None);
-        assert_eq!(command.deletion_index(), 0);
     }
 
     #[test]
@@ -505,6 +503,7 @@ en = "explain"
             reclaim: Reclaim::Measured,
             actionable: true,
             selected: true,
+            confirmed: false,
         };
         assert_eq!(finding.chosen_paths(), vec![PathBuf::from("ticked")]);
         assert_eq!(finding.chosen_size(), Some(5));
@@ -562,6 +561,8 @@ en = "explain"
                 }
             })
             .collect();
+        let total_reclaimable =
+            |findings: &[Finding]| findings.iter().map(Finding::reclaimable).sum::<u64>();
         let mut findings = build(&matches);
         let at =
             |findings: &[Finding], id: &str| findings.iter().position(|f| f.rule.id == id).unwrap();
@@ -625,18 +626,21 @@ en = "explain"
     }
 
     #[test]
-    fn summaries_are_the_first_sentence() {
-        assert_eq!(first_sentence("临时文件。删了没事。"), "临时文件。");
-        assert_eq!(first_sentence("Temp files. Safe."), "Temp files.");
-        assert_eq!(first_sentence("Version 1.5 cache"), "Version 1.5 cache");
-        assert_eq!(first_sentence("  no stop  "), "no stop");
+    fn splits_sizes_into_number_and_unit() {
+        assert_eq!(split_bytes(0), ("0".to_string(), "B".to_string()));
+        assert_eq!(
+            split_bytes(1536 * 1024 * 1024),
+            ("1.5".to_string(), "GB".to_string())
+        );
     }
 
     #[test]
-    fn group_indices_round_trip() {
-        for group in Group::ALL {
-            assert_eq!(Group::from_index(group.index()), Some(group));
+    fn categories_follow_rule_groups() {
+        assert_eq!(Category::of("browser"), Category::Browser);
+        assert_eq!(Category::of("chat"), Category::Chat);
+        assert_eq!(Category::of("something-new"), Category::System);
+        for (i, category) in Category::ALL.into_iter().enumerate() {
+            assert_eq!(category.index(), i);
         }
-        assert_eq!(Group::from_index(7), None);
     }
 }

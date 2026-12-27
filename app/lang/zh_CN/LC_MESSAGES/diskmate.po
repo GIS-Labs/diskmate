@@ -8,50 +8,64 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
+
+
 msgid "About"
 msgstr "关于"
 
-msgid "Action: compact the virtual disk (needs administrator rights; close Docker Desktop or WSL first)."
-msgstr "动作：压缩虚拟磁盘（需要管理员权限；请先退出 Docker Desktop 或关闭 WSL）。"
+msgid "Add to cleaning"
+msgstr "加入清理"
 
-msgid "Action: move the ticked folders to another drive and leave a link in the old place."
-msgstr "动作：把勾选的文件夹迁移到其他盘，原位置留下目录链接。"
-
-msgid "Action: move the ticked items to the Recycle Bin (they can be restored)."
-msgstr "动作：把勾选的项目移到回收站（可以还原）。"
-
-msgid "Action: run a command that cleans everything listed below."
-msgstr "动作：运行命令，清理下面列出的全部内容。"
+msgid "Add to cleaning ({} items)"
+msgstr "加入清理（{} 项）"
 
 msgid "An open-source tool that explains what is using space on your Windows C: drive and helps you clean it up safely."
 msgstr "开源的 Windows C 盘清理工具：说明每项占用是什么、能不能删，帮你安全地清理。"
 
-msgid "Back and scan again"
-msgstr "返回并重新扫描"
+msgid "Another {} went to the Recycle Bin and can be restored"
+msgstr "另有 {} 已移到回收站，可找回"
+
+msgid "Appearance"
+msgstr "外观"
 
 msgid "Back"
 msgstr "返回"
 
+msgid "Back in the list, everything ticked is cleaned together."
+msgstr "选好后回到列表一起清理"
+
+msgid "Better moved"
+msgstr "建议迁移"
+
 msgid "Better moved to another drive"
 msgstr "建议迁移"
 
-msgid "Caches and temporary files that are rebuilt when needed."
-msgstr "缓存和临时文件，需要时会自动重新生成。"
+msgid "Browser"
+msgstr "浏览器"
 
-msgid "Can be cleaned, but look at the details first."
-msgstr "可以清理，但请先看看详情再决定。"
+msgid "Caches and temporary files, rebuilt when needed"
+msgstr "缓存和临时文件，需要时会自动重新生成"
 
 msgid "Cancel"
 msgstr "取消"
 
-msgid "Change in free space on C:"
-msgstr "C 盘可用空间变化"
+msgid "Chat"
+msgstr "聊天"
 
 msgid "Checking which rules apply to this computer…"
 msgstr "正在检查哪些规则适用于这台电脑…"
 
-msgid "Clean selected safe items ({})"
-msgstr "一键清理（已选 {}）"
+msgid "Chrome and Edge caches"
+msgstr "Chrome、Edge 的缓存"
+
+msgid "Clean"
+msgstr "清理"
+
+msgid "Clean selected {}"
+msgstr "清理已选 {}"
+
+msgid "Cleaning"
+msgstr "正在清理"
 
 msgid "Cleaning…"
 msgstr "正在清理…"
@@ -59,86 +73,197 @@ msgstr "正在清理…"
 msgid "Close"
 msgstr "关闭"
 
+msgid "Compacted a virtual disk"
+msgstr "压缩虚拟磁盘"
+
+msgid "Compacts the virtual disk, data stays"
+msgstr "压缩虚拟磁盘，数据不变"
+
+msgid "Confirmed"
+msgstr "已确认"
+
+msgid "Dark"
+msgstr "深色"
+
+msgid "Deleted directly, regenerated when needed"
+msgstr "直接删除，可重新生成"
+
+msgid "Deleted permanently"
+msgstr "彻底删除"
+
+msgid "Development"
+msgstr "开发"
+
 msgid "Done"
 msgstr "完成"
+
+msgid "Each item says what it is and whether it can go. Caches are deleted directly; your own files go to the Recycle Bin first."
+msgstr "每一项都说明是什么、能不能删。缓存直接清掉，个人文件先进回收站。"
+
+msgid "Explained only, not cleaned automatically"
+msgstr "只作说明，不自动处理"
 
 msgid "Failed"
 msgstr "失败"
 
-msgid "Files moved to the Recycle Bin still take space on C: until the Recycle Bin is emptied."
-msgstr "移到回收站的文件在清空回收站之前仍占用 C 盘空间。"
+msgid "Files (ticked {} / {})"
+msgstr "文件（已选 {} / {}）"
 
-msgid "Finished"
-msgstr "已完成"
+msgid "Follow Windows"
+msgstr "跟随系统"
 
 msgid "For example D:\\diskmate-migrated"
 msgstr "例如 D:\\diskmate-migrated"
 
-msgid "Free space on C: {}"
-msgstr "C 盘剩余空间：{}"
+msgid "Found so far"
+msgstr "已发现可释放"
 
-msgid "Free space on C:"
-msgstr "C 盘剩余空间"
+msgid "Free on C:"
+msgstr "C 盘剩余"
 
-msgid "Freed (deleted directly)"
-msgstr "已释放（直接删除）"
+msgid "Freed"
+msgstr "已释放"
+
+msgid "Freed directly"
+msgstr "直接释放"
+
+msgid "Freed when ticked"
+msgstr "勾选后可释放"
+
+msgid "History"
+msgstr "操作记录"
 
 msgid "History and undo"
-msgstr "查看记录和撤销"
+msgstr "操作记录和撤销"
 
-msgid "Items (chosen: {})"
-msgstr "项目（已选 {}）"
+msgid "Icons: Fluent UI System Icons by Microsoft (MIT)."
+msgstr "图标：Microsoft 的 Fluent UI System Icons（MIT 许可）。"
+
+msgid "Interrupted"
+msgstr "未完成"
+
+msgid "Items moved to the Recycle Bin and migrated folders can be undone. Items deleted directly, commands and compacted disks cannot."
+msgstr "移到回收站的项目和迁移过的文件夹可以撤销；直接删除的项目、运行的命令和压缩虚拟磁盘不能撤销。"
+
+msgid "Large and old files in Downloads and your user folder"
+msgstr "下载文件夹和用户文件夹里的大文件、旧文件"
+
+msgid "Largest first"
+msgstr "按大小排序"
 
 msgid "Licensed under MIT or Apache-2.0. Source code: https://github.com/GIS-Labs/diskmate"
 msgstr "按 MIT 或 Apache-2.0 协议开源。源代码：https://github.com/GIS-Labs/diskmate"
 
-msgid "Move to:"
-msgstr "迁移到："
+msgid "Light"
+msgstr "浅色"
+
+msgid "Migrated"
+msgstr "迁移"
+
+msgid "Move"
+msgstr "迁移"
+
+msgid "Move to"
+msgstr "迁移到"
+
+msgid "Moved to another drive, a link stays"
+msgstr "迁移到其他盘，留链接"
+
+msgid "Moved to the Recycle Bin"
+msgstr "移到回收站"
+
+msgid "Moved to the Recycle Bin, can be restored"
+msgstr "移到回收站，可找回"
+
+msgid "Moved when ticked"
+msgstr "勾选后迁移"
+
+msgid "Moving starts right away, after you confirm."
+msgstr "确认后立即开始迁移"
+
+msgid "Needs admin"
+msgstr "需管理员"
+
+msgid "Needs administrator rights. Quit Docker Desktop or run wsl --shutdown first."
+msgstr "需要管理员权限。开始前请退出 Docker Desktop，或运行 wsl --shutdown。"
+
+msgid "Needs confirming"
+msgstr "需要确认"
 
 msgid "Needs your decision"
 msgstr "需要确认"
 
-msgid "No automatic action. Follow the explanation above."
-msgstr "没有自动操作，请按上面的说明手动处理。"
+msgid "Not moved to the Recycle Bin: the space is freed at once; this cannot be undone."
+msgstr "不进回收站，空间立即释放；不能撤销。"
+
+msgid "Nothing has been done yet."
+msgstr "还没有任何操作。"
+
+msgid "Nothing is done automatically for this item."
+msgstr "这一项不会自动处理"
 
 msgid "Nothing to clean was found."
 msgstr "没有发现可以清理的内容。"
 
+msgid "Only reads, changes nothing. System32 and Program Files are never touched."
+msgstr "只读取，不改动任何文件；System32、Program Files 永远不会处理"
+
 msgid "Open log folder"
 msgstr "打开日志文件夹"
 
-msgid "Partly done"
-msgstr "部分完成"
+msgid "Paths ({})"
+msgstr "路径（{}）"
 
-msgid "Paths"
-msgstr "路径"
+msgid "Personal"
+msgstr "个人"
+
+msgid "Preparing…"
+msgstr "准备中…"
 
 msgid "Protected"
 msgstr "受保护"
 
+msgid "Ran a command"
+msgstr "运行命令"
+
+msgid "Read the details first, then tick"
+msgstr "先看说明，点开详情后再勾选"
+
+msgid "Refresh"
+msgstr "刷新"
+
 msgid "Restart as administrator"
 msgstr "以管理员身份重启"
 
-msgid "Run this item"
-msgstr "执行这一项"
+msgid "Results"
+msgstr "清理结果"
 
 msgid "Running"
 msgstr "进行中"
 
+msgid "Runs a system command"
+msgstr "运行系统命令"
+
 msgid "Safe to clean"
 msgstr "可放心清理"
+
+msgid "Save ticks"
+msgstr "保存勾选"
 
 msgid "Scan again"
 msgstr "重新扫描"
 
+msgid "Scanned {}%"
+msgstr "已扫描 {}%"
+
 msgid "See what is filling up your C: drive"
 msgstr "看看 C 盘被什么占满了"
 
-msgid "Space found that can be freed: {}"
-msgstr "已发现可释放的空间：{}"
+msgid "Selected to free"
+msgstr "已选可释放"
 
-msgid "Space that can be freed"
-msgstr "预计可释放"
+msgid "Start"
+msgstr "开始"
 
 msgid "Start cleaning?"
 msgstr "开始清理？"
@@ -146,62 +271,86 @@ msgstr "开始清理？"
 msgid "Start scan"
 msgstr "开始扫描"
 
-msgid "Start"
-msgstr "开始"
+msgid "System"
+msgstr "系统"
 
-msgid "Waiting"
-msgstr "等待"
+msgid "Temporary files, update caches, crash dumps, thumbnails, WinSxS, hibernation file"
+msgstr "临时文件、更新缓存、崩溃转储、缩略图、WinSxS、休眠文件"
 
-msgid "Your own data. Move it to another drive; a link keeps the old path working."
-msgstr "你自己的数据。建议迁移到其他盘，原路径通过目录链接继续可用。"
+msgid "The ticked folders move to the folder below; a link in the old place keeps programs working."
+msgstr "勾选的文件夹迁移到下面的文件夹，原位置留下链接，程序照常能用。"
 
-msgid "diskmate explains each item and tells you whether it is safe to remove. Caches that are regenerated are deleted directly; your own files go to the Recycle Bin."
-msgstr "diskmate 会说明每一项是什么、能不能删。会自动重新生成的缓存直接删除，你自己的文件移到回收站。"
+msgid "This space is only freed once the Recycle Bin is emptied."
+msgstr "清空回收站后才会腾出这部分空间。"
 
-msgid "diskmate is built with Slint, a toolkit for native user interfaces."
-msgstr "diskmate 的界面使用 Slint 构建。"
+msgid "Ticked files can be restored from the Recycle Bin or from History."
+msgstr "勾选的文件可以在回收站或「操作记录」里恢复。"
 
-msgid "History"
-msgstr "操作记录"
-
-msgid "Items moved to the Recycle Bin and migrated folders can be undone. Items deleted directly, commands and compacted disks cannot."
-msgstr "移到回收站的项目和迁移过的文件夹可以撤销；直接删除的项目、运行的命令和压缩虚拟磁盘不能撤销。"
-
-msgid "Nothing has been done yet."
-msgstr "还没有任何操作。"
-
-msgid "Moved to the Recycle Bin"
-msgstr "移到回收站"
-
-msgid "Deleted permanently"
-msgstr "彻底删除"
-
-msgid "Ran a command"
-msgstr "运行命令"
-
-msgid "Migrated"
-msgstr "迁移"
-
-msgid "Compacted a virtual disk"
-msgstr "压缩虚拟磁盘"
-
-msgid "Undone"
-msgstr "已撤销"
-
-msgid "Interrupted"
-msgstr "未完成"
+msgid "To the Recycle Bin, can be restored"
+msgstr "进回收站，可找回"
 
 msgid "Undo"
 msgstr "撤销"
 
-msgid "Refresh"
-msgstr "刷新"
+msgid "Undone"
+msgstr "已撤销"
 
-msgid "Action: delete the ticked items directly; they are regenerated when needed (not moved to the Recycle Bin, cannot be undone)."
-msgstr "动作：直接删除勾选的项目，需要时会自动重新生成（不进回收站，不能撤销）。"
+msgid "Used {} / {}"
+msgstr "已用 {} / {}"
+
+msgid "Uses"
+msgstr "占用"
+
+msgid "Waiting"
+msgstr "等待"
+
+msgid "WeChat, WeCom and QQ files"
+msgstr "微信、企业微信、QQ 的文件"
+
+msgid "What {} can free is only known afterwards; not counted"
+msgstr "{} 的可回收量执行后才知道，不计入"
+
+msgid "Your own data; move it to another drive, a link keeps the old path working"
+msgstr "你自己的数据，迁到其他盘，原路径留链接还能用"
+
+msgid "can be freed"
+msgstr "可释放"
+
+msgid "can be moved"
+msgstr "可迁移"
+
+msgid "diskmate is built with Slint, a toolkit for native user interfaces."
+msgstr "diskmate 的界面使用 Slint 构建。"
+
+msgid "freed"
+msgstr "已释放"
+
+msgid "in the Recycle Bin"
+msgstr "在回收站"
+
+msgid "move {}"
+msgstr "迁移 {}"
+
+msgid "npm, pip, Gradle, Maven and NuGet caches, node_modules, Docker and WSL disks"
+msgstr "npm、pip、Gradle、Maven、NuGet 缓存，node_modules，Docker 和 WSL 虚拟磁盘"
+
+msgid "uses {}"
+msgstr "占用 {}"
+
+msgid "uses · admin needed to estimate"
+msgstr "占用 · 需管理员估算"
+
+msgid "uses · known after compacting"
+msgstr "占用 · 压缩后才知道"
+
+msgid "uses · known afterwards"
+msgstr "占用 · 执行后才知道"
+
+msgid "{} / {} finished"
+msgstr "{} / {} 项完成"
 
 msgid "{} files in use were skipped; close the programs using them and clean again."
 msgstr "{} 个正在使用的文件已跳过，关闭占用它们的程序后可以再清理一次。"
 
-msgid "{} to the Recycle Bin"
-msgstr "{} 进回收站"
+msgid "{} items"
+msgstr "{} 项"

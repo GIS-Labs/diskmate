@@ -15,8 +15,10 @@ diskmate-journal.workspace = true
 diskmate-rules.workspace = true
 diskmate-scan.workspace = true
 dirs.workspace = true
+png.workspace = true
 serde.workspace = true
-slint.workspace = true
+# The custom title bar needs winit (drag, window shadow, theme events).
+slint = { workspace = true, features = ["unstable-winit-030"] }
 sys-locale.workspace = true
 toml.workspace = true
 tracing.workspace = true

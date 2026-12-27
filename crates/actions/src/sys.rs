@@ -10,7 +10,18 @@ pub fn available_space(path: &Path) -> io::Result<u64> {
         .ancestors()
         .find(|p| p.exists())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no existing ancestor"))?;
-    platform::available_space(existing)
+    Ok(platform::disk_space(existing)?.0)
+}
+
+/// Bytes available to the current user and total size of the volume that
+/// holds `path`, as `(available, total)`. Same lookup as
+/// [`available_space`].
+pub fn disk_space(path: &Path) -> io::Result<(u64, u64)> {
+    let existing = path
+        .ancestors()
+        .find(|p| p.exists())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no existing ancestor"))?;
+    platform::disk_space(existing)
 }
 
 /// Whether diskmate runs with administrator rights.
@@ -70,7 +81,7 @@ mod platform {
 
     const CP_OEMCP: u32 = 1;
 
-    pub(super) fn available_space(path: &Path) -> io::Result<u64> {
+    pub(super) fn disk_space(path: &Path) -> io::Result<(u64, u64)> {
         let wide: Vec<u16> = path
             .as_os_str()
             .encode_wide()
@@ -84,7 +95,7 @@ mod platform {
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(available)
+        Ok((available, total))
     }
 
     pub(super) fn short_path(path: &Path) -> Option<std::path::PathBuf> {
@@ -165,7 +176,7 @@ mod platform {
     use std::io;
     use std::path::Path;
 
-    pub(super) fn available_space(_path: &Path) -> io::Result<u64> {
+    pub(super) fn disk_space(_path: &Path) -> io::Result<(u64, u64)> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "free space is only checked on Windows",
