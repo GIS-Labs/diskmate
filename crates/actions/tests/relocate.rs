@@ -597,6 +597,69 @@ fn tree_size(root: &Path) -> Size {
     size
 }
 
+/// Windows puts directory links named `My Music`, `My Pictures` and
+/// `My Videos` in every new account's Documents, pointing at Music, ...
+/// Moving Documents leaves them out (as Explorer does) and does not touch
+/// what they point at; any other link still makes the move fail.
+#[cfg(windows)]
+#[test]
+fn documents_moves_without_its_compatibility_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let documents = dir.path().join("C/Users/me/Documents");
+    let music = dir.path().join("C/Users/me/Music");
+    let destination = dir.path().join("D/me/Documents");
+    write(&documents.join("report.docx"), 10);
+    write(&music.join("song.mp3"), 20);
+    junction::create(&music, documents.join("My Music")).unwrap();
+    let folders = FakeFolders::new()
+        .with(KnownFolder::Documents, &documents)
+        .with(KnownFolder::Music, &music);
+
+    // Links the user made are refused: one with an ordinary name, and one
+    // with a compatibility name that points somewhere else.
+    let other = dir.path().join("elsewhere");
+    fs::create_dir_all(&other).unwrap();
+    for name in ["Projects", "My Videos"] {
+        junction::create(&other, documents.join(name)).unwrap();
+        let plan = RelocatePlan::new(
+            RelocateRequest::new(KnownFolder::Documents, &destination),
+            &folders,
+            &NoForbiddenRules,
+        )
+        .unwrap();
+        let err = plan
+            .execute(&folders, &NoForbiddenRules, &mut keep_going)
+            .unwrap_err();
+        assert!(matches!(err, ActionError::Invalid(_)), "{name}: {err}");
+        assert_eq!(folders.get(KnownFolder::Documents), documents);
+        assert!(!destination.exists());
+        fs::remove_dir(documents.join(name)).unwrap();
+    }
+
+    let plan = RelocatePlan::new(
+        RelocateRequest::new(KnownFolder::Documents, &destination),
+        &folders,
+        &NoForbiddenRules,
+    )
+    .unwrap();
+    let report = plan
+        .execute(&folders, &NoForbiddenRules, &mut keep_going)
+        .unwrap();
+    assert_eq!(
+        report.copied,
+        Size {
+            files: 1,
+            bytes: 10
+        }
+    );
+    assert_eq!(report.leftover, None);
+    assert_eq!(folders.get(KnownFolder::Documents), destination);
+    assert!(destination.join("report.docx").is_file());
+    assert!(fs::symlink_metadata(destination.join("My Music")).is_err());
+    assert!(!documents.exists());
+    assert_eq!(fs::read(music.join("song.mp3")).unwrap().len(), 20);
+}
+
 /// The originals go to the recycle bin: nothing is freed until it is
 /// emptied, and the entry is purged again at the end.
 #[cfg(windows)]

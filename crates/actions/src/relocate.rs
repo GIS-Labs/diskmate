@@ -9,7 +9,9 @@
 //! 1. Check: paths allowed, destination on another local fixed drive and
 //!    empty, programs closed, enough free space.
 //! 2. Copy the folder to the destination, reporting progress. The user may
-//!    cancel.
+//!    cancel. The compatibility links Windows puts in Documents (`My Music`,
+//!    `My Pictures`, `My Videos`) are left out, as Explorer does; any other
+//!    link inside the folder makes the move fail.
 //! 3. Verify: the copy has the same number of files and bytes as the source.
 //! 4. Point Windows at the destination.
 //! 5. Remove the originals, permanently or to the recycle bin (see
@@ -29,6 +31,7 @@ use crate::fsops::{self, Leftovers};
 use crate::guard::{self, Guard};
 use crate::known_folder::{DriveKind, KnownFolder, KnownFolders};
 use crate::migrate::lower;
+use crate::restore::{link_target, strip_verbatim};
 use crate::{process, ActionError, Preview, Result, Size};
 
 /// What happens to the original files once the copy is verified and Windows
@@ -236,10 +239,12 @@ impl RelocatePlan {
                 source.display()
             )));
         }
+        let skip = compatibility_links(&source, folders);
         let moved = transfer(
             req.folder,
             &source,
             &req.destination,
+            &skip,
             &req.processes,
             req.reserve,
             folders,
@@ -333,6 +338,7 @@ pub fn undo_relocation(
         folder,
         destination,
         source,
+        &[],
         processes,
         reserve,
         folders,
@@ -357,10 +363,12 @@ pub fn undo_relocation(
 /// Steps shared by moving and moving back: programs closed, free space,
 /// copy, verify, switch the location. On failure or cancel the copy is
 /// removed and `to` restored; `from` and the location are untouched.
+#[allow(clippy::too_many_arguments)]
 fn transfer(
     folder: KnownFolder,
     from: &Path,
     to: &Path,
+    skip_links: &[PathBuf],
     processes: &[String],
     reserve: u64,
     folders: &dyn KnownFolders,
@@ -393,7 +401,7 @@ fn transfer(
                 total: expected,
             })
         };
-        let copied = fsops::copy_tree_with(from, to, &mut on_file)?;
+        let copied = fsops::copy_tree_with(from, to, skip_links, &mut on_file)?;
         if progress(&Progress {
             phase: Phase::Verifying,
             done: copied,
@@ -431,6 +439,37 @@ fn transfer(
         target.restore();
     }
     result
+}
+
+/// The compatibility links directly in `folder`: directory links named
+/// `My Music`, `My Pictures` or `My Videos` that point at this account's
+/// Music, Pictures or Videos folder (where it is now, or its default place
+/// in the user profile). Windows creates them in every new account's
+/// Documents for old programs; Explorer's "Move" leaves them behind, and so
+/// does a relocation. They are removed with the originals.
+fn compatibility_links(folder: &Path, folders: &dyn KnownFolders) -> Vec<PathBuf> {
+    let profile = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    [
+        ("My Music", KnownFolder::Music, "Music"),
+        ("My Pictures", KnownFolder::Pictures, "Pictures"),
+        ("My Videos", KnownFolder::Videos, "Videos"),
+    ]
+    .into_iter()
+    .filter_map(|(name, known, default)| {
+        let link = folder.join(name);
+        let meta = fs::symlink_metadata(&link).ok()?;
+        if !fsops::is_link(&meta) {
+            return None;
+        }
+        let target = lower(&strip_verbatim(&link_target(&link).ok()?));
+        let mut allowed: Vec<PathBuf> = folders.location(known).into_iter().collect();
+        allowed.extend(profile.as_ref().map(|p| p.join(default)));
+        allowed
+            .iter()
+            .any(|place| lower(place) == target)
+            .then_some(link)
+    })
+    .collect()
 }
 
 /// Checks a relocation request; returns the folder's current location.

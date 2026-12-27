@@ -221,21 +221,23 @@ fn retry_read_only(
 /// the first error, and on links inside `src`, which a copy cannot keep
 /// intact. Returns what was copied.
 pub(crate) fn copy_tree(src: &Path, dst: &Path) -> Result<Size> {
-    copy_tree_with(src, dst, &mut |_| ControlFlow::Continue(()))
+    copy_tree_with(src, dst, &[], &mut |_| ControlFlow::Continue(()))
 }
 
 /// Like [`copy_tree`], calling `on_file` with what was copied so far after
 /// each file. When it returns `Break`, copying stops with
 /// [`ActionError::Cancelled`]; what was copied stays in `dst` for the caller
-/// to remove.
+/// to remove. Links listed in `skip_links` (paths below `src`) are left out
+/// instead of failing the copy.
 pub(crate) fn copy_tree_with(
     src: &Path,
     dst: &Path,
+    skip_links: &[PathBuf],
     on_file: &mut dyn FnMut(Size) -> ControlFlow<()>,
 ) -> Result<Size> {
     fs::create_dir(dst).map_err(|e| ActionError::io("create", dst, e))?;
     let mut size = Size::default();
-    copy_dir_contents(src, dst, &mut size, on_file)?;
+    copy_dir_contents(src, dst, &mut size, skip_links, on_file)?;
     Ok(size)
 }
 
@@ -243,6 +245,7 @@ fn copy_dir_contents(
     src: &Path,
     dst: &Path,
     size: &mut Size,
+    skip_links: &[PathBuf],
     on_file: &mut dyn FnMut(Size) -> ControlFlow<()>,
 ) -> Result<()> {
     let entries = fs::read_dir(src).map_err(|e| ActionError::io("read", src, e))?;
@@ -252,6 +255,9 @@ fn copy_dir_contents(
         let to = dst.join(entry.file_name());
         let meta = fs::symlink_metadata(&from).map_err(|e| ActionError::io("read", &from, e))?;
         if is_link(&meta) {
+            if skip_links.contains(&from) {
+                continue;
+            }
             return Err(ActionError::Invalid(format!(
                 "{} is a link; folders that contain links cannot be migrated",
                 from.display()
@@ -259,7 +265,7 @@ fn copy_dir_contents(
         }
         if meta.is_dir() {
             fs::create_dir(&to).map_err(|e| ActionError::io("create", &to, e))?;
-            copy_dir_contents(&from, &to, size, on_file)?;
+            copy_dir_contents(&from, &to, size, skip_links, on_file)?;
         } else {
             let bytes = fs::copy(&from, &to).map_err(|e| {
                 if is_in_use_error(&e) {
