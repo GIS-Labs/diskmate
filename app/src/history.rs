@@ -78,7 +78,7 @@ fn row(e: &Entry, names: &HashMap<String, String>, now: u64, lang: Lang) -> Row 
         Action::Recycle => 1,
         Action::DeletePermanently => 2,
         Action::Command { .. } => 3,
-        Action::Migrate { .. } => 4,
+        Action::Migrate { .. } | Action::RelocateKnownFolder { .. } => 4,
         Action::CompactVdisk => 5,
     };
     let paths = match e.paths.as_slice() {

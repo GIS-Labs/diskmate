@@ -14,8 +14,10 @@
 //!
 //! **Undo.** Recycle-bin deletions are undone by restoring the items from
 //! the recycle bin; migrations by removing the junction and moving the files
-//! back ([`diskmate_actions::restore_recycled`],
-//! [`diskmate_actions::undo_migration`]). Permanent deletion, commands and
+//! back; moved known folders by moving the files back and pointing Windows
+//! at the old location ([`diskmate_actions::restore_recycled`],
+//! [`diskmate_actions::undo_migration`],
+//! [`diskmate_actions::undo_relocation`]). Permanent deletion, commands and
 //! compacting a virtual disk cannot be undone: their entries say so in
 //! [`Entry::undo`], and [`Entry::can_undo`] is false, so the app shows no
 //! undo button.
@@ -42,14 +44,16 @@ mod entry;
 
 use std::fs;
 use std::io;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use diskmate_actions::{
-    restore_recycled, undo_migration, ActionError, CommandPlan, CommandReport, CommandStatus,
-    CompactPlan, CompactReport, DeleteMode, DeletePlan, DeleteReport, Guard, MigratePlan,
-    MigrateReport, MigrateRequest, Preview,
+    restore_recycled, undo_migration, undo_relocation, ActionError, Cleanup, CommandPlan,
+    CommandReport, CommandStatus, CompactPlan, CompactReport, DeleteMode, DeletePlan, DeleteReport,
+    Guard, KnownFolder, KnownFolders, MigratePlan, MigrateReport, MigrateRequest, OnProgress,
+    Preview, RelocatePlan, RelocateReport, RelocateRequest, SystemKnownFolders,
 };
 
 pub use entry::{Action, Details, Entry, FailedPath, Status, Undo};
@@ -234,6 +238,22 @@ impl Journal {
     /// the entry is returned with [`Entry::undo_error`] set; it stays
     /// [`Undo::Available`] when trying again may work.
     pub fn undo(&self, id: &str, guard: &dyn Guard) -> Result<Entry> {
+        self.undo_with(id, guard, &SystemKnownFolders, &mut |_| {
+            ControlFlow::Continue(())
+        })
+    }
+
+    /// Like [`Journal::undo`], with the known folders to use and a progress
+    /// callback for moving a known folder back (other undos ignore both).
+    /// Cancelling through `progress` leaves the folder where it is and the
+    /// entry [`Undo::Available`].
+    pub fn undo_with(
+        &self,
+        id: &str,
+        guard: &dyn Guard,
+        folders: &dyn KnownFolders,
+        progress: &mut OnProgress<'_>,
+    ) -> Result<Entry> {
         let mut entry = self.get(id)?;
         if !entry.can_undo() {
             let reason = match &entry.undo {
@@ -258,6 +278,19 @@ impl Journal {
                 destination,
                 processes,
             } => undo_migrate(&mut entry, &destination, &processes, guard),
+            Action::RelocateKnownFolder {
+                folder,
+                destination,
+                processes,
+                ..
+            } => undo_relocate(
+                &mut entry,
+                &folder,
+                &destination,
+                &processes,
+                (folders, guard),
+                progress,
+            ),
             _ => unreachable!("only undoable actions are Available"),
         }
         self.save(&entry)?;
@@ -424,6 +457,33 @@ impl Journal {
         )
     }
 
+    /// Moves a known folder to another drive and records it. The entry is
+    /// written before the move starts, so a crash shows up as an
+    /// interrupted entry. Can be undone. `progress` is passed on to
+    /// [`RelocatePlan::execute`].
+    pub fn run_relocate(
+        &self,
+        plan: &RelocatePlan,
+        folders: &dyn KnownFolders,
+        guard: &dyn Guard,
+        progress: &mut OnProgress<'_>,
+    ) -> Result<(String, RelocateReport)> {
+        let req = plan.request();
+        self.record(
+            None,
+            Action::RelocateKnownFolder {
+                folder: req.folder.key().to_string(),
+                destination: req.destination.clone(),
+                recycled_originals: req.cleanup == Cleanup::RecycleBin,
+                processes: req.processes.clone(),
+            },
+            vec![plan.source().to_path_buf()],
+            plan.preview(),
+            || plan.execute(folders, guard, progress),
+            |r| (relocate_details(r), None),
+        )
+    }
+
     /// Compacts a virtual disk and records it. Nothing to undo.
     pub fn run_compact(
         &self,
@@ -518,6 +578,63 @@ pub fn compact_details(r: &CompactReport) -> Details {
     }
 }
 
+/// What moving a known folder did.
+pub fn relocate_details(r: &RelocateReport) -> Details {
+    Details {
+        freed: r.freed,
+        recycled: r.recycled.clone(),
+        skipped_in_use: r.skipped_in_use.clone(),
+        failed: r
+            .failed
+            .iter()
+            .map(|(path, reason)| FailedPath {
+                path: path.clone(),
+                reason: reason.clone(),
+            })
+            .collect(),
+        leftover: r.leftover.clone(),
+        ..Details::default()
+    }
+}
+
+fn undo_relocate(
+    entry: &mut Entry,
+    folder: &str,
+    destination: &Path,
+    processes: &[String],
+    (folders, guard): (&dyn KnownFolders, &dyn Guard),
+    progress: &mut OnProgress<'_>,
+) {
+    let (Some(source), Some(folder)) =
+        (entry.paths.first().cloned(), KnownFolder::from_key(folder))
+    else {
+        entry.undo = Undo::Unavailable {
+            reason: "the entry does not name a known folder and its old location".into(),
+        };
+        return;
+    };
+    match undo_relocation(
+        folder,
+        &source,
+        destination,
+        processes,
+        RelocateRequest::DEFAULT_RESERVE,
+        folders,
+        guard,
+        progress,
+    ) {
+        Ok(report) => {
+            entry.undo = Undo::Done { at: now_ms() };
+            entry.undo_error = None;
+            entry.details.leftover = report.leftover;
+        }
+        Err(e) => {
+            entry.undo = Undo::Available;
+            entry.undo_error = Some(e.to_string());
+        }
+    }
+}
+
 fn undo_migrate(entry: &mut Entry, destination: &Path, processes: &[String], guard: &dyn Guard) {
     let Some(source) = entry.paths.first().cloned() else {
         entry.undo = Undo::Unavailable {
@@ -557,7 +674,10 @@ fn undo_state(entry: &Entry) -> Undo {
         (Action::Recycle, Status::Succeeded) if entry.details.recycled.is_empty() => {
             unavailable("nothing went to the recycle bin")
         }
-        (Action::Recycle | Action::Migrate { .. }, Status::Succeeded) => Undo::Available,
+        (
+            Action::Recycle | Action::Migrate { .. } | Action::RelocateKnownFolder { .. },
+            Status::Succeeded,
+        ) => Undo::Available,
         (_, Status::Running | Status::Interrupted) => unavailable("the action has not finished"),
     }
 }
