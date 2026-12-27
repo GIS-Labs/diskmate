@@ -42,6 +42,7 @@ caught instead of silently ignored.
 | `detect` | no | Conditions for showing the rule, see below. |
 | `min_size` | no | List only files of at least this size, e.g. `"1GB"`. See [File filters](#file-filters). |
 | `older_than_days` | no | List only files not modified for at least this many days. See [File filters](#file-filters). |
+| `estimate` | no | How the space the action frees is estimated: `size` (default), `after-action` or `component-store`. See [`estimate`](#estimate). |
 | `name.zh`, `name.en` | yes | Short name in Chinese and English. |
 | `explain.zh`, `explain.en` | yes | What it is, what happens if it is removed, whether it can be recovered. |
 
@@ -131,6 +132,20 @@ detect = { command = "docker", registry = 'HKLM\SOFTWARE\Docker Inc.' }
 A rule whose conditions fail is not shown. A rule whose conditions hold but
 whose paths do not exist is still returned with no paths; the UI decides
 whether to show it.
+
+### `estimate`
+
+A rule's size is the space its paths take. That is also what its action
+frees for most rules, but not for all of them, so the results page keeps
+the two apart and only adds up the space that can be freed.
+
+| Value | Space freed | Used by |
+| --- | --- | --- |
+| `size` (default) | The size of the paths that are not blocked. | Caches, temporary files, anything deleted or moved as a whole. |
+| `after-action` | Unknown until the action has run; never counted. The card shows the size taken and says the rest is only known afterwards. | Virtual disks (`compact-vdisk`): compacting only gives back their free space. |
+| `component-store` | DISM's component store analysis (`Dism /Online /Cleanup-Image /AnalyzeComponentStore`): backups and cache, when DISM reports reclaimable packages or recommends a cleanup. Needs administrator rights; without them, or when the analysis fails, nothing is counted and the card says why. | WinSxS, which is mostly hard links shared with the system. |
+
+Values other than `size` need an action.
 
 ### File filters
 

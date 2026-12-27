@@ -8,6 +8,7 @@ paths = [
     "%LOCALAPPDATA%/Docker/wsl/data/ext4.vhdx",
 ]
 detect = { path = "%LOCALAPPDATA%/Docker/wsl" }
+estimate = "after-action"
 
 [rule.name]
 zh = "Docker Desktop 虚拟磁盘"

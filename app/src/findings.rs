@@ -1,9 +1,11 @@
 //! What the results page shows: rules matched on this machine, grouped and
 //! sized, with the user's selection.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use diskmate_rules::{Action, Risk, Rule, RuleMatch};
+use diskmate_rules::{Action, Estimate, Lang, Risk, Rule, RuleMatch};
+
+use crate::component_store::{Analysis, Unavailable};
 
 /// The three groups of cards on the results page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -84,6 +86,32 @@ impl ActionKind {
     }
 }
 
+/// What is known about the space a finding's action frees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reclaim {
+    /// The size of its paths: deleting or moving them frees all of it.
+    Measured,
+    /// Only known after the action has run (compacting a virtual disk).
+    AfterAction,
+    /// The component store analysis has not run.
+    Pending,
+    /// From DISM's component store analysis.
+    Analyzed(Analysis),
+    /// The component store analysis could not run.
+    Unavailable(Unavailable),
+}
+
+impl Reclaim {
+    /// The starting point for a rule's estimate, before any analysis.
+    pub fn of(estimate: Estimate) -> Self {
+        match estimate {
+            Estimate::Size => Reclaim::Measured,
+            Estimate::AfterAction => Reclaim::AfterAction,
+            Estimate::ComponentStore => Reclaim::Pending,
+        }
+    }
+}
+
 /// One matched path of a finding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundPath {
@@ -104,8 +132,11 @@ pub struct Finding {
     pub kind: ActionKind,
     /// Largest first.
     pub paths: Vec<FoundPath>,
-    /// On-disk size of all paths.
+    /// On-disk size of all paths: the space it takes, which is not always
+    /// the space its action frees (see `reclaim`).
     pub total: u64,
+    /// What is known about the space its action frees.
+    pub reclaim: Reclaim,
     /// Whether any action may run.
     pub actionable: bool,
     /// Ticked on its card (only the "safe" group has card checkboxes).
@@ -122,34 +153,118 @@ impl Finding {
             .collect()
     }
 
-    /// Expected space freed by the chosen paths.
-    pub fn chosen_size(&self) -> u64 {
+    /// Expected space freed by the chosen paths. `None` when it cannot be
+    /// known before the action runs.
+    pub fn chosen_size(&self) -> Option<u64> {
         if !self.actionable {
-            return 0;
+            return Some(0);
         }
-        self.paths
-            .iter()
-            .filter(|p| !p.blocked && (p.checked || !self.kind.per_path()))
-            .filter_map(|p| p.size)
-            .fold(0u64, u64::saturating_add)
+        match self.reclaim {
+            Reclaim::Measured => Some(
+                self.paths
+                    .iter()
+                    .filter(|p| !p.blocked && (p.checked || !self.kind.per_path()))
+                    .filter_map(|p| p.size)
+                    .fold(0u64, u64::saturating_add),
+            ),
+            Reclaim::Analyzed(analysis) => Some(analysis.reclaimable()),
+            Reclaim::AfterAction | Reclaim::Pending | Reclaim::Unavailable(_) => None,
+        }
     }
 
-    /// Space the rule's action could free if every path were ticked.
+    /// Space the rule's action could free if every path were ticked, as far
+    /// as it is known now; what is not known counts as nothing.
     pub fn reclaimable(&self) -> u64 {
         if !self.actionable {
             return 0;
         }
-        self.paths
-            .iter()
-            .filter(|p| !p.blocked)
-            .filter_map(|p| p.size)
-            .fold(0u64, u64::saturating_add)
+        match self.reclaim {
+            Reclaim::Measured => self
+                .paths
+                .iter()
+                .filter(|p| !p.blocked)
+                .filter_map(|p| p.size)
+                .fold(0u64, u64::saturating_add),
+            Reclaim::Analyzed(analysis) => analysis.reclaimable(),
+            Reclaim::AfterAction | Reclaim::Pending | Reclaim::Unavailable(_) => 0,
+        }
+    }
+
+    /// A line telling the space it takes apart from the space its action
+    /// frees, for findings where the two differ. `None` when they are the
+    /// same.
+    pub fn note(&self, lang: Lang) -> Option<String> {
+        let used = format_bytes(self.total);
+        let text = match self.reclaim {
+            Reclaim::Measured => return None,
+            Reclaim::AfterAction if self.kind == ActionKind::Compact => match lang {
+                Lang::Zh => format!("占用 {used}，可回收量压缩后才知道。"),
+                Lang::En => {
+                    format!("Uses {used}; how much compacting frees is only known afterwards.")
+                }
+            },
+            Reclaim::AfterAction => match lang {
+                Lang::Zh => format!("占用 {used}，能释放多少要执行后才知道。"),
+                Lang::En => format!("Uses {used}; how much is freed is only known afterwards."),
+            },
+            Reclaim::Analyzed(analysis) => {
+                let freed = analysis.reclaimable();
+                match (lang, freed) {
+                    (Lang::Zh, 0) => format!(
+                        "占用 {used}（含与系统共享的文件），DISM 分析认为暂时没有可清理的旧组件。"
+                    ),
+                    (Lang::Zh, _) => format!(
+                        "占用 {used}（含与系统共享的文件），DISM 估算最多可释放 {}。",
+                        format_bytes(freed)
+                    ),
+                    (Lang::En, 0) => format!(
+                        "Uses {used} (including files shared with Windows); DISM finds nothing to clean up for now."
+                    ),
+                    (Lang::En, _) => format!(
+                        "Uses {used} (including files shared with Windows); DISM estimates up to {} can be freed.",
+                        format_bytes(freed)
+                    ),
+                }
+            }
+            Reclaim::Unavailable(Unavailable::NeedsAdmin) => match lang {
+                Lang::Zh => format!(
+                    "占用 {used}（含与系统共享的文件），需要管理员权限才能估算可释放空间。"
+                ),
+                Lang::En => format!(
+                    "Uses {used} (including files shared with Windows); estimating what can be freed needs administrator rights."
+                ),
+            },
+            Reclaim::Unavailable(Unavailable::Failed) | Reclaim::Pending => match lang {
+                Lang::Zh => format!(
+                    "占用 {used}（含与系统共享的文件），DISM 分析没有完成，无法估算可释放空间。"
+                ),
+                Lang::En => format!(
+                    "Uses {used} (including files shared with Windows); the DISM analysis did not finish, so what can be freed is unknown."
+                ),
+            },
+        };
+        Some(text)
     }
 
     /// Whether running the action now would do anything.
     pub fn runnable(&self) -> bool {
         self.actionable && !self.chosen_paths().is_empty()
     }
+}
+
+/// Space all findings can free, as far as it is known: the figure at the top
+/// of the results page. Virtual disks and an unanalyzed component store add
+/// nothing.
+pub fn total_reclaimable(findings: &[Finding]) -> u64 {
+    findings
+        .iter()
+        .map(Finding::reclaimable)
+        .fold(0u64, u64::saturating_add)
+}
+
+/// A path as shown to the user: with `\` separators, as Windows shows it.
+pub fn shown_path(path: &Path) -> String {
+    path.display().to_string().replace('/', "\\")
 }
 
 /// Turns rule matches into findings: forbidden rules and rules that found
@@ -184,6 +299,7 @@ pub fn build(matches: &[RuleMatch<'_>]) -> Vec<Finding> {
                 kind,
                 paths,
                 total,
+                reclaim: Reclaim::of(m.rule.estimate),
                 actionable,
                 selected: group == Group::Safe && actionable,
             })
@@ -235,7 +351,7 @@ pub fn format_bytes(bytes: u64) -> String {
 mod tests {
     use std::path::Path;
 
-    use diskmate_rules::{parse_rule, RuleSet, SystemEnvironment, Usage};
+    use diskmate_rules::{parse_rule, PathMatch, RuleSet, SystemEnvironment, Usage};
 
     use super::*;
 
@@ -314,12 +430,12 @@ en = "explain"
             !mine.paths[0].checked,
             "personal files are never pre-ticked"
         );
-        assert_eq!(mine.chosen_size(), 0);
+        assert_eq!(mine.chosen_size(), Some(0));
 
         let safe = &findings[2];
         assert_eq!(safe.group, Group::Safe);
         assert!(safe.selected);
-        assert_eq!(safe.chosen_size(), 20);
+        assert_eq!(safe.chosen_size(), Some(20));
         assert!(safe.runnable());
 
         assert_eq!(findings[1].group, Group::Migrate);
@@ -341,22 +457,115 @@ en = "explain"
             kind: ActionKind::Delete,
             paths: vec![path("ticked"), path("unticked"), path("blocked")],
             total: 15,
+            reclaim: Reclaim::Measured,
             actionable: true,
             selected: true,
         };
         assert_eq!(finding.chosen_paths(), vec![PathBuf::from("ticked")]);
-        assert_eq!(finding.chosen_size(), 5);
+        assert_eq!(finding.chosen_size(), Some(5));
 
         finding.kind = ActionKind::Command;
         assert_eq!(
             finding.chosen_paths(),
             vec![PathBuf::from("ticked"), PathBuf::from("unticked")]
         );
-        assert_eq!(finding.chosen_size(), 10);
+        assert_eq!(finding.chosen_size(), Some(10));
 
         finding.actionable = false;
-        assert_eq!(finding.chosen_size(), 0);
+        assert_eq!(finding.chosen_size(), Some(0));
         assert!(!finding.runnable());
+    }
+
+    #[test]
+    fn usage_and_reclaimable_space_are_counted_apart() {
+        // Built by hand rather than resolved on the file system, so that the
+        // test does not depend on what an absolute path looks like.
+        let cache = rule("cache", "dev", "safe", DELETE, &[Path::new("C:/cache")]);
+        let mut vdisk = rule(
+            "vdisk",
+            "dev",
+            "confirm",
+            r#"action = { type = "compact-vdisk" }"#,
+            &[Path::new("C:/vdisk")],
+        );
+        vdisk.estimate = Estimate::AfterAction;
+        let mut winsxs = rule(
+            "winsxs",
+            "system",
+            "confirm",
+            r#"action = { type = "command", run = "x" }"#,
+            &[Path::new("C:/winsxs")],
+        );
+        winsxs.estimate = Estimate::ComponentStore;
+        let rules = [(cache, 100), (vdisk, 11_000), (winsxs, 17_000)];
+        let matches: Vec<RuleMatch<'_>> = rules
+            .iter()
+            .map(|(rule, size)| {
+                let usage = Usage {
+                    logical: *size,
+                    allocated: *size,
+                };
+                RuleMatch {
+                    rule,
+                    paths: vec![PathMatch {
+                        path: PathBuf::from(format!("C:\\{}", rule.id)),
+                        usage: Some(usage),
+                        blocked_by: None,
+                    }],
+                    total: usage,
+                    reclaimable: (rule.estimate == Estimate::Size).then_some(usage),
+                }
+            })
+            .collect();
+        let mut findings = build(&matches);
+        let at =
+            |findings: &[Finding], id: &str| findings.iter().position(|f| f.rule.id == id).unwrap();
+        let (v, w) = (at(&findings, "vdisk"), at(&findings, "winsxs"));
+
+        // Both still show what they take...
+        assert_eq!(findings[v].total, 11_000);
+        assert_eq!(findings[w].total, 17_000);
+        // ...but neither counts towards the total until it is known.
+        assert_eq!(findings[v].reclaim, Reclaim::AfterAction);
+        assert_eq!(findings[v].reclaimable(), 0);
+        assert_eq!(findings[v].chosen_size(), None);
+        assert_eq!(findings[w].reclaim, Reclaim::Pending);
+        assert_eq!(findings[w].reclaimable(), 0);
+        assert_eq!(total_reclaimable(&findings), 100);
+
+        let note = findings[v].note(Lang::Zh).unwrap();
+        assert!(note.contains("占用 10.7 KB"), "{note}");
+        assert!(note.contains("压缩后才知道"), "{note}");
+        assert_eq!(findings[at(&findings, "cache")].note(Lang::Zh), None);
+
+        findings[w].reclaim = Reclaim::Unavailable(Unavailable::NeedsAdmin);
+        assert_eq!(total_reclaimable(&findings), 100);
+        let note = findings[w].note(Lang::Zh).unwrap();
+        assert!(note.contains("含与系统共享的文件"), "{note}");
+        assert!(note.contains("需要管理员权限"), "{note}");
+
+        // With DISM's analysis, its estimate counts instead of the size.
+        let analysis = Analysis {
+            backups: 3_000,
+            cache: 500,
+            reclaimable_packages: 1,
+            cleanup_recommended: true,
+        };
+        findings[w].reclaim = Reclaim::Analyzed(analysis);
+        assert_eq!(findings[w].reclaimable(), 3_500);
+        assert_eq!(findings[w].chosen_size(), Some(3_500));
+        assert_eq!(total_reclaimable(&findings), 3_600);
+        let note = findings[w].note(Lang::En).unwrap();
+        assert!(note.contains("up to 3.4 KB"), "{note}");
+    }
+
+    #[test]
+    fn shown_paths_use_backslashes() {
+        assert_eq!(
+            shown_path(Path::new(r"C:/Windows\WinSxS\Backup")),
+            r"C:\Windows\WinSxS\Backup"
+        );
+        assert_eq!(shown_path(Path::new("D:/a/b")), r"D:\a\b");
     }
 
     #[test]

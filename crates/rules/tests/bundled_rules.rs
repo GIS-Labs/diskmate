@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use diskmate_rules::{load_dir, Action, Environment, RegistryKey, Risk, SystemEnvironment};
+use diskmate_rules::{
+    load_dir, Action, Environment, Estimate, RegistryKey, Risk, SystemEnvironment,
+};
 
 const GROUPS: [&str; 5] = ["system", "browser", "chat", "personal", "dev"];
 
@@ -28,6 +30,16 @@ fn bundled_rules_load_without_errors() {
             rule.origin,
             rule.group
         );
+        // Compacting a virtual disk frees only its free space, which is not
+        // known before; the size of the disk file must never count.
+        if rule.action == Action::CompactVdisk {
+            assert_eq!(
+                rule.estimate,
+                Estimate::AfterAction,
+                "{}: compact-vdisk needs estimate = \"after-action\"",
+                rule.origin
+            );
+        }
         // A rule that only migrates must say so, and vice versa.
         assert_eq!(
             rule.risk == Risk::Migrate,
@@ -56,6 +68,13 @@ impl Environment for Profile {
     fn registry_key_exists(&self, _key: &RegistryKey) -> bool {
         false
     }
+}
+
+#[test]
+fn winsxs_is_estimated_by_dism() {
+    let report = load_dir(&rules_dir());
+    let winsxs = report.rules.get("winsxs").unwrap();
+    assert_eq!(winsxs.estimate, Estimate::ComponentStore);
 }
 
 #[test]

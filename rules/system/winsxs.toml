@@ -4,6 +4,7 @@ group = "system"
 risk = "confirm"
 action = { type = "command", run = "Dism.exe /Online /Cleanup-Image /StartComponentCleanup", timeout_secs = 3600 }
 paths = ["%WINDIR%/WinSxS"]
+estimate = "component-store"
 
 [rule.name]
 zh = "系统组件存储（WinSxS）"

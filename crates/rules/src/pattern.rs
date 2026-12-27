@@ -132,7 +132,7 @@ impl PathPattern {
         let Some(pattern) = self.expand(env) else {
             return Vec::new();
         };
-        let mut found = match pattern.split_once("/**/") {
+        let found = match pattern.split_once("/**/") {
             None if !pattern.ends_with("/**") => glob_paths(&pattern),
             split => {
                 let (base, rest) = split.unwrap_or((&pattern[..pattern.len() - 3], ""));
@@ -153,9 +153,25 @@ impl PathPattern {
                 found
             }
         };
+        let mut found: Vec<PathBuf> = found.into_iter().map(native).collect();
         found.sort();
         found.dedup();
         found
+    }
+}
+
+/// The path with the platform's own separator. Patterns are matched with
+/// `/`, which would otherwise end up in the results next to the `\` the
+/// file system walk adds (`C:/Windows\WinSxS`), and those paths are shown
+/// to the user.
+fn native(path: PathBuf) -> PathBuf {
+    if std::path::MAIN_SEPARATOR == '/' {
+        return path;
+    }
+    match path.into_os_string().into_string() {
+        Ok(text) => PathBuf::from(text.replace('/', std::path::MAIN_SEPARATOR_STR)),
+        // Not valid Unicode: leave it alone rather than mangle the name.
+        Err(raw) => PathBuf::from(raw),
     }
 }
 
@@ -351,6 +367,24 @@ mod tests {
             .unwrap()
             .resolve(&env)
             .is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolved_paths_use_backslashes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Windows/WinSxS/Backup")).unwrap();
+        let env = FakeEnv::new().var("ROOT", dir.path().to_str().unwrap());
+        for raw in [
+            "%ROOT%/Windows/WinSxS",
+            "%ROOT%/Windows/*/Backup",
+            "%ROOT%/**/Backup",
+        ] {
+            let paths = PathPattern::parse(raw).unwrap().resolve(&env);
+            assert_eq!(paths.len(), 1, "{raw}");
+            let shown = paths[0].display().to_string();
+            assert!(!shown.contains('/'), "{raw} gave {shown}");
+        }
     }
 
     #[test]

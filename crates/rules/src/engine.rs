@@ -3,7 +3,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use crate::detect::{command_exists, Environment};
-use crate::model::{Action, Detect, Risk, Rule, RuleSet};
+use crate::model::{Action, Detect, Estimate, Risk, Rule, RuleSet};
 use crate::pattern::PathPattern;
 
 /// Space used by a path, as reported by the scanner.
@@ -75,8 +75,10 @@ pub struct RuleMatch<'a> {
     /// Size of all matched paths.
     pub total: Usage,
     /// Size that the rule's action can free: paths that are not blocked,
-    /// for rules that have an action and are not forbidden.
-    pub reclaimable: Usage,
+    /// for rules that have an action and are not forbidden. `None` when the
+    /// sizes cannot tell, i.e. the rule's [`Estimate`] is not
+    /// [`Estimate::Size`] (virtual disks, the component store).
+    pub reclaimable: Option<Usage>,
 }
 
 impl RuleMatch<'_> {
@@ -168,7 +170,7 @@ impl Resolved {
                     rule,
                     paths,
                     total,
-                    reclaimable,
+                    reclaimable: (rule.estimate == Estimate::Size).then_some(reclaimable),
                 }
             })
             .collect()
@@ -370,7 +372,7 @@ en = "explain"
         let inside = by_id["inside"];
         assert_eq!(inside.paths[0].blocked_by.as_deref(), Some("system32"));
         assert_eq!(inside.total.allocated, 100);
-        assert_eq!(inside.reclaimable, Usage::default());
+        assert_eq!(inside.reclaimable, Some(Usage::default()));
         assert!(!inside.actionable());
 
         let contains = by_id["contains"];
@@ -387,7 +389,7 @@ en = "explain"
         assert_eq!(sibling.paths[1].path, root.join("Windows/Temp"));
         assert_eq!(sibling.paths[1].blocked_by, None);
         assert_eq!(sibling.total.allocated, 200);
-        assert_eq!(sibling.reclaimable.allocated, 100);
+        assert_eq!(sibling.reclaimable.unwrap().allocated, 100);
         assert!(sibling.actionable());
 
         // Wildcards: only the System32 match is blocked.
@@ -408,7 +410,7 @@ en = "explain"
         let pf = by_id["program-files"];
         assert_eq!(pf.paths[0].blocked_by.as_deref(), Some("program-files"));
         assert_eq!(pf.total.allocated, 100);
-        assert_eq!(pf.reclaimable, Usage::default());
+        assert_eq!(pf.reclaimable, Some(Usage::default()));
         assert!(!pf.actionable());
     }
 
@@ -475,16 +477,52 @@ en = "explain"
                 allocated: 8_192
             }
         );
-        assert_eq!(cleanable.reclaimable, cleanable.total);
+        assert_eq!(cleanable.reclaimable, Some(cleanable.total));
 
         let guide = &matches[1];
         assert_eq!(guide.total.allocated, 4_096);
-        assert_eq!(guide.reclaimable, Usage::default());
+        assert_eq!(guide.reclaimable, Some(Usage::default()));
         assert!(!guide.actionable());
 
         let command = &matches[2];
-        assert_eq!(command.reclaimable.allocated, 4_096);
+        assert_eq!(command.reclaimable.unwrap().allocated, 4_096);
         assert!(command.actionable());
+    }
+
+    #[test]
+    fn usage_and_reclaimable_space_are_separate_for_estimated_rules() {
+        let (_dir, env) = tree(&["vdisk", "winsxs"]);
+        let set = RuleSet::new(vec![
+            rule(
+                "vdisk",
+                "confirm",
+                r#"action = { type = "compact-vdisk" }"#,
+                &["%ROOT%/vdisk"],
+                r#"estimate = "after-action""#,
+            ),
+            rule(
+                "winsxs",
+                "confirm",
+                r#"action = { type = "command", run = "x" }"#,
+                &["%ROOT%/winsxs"],
+                r#"estimate = "component-store""#,
+            ),
+        ])
+        .unwrap();
+        let resolved = set.resolve(&env);
+        let sizes = |_: &Path| {
+            Some(Usage {
+                logical: 7,
+                allocated: 8,
+            })
+        };
+        for m in resolved.evaluate(&sizes) {
+            // The usage is shown, but nothing can be said about what the
+            // action frees.
+            assert_eq!(m.total.allocated, 8, "{}", m.rule.id);
+            assert_eq!(m.reclaimable, None, "{}", m.rule.id);
+            assert!(m.actionable());
+        }
     }
 
     #[test]
@@ -539,12 +577,12 @@ en = "explain"
             })
         };
         let matches = resolved.evaluate(&sizes);
-        assert_eq!(matches[0].reclaimable.logical, 5000);
+        assert_eq!(matches[0].reclaimable.unwrap().logical, 5000);
         // A file inside a forbidden path is listed but blocked.
         let windows = &matches[1];
         assert_eq!(windows.paths.len(), 1);
         assert_eq!(windows.paths[0].blocked_by.as_deref(), Some("system32"));
-        assert_eq!(windows.reclaimable, Usage::default());
+        assert_eq!(windows.reclaimable, Some(Usage::default()));
     }
 
     #[test]
