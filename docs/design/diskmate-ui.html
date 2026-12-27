@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>diskmate 界面设计稿（方案 C：Fluent 2 深色优先）</title>
+<!--
+  diskmate UI mockup, GT-171, scheme C (dark-first Fluent 2), chosen 2026-12-27.
+  Static, no build step, no network. Query parameters:
+    page   = home | scanning | results | drawer | done        (default home)
+    theme  = system | dark | light                          (default system = follows the OS)
+    menu   = 1   open the theme menu in the title bar
+    notes  = 1   numbered interaction notes (results, drawer)
+    shot   = 1   hide the design toolbar and freeze animations (used for the PNG screenshots)
+  Design values are in docs/design/README.md; keep both in sync.
+-->
+<style>
+/* ------------------------------------------------------------------ tokens */
+:root, .light {
+  --mica: radial-gradient(1200px 640px at 12% -12%, #DCE8FA 0%, rgba(220,232,250,0) 62%),
+          radial-gradient(900px 520px at 108% 112%, #ECE3F7 0%, rgba(236,227,247,0) 60%), #F3F4F7;
+  --mica-solid: #F3F4F7;
+  --card: #FFFFFFC0; --card-solid: #FFFFFF; --card-hover: #FFFFFFF0;
+  --stroke: #0000001A; --stroke-strong: #00000029;
+  --text: #14171C; --text-2: #565D69; --text-3: #8A909B;
+  --accent: #005FB8; --accent-hover: #1A6FC1; --on-accent: #FFFFFF;
+  --track: #0000000F; --hover: #00000008; --selected: #005FB814;
+  --scrim: #0000004D; --flyout: #FFFFFF; --shadow: 0 8px 28px #00000024;
+  --success: #0F7B0F; --caution: #9D5D00; --caution-bg: #FFF4CE; --critical: #C42B1C;
+  --c-system: #0F6CBD; --c-browser: #038387; --c-dev: #8764B8; --c-personal: #CA5010; --c-chat: #498205;
+  --tile-alpha: 18; --glow: 0;
+}
+.dark {
+  --mica: radial-gradient(1200px 640px at 12% -12%, #1B2A44 0%, rgba(27,42,68,0) 62%),
+          radial-gradient(900px 520px at 108% 112%, #2A1B3D 0%, rgba(42,27,61,0) 60%), #121317;
+  --mica-solid: #16171B;
+  --card: #FFFFFF0B; --card-solid: #1E2026; --card-hover: #FFFFFF12;
+  --stroke: #FFFFFF14; --stroke-strong: #FFFFFF24;
+  --text: #F5F7FA; --text-2: #AEB4BF; --text-3: #7A808C;
+  --accent: #60CDFF; --accent-hover: #7AD6FF; --on-accent: #04131C;
+  --track: #FFFFFF12; --hover: #FFFFFF0D; --selected: #60CDFF1A;
+  --scrim: #00000080; --flyout: #23252B; --shadow: 0 8px 28px #00000073;
+  --success: #6CCB5F; --caution: #FCE100; --caution-bg: #433A14; --critical: #FF99A4;
+  --c-system: #5AB8FF; --c-browser: #2EE6D6; --c-dev: #C29BFF; --c-personal: #FF9F5A; --c-chat: #9BE15D;
+  --tile-alpha: 22; --glow: 1;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 14px/20px "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif; background: #555; -webkit-font-smoothing: antialiased; }
+.disp { font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: "Cascadia Mono", Consolas, monospace; }
+.ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+svg { display: block; flex: none; }
+
+#toolbar { position: fixed; z-index: 100; left: 0; right: 0; top: 0; height: 40px; display: flex; gap: 6px; align-items: center; padding: 0 12px; background: #0d0d0f; color: #ccc; font-size: 12px; }
+#toolbar button { background: #2a2a2e; color: #ddd; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; font: inherit; }
+#toolbar button.on { background: #0a64c8; color: #fff; }
+#toolbar .sep { width: 1px; height: 20px; background: #444; margin: 0 6px; }
+#app { position: absolute; inset: 0; overflow: hidden; }
+body.has-toolbar #app { top: 40px; }
+
+.win { position: absolute; inset: 0; display: flex; flex-direction: column; color: var(--text); background: var(--mica); overflow: hidden; }
+.main { flex: 1; min-height: 0; position: relative; }
+
+/* ------------------------------------------------------------------ title bar */
+.tb { height: 48px; flex: none; display: flex; align-items: center; gap: 4px; padding-left: 16px; position: relative; z-index: 5; }
+.tb .name { font-weight: 600; margin: 0 20px 0 10px; }
+.tb .nav { display: flex; gap: 2px; }
+.tb .nav a { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 6px; color: var(--text-2); }
+.tb .nav a.on { background: var(--hover); color: var(--text); font-weight: 600; }
+.tb .drag { flex: 1; align-self: stretch; }
+.tb .iconbtn { width: 36px; height: 32px; border-radius: 6px; display: grid; place-items: center; color: var(--text-2); margin-right: 4px; }
+.tb .iconbtn.on { background: var(--hover); color: var(--text); }
+.tb .caps { display: flex; align-self: stretch; }
+.tb .caps span { width: 46px; display: grid; place-items: center; color: var(--text); }
+.tb .caps span.close:hover { background: #C42B1C; }
+
+.menu { position: absolute; z-index: 20; top: 44px; width: 248px; padding: 4px; border-radius: 8px; background: var(--flyout); border: 1px solid var(--stroke); box-shadow: var(--shadow); }
+.menu .mi { display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 12px; border-radius: 4px; }
+.menu .mi.on { background: var(--hover); }
+.menu .mi .ck { width: 16px; color: var(--accent); }
+.menu .sep { height: 1px; background: var(--stroke); margin: 4px 0; }
+.menu .hint { padding: 6px 12px 8px 40px; font-size: 12px; line-height: 16px; color: var(--text-3); }
+
+/* ------------------------------------------------------------------ controls */
+.card { background: var(--card); border: 1px solid var(--stroke); border-radius: 12px; }
+.btn { height: 34px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--stroke-strong); background: var(--card); color: var(--text); display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: inherit; white-space: nowrap; }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
+.dark .btn.primary { box-shadow: 0 0 20px #60CDFF59; }
+.btn.pill { height: 44px; padding: 0 36px; border-radius: 22px; font-size: 15px; }
+.chk { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; flex: none; border: 1px solid var(--text-3); }
+.chk.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.chk.off { opacity: .35; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 15px; background: var(--card); border: 1px solid var(--stroke); font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.tag { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px; font-size: 11px; line-height: 16px; white-space: nowrap; font-weight: 400; }
+.tag.confirm { background: var(--caution-bg); color: var(--caution); }
+.tag.neutral { background: var(--track); color: var(--text-2); }
+.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.tile { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none; }
+.method { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: var(--text-3); white-space: nowrap; }
+.bar { height: 4px; border-radius: 2px; background: var(--track); position: relative; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; }
+.cap { font-size: 12px; line-height: 16px; color: var(--text-2); }
+
+/* ------------------------------------------------------------------ results layout */
+.res { position: absolute; inset: 0; padding: 8px 24px 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 20px; max-width: 1480px; margin: 0 auto; }
+.side { display: flex; flex-direction: column; gap: 16px; padding-bottom: 20px; }
+.list { overflow: hidden; display: flex; flex-direction: column; gap: 8px; padding-bottom: 16px; }
+.gh { display: flex; align-items: baseline; gap: 10px; margin: 10px 4px 2px; }
+.gh:first-child { margin-top: 0; }
+.gh b { font-size: 15px; }
+.row { display: grid; grid-template-columns: 18px 36px minmax(0, 1fr) 160px 132px 14px; gap: 14px; align-items: center; padding: 10px 14px 10px 16px; border-radius: 10px; }
+.row.hover { background: var(--card-hover); }
+.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 100%; }
+.legend .lg { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 13px; }
+.legend .lg.on { background: var(--selected); box-shadow: inset 0 0 0 1px var(--accent); }
+.legend .lg .v { margin-left: auto; font-size: 12px; color: var(--text-2); }
+
+/* narrow window: one column, summary becomes a strip */
+@media (max-width: 1099px) {
+  .res { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); padding-top: 4px; }
+  .side { flex-direction: row; padding-bottom: 0; }
+  .side .sumcard { flex-direction: row !important; flex: 1; padding: 14px 18px !important; gap: 18px !important; }
+  .side .sumcard .legend, .side .sumcard .split { display: none !important; }
+  .side .actions { flex-direction: column; justify-content: center; }
+  .side .actions .btn { flex: none !important; }
+  .row { grid-template-columns: 18px 36px minmax(0, 1fr) 96px 120px 14px; }
+}
+
+/* ------------------------------------------------------------------ drawer */
+.scrim { position: absolute; inset: 0; background: var(--scrim); z-index: 10; }
+.drawer { position: absolute; z-index: 11; top: 0; right: 0; bottom: 0; width: 520px; max-width: 100%; background: var(--card-solid); border-left: 1px solid var(--stroke); box-shadow: var(--shadow); display: flex; flex-direction: column; }
+.drawer .dh { padding: 22px 24px 14px; display: flex; gap: 14px; align-items: flex-start; }
+.drawer .db { flex: 1; overflow: hidden; padding: 0 24px 16px; display: flex; flex-direction: column; gap: 14px; }
+.drawer .df { padding: 14px 24px; border-top: 1px solid var(--stroke); display: flex; gap: 8px; align-items: center; }
+.stat { padding: 12px 14px; border-radius: 10px; background: var(--hover); border: 1px solid var(--stroke); }
+.paths { border: 1px solid var(--stroke); border-radius: 10px; overflow: hidden; }
+.prow { display: grid; grid-template-columns: 18px minmax(0, 1fr) 64px 64px; gap: 12px; align-items: center; padding: 8px 12px; font-size: 12px; }
+.prow + .prow { border-top: 1px solid var(--stroke); }
+.infobar { display: flex; gap: 10px; padding: 12px 14px; border-radius: 10px; }
+
+/* ------------------------------------------------------------------ notes */
+.note { position: absolute; z-index: 50; width: 24px; height: 24px; border-radius: 12px; background: #E3008C; color: #fff; font: 700 13px/24px "Segoe UI", sans-serif; text-align: center; box-shadow: 0 0 0 3px #E3008C40; }
+.notes { position: absolute; z-index: 50; left: 16px; bottom: 16px; width: 360px; padding: 14px 16px; border-radius: 10px; background: #2A0F22F2; color: #fff; font-size: 12px; line-height: 18px; box-shadow: 0 8px 28px #00000060; }
+.notes b { color: #FF8AD0; }
+.notes ol { margin: 6px 0 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<div id="toolbar"></div>
+<div id="app"></div>
+<script>
+// ======================================================================= data
+// Sizes in GB. Delete policy: caches that are rebuilt are deleted directly;
+// personal files go to the Recycle Bin (GT-171 decision, implemented in #15).
+const DISK = { total: 476, free: 311 };
+const CATS = ['system', 'browser', 'dev', 'personal', 'chat'];
+const CATNAME = { system: '系统', browser: '浏览器', dev: '开发', personal: '个人', chat: '聊天' };
+const CATDESC = { system: '临时文件、更新缓存、休眠文件、WinSxS', browser: 'Edge、Chrome 缓存', dev: 'npm、pip、Maven、Docker、WSL', personal: '下载文件夹、超过 1 GB 的文件', chat: '微信、QQ、企业微信' };
+const METHOD = {
+  delete: ['trash', '直接删除，可重新生成'],
+  dump: ['trash', '直接删除，只用于排查'],
+  recycle: ['bin', '移到回收站，可找回'],
+  command: ['terminal', '运行系统命令'],
+  compact: ['compress', '压缩虚拟磁盘，数据不变'],
+  migrate: ['move', '迁移到其他盘，留链接'],
+};
+const ITEMS = [
+  { g: 'safe', cat: 'dev', ic: 'package', name: 'npm 缓存', occ: 3.8, rec: 3.8, m: 'delete', on: true },
+  { g: 'safe', cat: 'browser', ic: 'globe', name: 'Edge 缓存', occ: 1.1, rec: 1.1, m: 'delete', on: true },
+  { g: 'safe', cat: 'browser', ic: 'chrome', name: 'Chrome 缓存', occ: 0.687, rec: 0.687, m: 'delete', on: true },
+  { g: 'safe', cat: 'dev', ic: 'package', name: 'pip 缓存', occ: 0.248, rec: 0.248, m: 'delete', on: true },
+  { g: 'safe', cat: 'system', ic: 'image', name: '缩略图缓存', occ: 0.231, rec: 0.231, m: 'delete', on: true },
+  { g: 'safe', cat: 'system', ic: 'bug', name: '崩溃转储', occ: 0.146, rec: 0.146, m: 'dump', on: true },
+  { g: 'safe', cat: 'system', ic: 'clock', name: '用户临时文件', occ: 0.0383, rec: 0.0383, m: 'delete', on: true },
+  { g: 'safe', cat: 'system', ic: 'update', name: 'Windows 更新下载缓存', occ: 0.0085, rec: 0.0085, m: 'delete', on: false, admin: true },
+  { g: 'confirm', cat: 'system', ic: 'layers', name: '系统组件存储（WinSxS）', occ: 17.3, rec: 'admin', m: 'command' },
+  { g: 'confirm', cat: 'dev', ic: 'container', name: 'Docker Desktop 虚拟磁盘', occ: 11.1, rec: null, m: 'compact' },
+  { g: 'confirm', cat: 'system', ic: 'moon', name: '休眠文件', occ: 6.4, rec: 6.4, m: 'command' },
+  { g: 'confirm', cat: 'personal', ic: 'download', name: '下载文件夹里的大文件', occ: 7.5, rec: 6.1, m: 'recycle', on: true, confirmed: true },
+  { g: 'migrate', cat: 'chat', ic: 'chat', name: '微信聊天文件', occ: 8.4, rec: 8.4, m: 'migrate' },
+  { g: 'migrate', cat: 'chat', ic: 'chat', name: 'QQ 聊天文件', occ: 1.2, rec: 1.2, m: 'migrate' },
+];
+const GROUPS = [['safe', '可放心清理', '缓存和临时文件，需要时会自动重新生成'], ['confirm', '需要确认', '先看说明，点开详情后再勾选'], ['migrate', '建议迁移', '你自己的数据，移到其他盘后程序照常能用']];
+const num = x => typeof x === 'number';
+const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
+const fmt = gb => gb >= 1 ? gb.toFixed(1) + ' GB' : (gb * 1000 >= 10 ? Math.round(gb * 1000) : (gb * 1000).toFixed(1)) + ' MB';
+const split = gb => { const [v, u] = fmt(gb).split(' '); return { v, u }; };
+const SEL = ITEMS.filter(x => x.on && num(x.rec));
+const SEL_ALL = sum(SEL, x => x.rec);
+const SEL_DEL = sum(SEL.filter(x => x.m !== 'recycle'), x => x.rec);
+const SEL_BIN = sum(SEL.filter(x => x.m === 'recycle'), x => x.rec);
+const SEL_BY = Object.fromEntries(CATS.map(c => [c, sum(SEL.filter(x => x.cat === c), x => x.rec)]));
+const MIGR = sum(ITEMS.filter(x => x.g === 'migrate'), x => x.occ);
+const MAXOCC = Math.max(...ITEMS.map(x => x.occ));
+const barPct = gb => Math.max(6, Math.sqrt(gb / MAXOCC) * 100); // square-root scale, min 6 %
+const cc = c => `var(--c-${c})`;
+
+// ======================================================================= icons (24 grid line icons; implementation uses Fluent UI System Icons)
+const P = {
+  package: '<path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="m4 7 8 4 8-4M12 11v10"/>',
+  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5S14.5 17.9 12 20.5C9.5 17.9 8.5 15.1 8.5 12S9.5 6.1 12 3.5z"/>',
+  chrome: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 8.8h8M9.2 13.6 5.2 6.6M14.8 13.6l-4 7"/>',
+  image: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/>',
+  bug: '<rect x="7.5" y="8" width="9" height="11" rx="4.5"/><path d="M9.5 8a2.5 2.5 0 0 1 5 0M4 13h3.5M16.5 13H20M5 8.5l2.8 2M19 8.5l-2.8 2M5 18.5l2.8-2M19 18.5l-2.8-2"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  update: '<path d="M12 4v10M8 10l4 4 4-4"/><path d="M5 16v2.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V16"/>',
+  layers: '<path d="m12 4 8.5 4.5L12 13 3.5 8.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5M3.5 16.5 12 21l8.5-4.5"/>',
+  container: '<rect x="3.5" y="6" width="17" height="12" rx="1.5"/><path d="M7.5 9v6M11 9v6M14.5 9v6M18 9v6"/>',
+  moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
+  download: '<path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5"/><path d="M4 15.5v3A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-3"/>',
+  chat: '<path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 3.5V17A1.5 1.5 0 0 1 4 15.5z"/>',
+  system: '<rect x="4" y="4" width="7" height="7" rx="1.2"/><rect x="13" y="4" width="7" height="7" rx="1.2"/><rect x="4" y="13" width="7" height="7" rx="1.2"/><rect x="13" y="13" width="7" height="7" rx="1.2"/>',
+  browser: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5S14.5 17.9 12 20.5C9.5 17.9 8.5 15.1 8.5 12S9.5 6.1 12 3.5z"/>',
+  dev: '<path d="M8.5 7 3.5 12l5 5M15.5 7l5 5-5 5"/>',
+  personal: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
+  trash: '<path d="M5 7h14M10 4h4M6.5 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h6a1.5 1.5 0 0 0 1.5-1.5L17.5 7"/>',
+  bin: '<path d="M4.5 8h15l-1.5 11.5a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M9 4h6M9.5 12.5 12 15l2.5-2.5"/>',
+  terminal: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m7.5 10 2.5 2-2.5 2M12 14.5h4"/>',
+  compress: '<path d="M8 4v5H3M16 4v5h5M8 20v-5H3M16 20v-5h5"/>',
+  move: '<path d="M4 12h14M13 7l5 5-5 5"/>',
+  shield: '<path d="M12 3.5 5 6v5.5c0 4.2 3 7.6 7 9 4-1.4 7-4.8 7-9V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
+  history: '<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/><path d="M12 8v4.5l3 2"/>',
+  info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.1"/>',
+  broom: '<path d="M14 4 9.5 11"/><path d="M7 11.5h6.5l1.5 8.5H5.5z"/><path d="M8.5 15v5M11 15v5"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  chev: '<path d="m9 5 7 7-7 7"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  warn: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17v.1"/>',
+  theme: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  monitor: '<rect x="3.5" y="4.5" width="17" height="12" rx="1.5"/><path d="M9 20h6M12 16.5V20"/>',
+  play: '<path d="M8 5.5v13l10-6.5z"/>',
+};
+const ic = (k, s = 20, w = 1.6) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${P[k]}</svg>`;
+const methodHtml = m => `<span class="method">${ic(METHOD[m][0], 12, 2)}${METHOD[m][1]}</span>`;
+const isDark = () => document.documentElement.dataset.t === 'dark';
+
+// Ring: segments [{v, c}] clockwise from 12 o'clock. Glow (dark theme only) is a
+// wider, faint copy of each arc under it - the same trick the Slint version uses.
+function ring(size, stroke, segs, total, { gap = 4, cap = 'round', track = 'var(--track)', glow = isDark() } = {}) {
+  const r = (size - stroke) / 2, C = 2 * Math.PI * r; let off = 0, under = '', over = '';
+  for (const s of segs) {
+    if (s.v <= 0) continue;
+    const len = Math.max(0.5, s.v / total * C - gap - (cap === 'round' ? stroke : 0));
+    const o = -(off + (cap === 'round' ? stroke / 2 : 0));
+    const arc = (w, extra) => `<circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${s.c}" stroke-width="${w}" stroke-linecap="${cap}" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${o}" ${extra}/>`;
+    if (glow) under += arc(stroke + 10, 'opacity=".16"') + arc(stroke + 4, 'opacity=".28"');
+    over += arc(stroke, '');
+    off += s.v / total * C;
+  }
+  return `<svg width="${size}" height="${size}" style="transform:rotate(-90deg);overflow:visible"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${track}" stroke-width="${stroke}"/>${under}${over}</svg>`;
+}
+
+// ======================================================================= chrome
+const capsWin = () => `<div class="caps"><span><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></span><span><svg width="10" height="10" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor"/></svg></span><span class="close"><svg width="10" height="10" viewBox="0 0 10 10"><path d="m0 0 10 10M10 0 0 10" stroke="currentColor"/></svg></span></div>`;
+const logo = `<svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="var(--accent)" stroke-width="3" opacity=".3"/><path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/></svg>`;
+function titlebar({ nav = 'clean', busy = false } = {}) {
+  const items = [['clean', 'broom', '清理'], ['history', 'history', '操作记录'], ['about', 'info', '关于']];
+  return `<div class="tb">${logo}<span class="name">diskmate</span>
+    <div class="nav">${items.map(([k, i, n]) => `<a class="${k === nav ? 'on' : ''}" style="${busy && k === 'history' ? 'opacity:.4' : ''}">${ic(i, 16)}${n}</a>`).join('')}</div>
+    <div class="drag"></div>
+    <span class="iconbtn ${state.menu ? 'on' : ''}" title="外观">${ic('theme', 16)}</span>${capsWin()}</div>
+    ${state.menu ? themeMenu() : ''}`;
+}
+function themeMenu() {
+  const opts = [['system', 'monitor', '跟随系统'], ['dark', 'moon', '深色'], ['light', 'sun', '浅色']];
+  const cur = state.theme;
+  return `<div class="menu" style="right:142px">
+    <div class="cap" style="padding:8px 12px 4px">外观</div>
+    ${opts.map(([k, i, n]) => `<div class="mi ${k === cur ? 'on' : ''}"><span class="ck">${k === cur ? ic('check', 16, 2.2) : ''}</span><span style="color:var(--text-2)">${ic(i, 16)}</span>${n}</div>`).join('')}
+    <div class="sep"></div><div class="hint">默认跟随 Windows 的深浅色设置。选择会保存，下次启动沿用。</div></div>`;
+}
+const win = (inner, opts) => `<div class="win">${titlebar(opts)}<div class="main">${inner}</div></div>`;
+
+// ======================================================================= pages
+function pageHome() {
+  const used = DISK.total - DISK.free;
+  return win(`<div style="position:absolute;inset:0;display:grid;place-items:center">
+    <div style="display:flex;flex-direction:column;align-items:center;gap:26px;margin-top:-16px">
+      <div style="position:relative">${ring(280, 12, [{ v: used, c: 'var(--text-3)' }], DISK.total, { glow: false, gap: 0 })}
+        <div style="position:absolute;inset:-18px;border-radius:50%;border:1px dashed var(--stroke-strong)"></div>
+        <div style="position:absolute;inset:0;display:grid;place-content:center;text-align:center">
+          <div class="cap">C 盘剩余</div>
+          <div class="disp num" style="font-size:56px;line-height:62px;font-weight:600">${DISK.free}<span style="font-size:20px;margin-left:4px;color:var(--text-2)">GB</span></div>
+          <div class="cap" style="color:var(--text-3)">已用 ${used} / ${DISK.total} GB</div></div></div>
+      <div style="text-align:center"><div class="disp" style="font-size:24px;line-height:32px;font-weight:600">看看 C 盘被什么占满了</div>
+        <div style="color:var(--text-2);margin-top:6px">每一项都说明是什么、能不能删。缓存直接清掉，个人文件先进回收站。</div></div>
+      <div style="display:flex;align-items:center;gap:14px"><button class="btn primary pill">开始扫描</button></div>
+      <div style="display:flex;gap:10px">${CATS.map(c => `<span class="pill" title="${CATDESC[c]}"><span style="color:${cc(c)};${isDark() ? `filter:drop-shadow(0 0 4px ${cc(c)})` : ''}">${ic(c, 14)}</span>${CATNAME[c]}</span>`).join('')}</div>
+      <div class="cap" style="color:var(--text-3);display:flex;align-items:center;gap:6px">${ic('shield', 14)}只读取，不改动任何文件；System32、Program Files 永远不会处理</div>
+    </div></div>`);
+}
+
+// Scanning: p = 0..1 progress. Categories finish in order; each finished or
+// running category adds its arc, so the ring grows by category.
+const SCAN_FOUND = { system: 6.82, browser: 1.79, dev: 4.05, personal: 7.5, chat: 0 };
+function pageScanning(p = state.scanP) {
+  const order = ['system', 'browser', 'dev', 'personal', 'chat'];
+  const slot = 1 / order.length;
+  const segs = [], steps = [];
+  let found = 0;
+  order.forEach((c, i) => {
+    const t = Math.min(1, Math.max(0, (p - i * slot) / slot));
+    const v = SCAN_FOUND[c] * t; found += v;
+    segs.push({ v, c: cc(c) });
+    steps.push([c, t >= 1 ? 'done' : t > 0 ? 'run' : 'wait', v]);
+  });
+  const s = split(found);
+  const cur = { system: 'C:\\Windows\\SoftwareDistribution\\Download', browser: 'C:\\Users\\zhou\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Cache', dev: 'C:\\Users\\zhou\\AppData\\Local\\Docker\\wsl\\disk\\docker_data.vhdx', personal: 'C:\\Users\\zhou\\Downloads\\ubuntu-24.04-desktop-amd64.iso', chat: 'C:\\Users\\zhou\\Documents\\WeChat Files' }[(steps.find(x => x[1] === 'run') || steps[steps.length - 1])[0]];
+  return win(`<div style="position:absolute;inset:0;display:grid;place-items:center">
+    <div style="display:flex;flex-direction:column;align-items:center;gap:24px;margin-top:-16px;width:640px">
+      <div style="position:relative">${ring(280, 12, segs, 22, { gap: 4 })}
+        <div style="position:absolute;inset:0;display:grid;place-content:center;text-align:center">
+          <div class="cap">已发现可释放</div>
+          <div class="disp num" style="font-size:56px;line-height:62px;font-weight:600;${isDark() ? 'text-shadow:0 0 24px #60CDFF59' : ''}">${s.v}<span style="font-size:20px;margin-left:4px;color:var(--text-2)">${s.u}</span></div>
+          <div class="cap" style="color:var(--text-3)">已扫描 ${Math.round(p * 100)}%</div></div></div>
+      <div style="width:100%;display:flex;flex-direction:column;gap:8px">
+        <div class="bar" style="height:3px"><i style="width:${p * 100}%;background:var(--accent)"></i></div>
+        <div class="cap mono ell" style="color:var(--text-3);text-align:center">${cur}</div></div>
+      <div style="display:flex;gap:10px">${steps.map(([c, st, v]) => `<span class="pill" style="${st === 'wait' ? 'opacity:.5' : ''};${st === 'run' ? 'border-color:' + cc(c) : ''}">
+          ${st === 'done' ? `<span style="color:${cc(c)}">${ic('check', 14, 2.4)}</span>` : st === 'run' ? `<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--track)" stroke-width="2"/><path d="M7 1.5A5.5 5.5 0 0 1 12.5 7" fill="none" stroke="${cc(c)}" stroke-width="2" stroke-linecap="round"/></svg>` : `<span style="color:${cc(c)}">${ic(c, 14)}</span>`}
+          ${CATNAME[c]}${st !== 'wait' ? ` <b class="num" style="color:var(--text)">${c === 'chat' ? '迁移' : fmt(v)}</b>` : ''}</span>`).join('')}</div>
+      <button class="btn">取消</button>
+    </div></div>`, { busy: true });
+}
+
+function row(x, i) {
+  const c = cc(x.cat), known = num(x.rec);
+  const box = x.g === 'migrate' ? '<span></span>' : `<span class="chk ${x.on ? 'on' : ''}">${x.on ? ic('check', 12, 3) : ''}</span>`;
+  const tag = x.confirmed ? '<span class="tag confirm">已确认</span>' : x.admin ? '<span class="tag neutral">需管理员</span>' : '';
+  const right = x.g === 'migrate' ? [fmt(x.occ), '可迁移'] : known ? [fmt(x.rec), x.rec < x.occ ? `占用 ${fmt(x.occ)}` : '可释放'] : [fmt(x.occ), x.rec === null ? '占用 · 压缩后才知道' : '占用 · 需管理员估算'];
+  return `<div class="row card ${x.name === 'Edge 缓存' ? 'hover' : ''}" data-i="${i}" data-g="${x.g}">
+    ${box}
+    <span class="tile" style="color:${c};background:color-mix(in srgb, ${c} ${isDark() ? 14 : 11}%, transparent);${isDark() ? `box-shadow:inset 0 0 0 1px color-mix(in srgb, ${c} 35%, transparent)` : ''}">${ic(x.ic, 18)}</span>
+    <div style="min-width:0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><b class="ell" style="font-weight:600">${x.name}</b>${tag}</div>${methodHtml(x.m)}</div>
+    <div class="bar"><i style="width:${barPct(x.occ)}%;background:${c};opacity:${known ? 1 : .32};${isDark() && known ? `box-shadow:0 0 8px ${c}` : ''}"></i></div>
+    <div style="text-align:right"><b class="num" style="${known ? '' : 'color:var(--text-2)'}">${right[0]}</b><div class="cap" style="font-size:11px;color:var(--text-3)">${right[1]}</div></div>
+    <span style="color:var(--text-3)">${ic('chev', 14)}</span></div>`;
+}
+
+function pageResults(drawer = false) {
+  const s = split(SEL_ALL);
+  const list = GROUPS.map(([g, n, d]) => `<div class="gh"><b>${n}</b><span class="cap" style="color:var(--text-3)">${d}</span></div>` +
+    ITEMS.map((x, i) => [x, i]).filter(([x]) => x.g === g).map(([x, i]) => row(x, i)).join('')).join('');
+  return win(`<div class="res">
+    <div class="side">
+      <div class="card sumcard" style="padding:24px;display:flex;flex-direction:column;align-items:center;gap:18px">
+        <div style="position:relative;flex:none">${ring(state.narrow ? 120 : 220, state.narrow ? 10 : 16, CATS.map(c => ({ v: SEL_BY[c], c: cc(c) })), SEL_ALL)}
+          <div style="position:absolute;inset:0;display:grid;place-content:center;text-align:center">${state.narrow ? `<div class="cap">${SEL.length} 项</div>` : `
+            <div class="cap">已选可释放</div>
+            <div class="disp num" style="font-size:44px;line-height:50px;font-weight:600;${isDark() ? 'text-shadow:0 0 24px #60CDFF59' : ''}">${s.v}<span style="font-size:18px;margin-left:4px;color:var(--text-2)">${s.u}</span></div>
+            <div class="cap" style="color:var(--text-3)">${SEL.length} 项</div>`}</div></div>
+        ${state.narrow ? `<div style="display:flex;flex-direction:column;justify-content:center"><div class="cap">已选可释放</div><div class="disp num" style="font-size:36px;line-height:42px;font-weight:600">${s.v}<span style="font-size:16px;margin-left:4px;color:var(--text-2)">${s.u}</span></div><div class="cap" style="color:var(--text-3)">直接释放 ${fmt(SEL_DEL)} · 进回收站 ${fmt(SEL_BIN)}</div></div>` : ''}
+        <div class="legend">${CATS.map(c => `<div class="lg ${c === 'all' ? 'on' : ''}"><i class="dot" style="background:${cc(c)};${isDark() ? `box-shadow:0 0 8px ${cc(c)}` : ''}"></i>${CATNAME[c]}<span class="v num">${c === 'chat' ? '迁移 ' + fmt(MIGR) : fmt(SEL_BY[c])}</span></div>`).join('')}</div>
+        <div class="split" style="width:100%;display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--stroke);padding-top:14px">
+          <div class="cap" style="display:flex;justify-content:space-between"><span style="display:flex;gap:6px;align-items:center">${ic('trash', 13)}直接释放</span><span class="num">${fmt(SEL_DEL)}</span></div>
+          <div class="cap" style="display:flex;justify-content:space-between"><span style="display:flex;gap:6px;align-items:center">${ic('bin', 13)}进回收站，可找回</span><span class="num">${fmt(SEL_BIN)}</span></div>
+          <div class="cap" style="display:flex;justify-content:space-between;color:var(--text-3)"><span>WinSxS、Docker 的可回收量执行后才知道，不计入</span></div></div>
+      </div>
+      <div class="actions" style="display:flex;gap:10px"><button class="btn">重新扫描</button><button class="btn primary" style="flex:1">清理已选 ${fmt(SEL_ALL)}</button></div>
+    </div>
+    <div class="list">${list}</div></div>
+    ${drawer ? drawerHtml() : ''}`);
+}
+
+function drawerHtml() {
+  const c = cc('personal');
+  const files = [
+    [true, 'C:\\Users\\zhou\\Downloads\\ubuntu-24.04-desktop-amd64.iso', '5.8 GB', '8 个月前'],
+    [false, 'C:\\Users\\zhou\\Downloads\\项目资料-2025.zip', '1.4 GB', '2 个月前'],
+    [true, 'C:\\Users\\zhou\\Downloads\\WeChatSetup.exe', '212 MB', '1 年前'],
+    [true, 'C:\\Users\\zhou\\Downloads\\VSCodeUserSetup-x64.exe', '96 MB', '7 个月前'],
+  ];
+  return `<div class="scrim"></div><div class="drawer">
+    <div class="dh"><span class="tile" style="color:${c};background:color-mix(in srgb, ${c} 14%, transparent)">${ic('download', 18)}</span>
+      <div style="flex:1;min-width:0"><div class="disp" style="font-size:18px;line-height:24px;font-weight:600">下载文件夹里的大文件</div>
+        <div style="display:flex;gap:6px;margin-top:6px"><span class="tag confirm">需要确认</span><span class="tag neutral">个人</span></div></div>
+      <span style="color:var(--text-2);padding:6px">${ic('close', 16)}</span></div>
+    <div class="db">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="stat"><div class="cap">占用</div><div class="disp num" style="font-size:22px;line-height:30px;font-weight:600">7.5 GB</div></div>
+        <div class="stat" style="border-color:color-mix(in srgb, var(--accent) 45%, transparent)"><div class="cap">勾选后可释放</div><div class="disp num" style="font-size:22px;line-height:30px;font-weight:600;color:var(--accent)">6.1 GB</div></div></div>
+      <div style="color:var(--text-2)">超过 500 MB 或半年没有打开过的下载文件。安装包、镜像这类下载完就用不上的可以删；里面也可能有你自己的资料，请逐个看过再勾选。</div>
+      <div class="infobar" style="background:var(--caution-bg)"><span style="color:var(--caution)">${ic('bin', 18)}</span><div><b>移到回收站，可找回</b><div class="cap" style="color:var(--text)">这一项默认一个都不勾。勾选的文件可以在回收站或「操作记录」里恢复。</div></div></div>
+      <div style="display:flex;justify-content:space-between;align-items:center"><b>文件（已选 3 / 4）</b><span class="cap">按大小排序</span></div>
+      <div class="paths">${files.map(([on, p, sz, age]) => `<div class="prow"><span class="chk ${on ? 'on' : ''}">${on ? ic('check', 12, 3) : ''}</span><span class="mono ell" style="font-size:12px">${p}</span><span class="cap" style="color:var(--text-3);text-align:right">${age}</span><span class="num" style="text-align:right;color:var(--text-2)">${sz}</span></div>`).join('')}</div>
+    </div>
+    <div class="df"><span class="cap" style="margin-right:auto">选好后回到列表一起清理</span><button class="btn">取消</button><button class="btn primary">加入清理（3 项）</button></div></div>`;
+}
+
+function pageDone(p = state.doneP) {
+  const before = DISK.free, freed = SEL_DEL * p, after = before + freed;
+  const doneBy = CATS.map(c => ({ v: sum(SEL.filter(x => x.cat === c && x.m !== 'recycle'), x => x.rec) * p, c: cc(c) }));
+  const res = SEL.map(x => [x, x.name === 'Edge 缓存' ? '已删除，3 个正在使用的文件已跳过' : x.m === 'recycle' ? '3 个文件已移到回收站' : '已删除']);
+  return win(`<div style="position:absolute;inset:0;padding:8px 24px 20px;display:grid;grid-template-columns:420px minmax(0,1fr);gap:20px;max-width:1480px;margin:0 auto">
+    <div class="card" style="padding:32px 28px;display:flex;flex-direction:column;align-items:center;gap:22px">
+      <div style="position:relative">${ring(240, 16, doneBy, SEL_DEL)}
+        <div style="position:absolute;inset:0;display:grid;place-content:center;text-align:center;justify-items:center">
+          <span style="width:40px;height:40px;border-radius:20px;background:var(--success);color:var(--card-solid);display:grid;place-items:center;margin-bottom:6px;${isDark() ? 'box-shadow:0 0 24px #6CCB5F80' : ''}">${ic('check', 22, 2.8)}</span>
+          <div class="cap">已释放</div>
+          <div class="disp num" style="font-size:44px;line-height:50px;font-weight:600">${freed.toFixed(1)}<span style="font-size:18px;margin-left:4px;color:var(--text-2)">GB</span></div></div></div>
+      <div style="width:100%;display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="cap">C 盘剩余</span><span class="num"><span style="color:var(--text-3)">${before} GB →</span> <b style="font-size:16px">${after.toFixed(1)} GB</b> <span style="color:var(--success);font-size:12px">+${freed.toFixed(1)} GB</span></span></div>
+        <div class="infobar" style="background:var(--hover);border:1px solid var(--stroke)"><span style="color:var(--c-personal)">${ic('bin', 18)}</span><div><b>另有 ${fmt(SEL_BIN)} 已移到回收站，可找回</b><div class="cap">清空回收站后才会腾出这部分空间。</div></div></div>
+      </div>
+      <div style="display:flex;gap:10px;width:100%;margin-top:auto"><button class="btn" style="flex:1">${ic('history', 16)}操作记录和撤销</button><button class="btn primary" style="flex:1">完成</button></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px;overflow:hidden">
+      <div class="gh"><b>清理结果</b><span class="cap" style="color:var(--text-3)">${SEL.length} 项完成</span></div>
+      ${res.map(([x, msg]) => `<div class="card" style="display:grid;grid-template-columns:20px 36px minmax(0,1fr) 110px;gap:14px;align-items:center;padding:10px 16px;border-radius:10px">
+        <span style="color:var(--success)">${ic('check', 18, 2.4)}</span>
+        <span class="tile" style="color:${cc(x.cat)};background:color-mix(in srgb, ${cc(x.cat)} ${isDark() ? 14 : 11}%, transparent)">${ic(x.ic, 18)}</span>
+        <div style="min-width:0"><b class="ell" style="display:block">${x.name}</b><span class="cap" style="color:var(--text-3)">${msg}</span></div>
+        <div style="text-align:right"><b class="num">${fmt(x.rec)}</b><div class="cap" style="font-size:11px;color:var(--text-3)">${x.m === 'recycle' ? '在回收站' : '已释放'}</div></div></div>`).join('')}
+    </div></div>`);
+}
+
+// ======================================================================= notes
+const NOTES = {
+  results: [
+    ['.row[data-i="0"] .chk', '勾选框只改勾选；点行内其他位置打开右侧详情。可放心清理的项默认全勾。'],
+    ['.row[data-i="8"] .chk', '需要确认的项默认不勾。点勾选框会打开详情，在详情里点「加入清理」后才勾上，并标「已确认」。'],
+    ['.row[data-i="9"] .bar', '可回收量未知（虚拟磁盘、没有管理员权限时的 WinSxS）：横条变淡，右侧写占用，不计入主数字。'],
+    ['.legend', '环形图和图例只显示已选的可释放空间，按类别着色。点类别只看这一类，再点一次回到全部。'],
+    ['.actions .btn.primary', '唯一的主数字是「已选可释放」，清理按钮上重复一次。点它先弹确认框。'],
+  ],
+  drawer: [
+    ['.drawer .stat + .stat', '「勾选后可释放」随下面的勾选实时变化。'],
+    ['.drawer .infobar', '每一项都写处理方式：直接删除，可重新生成 / 移到回收站，可找回 / 运行系统命令 / 压缩虚拟磁盘 / 迁移。'],
+    ['.drawer .df .btn.primary', '需要确认的项点「加入清理」才勾上；可放心清理的项这里是「保存勾选」；迁移项这里是目标盘和「迁移」。'],
+  ],
+};
+function placeNotes() {
+  document.querySelectorAll('.note,.notes').forEach(e => e.remove());
+  const list = state.notes && NOTES[state.page]; if (!list) return;
+  const app = document.getElementById('app'), a = app.getBoundingClientRect();
+  list.forEach(([sel], i) => { const el = document.querySelector(sel); if (!el) return; const r = el.getBoundingClientRect();
+    const n = document.createElement('div'); n.className = 'note'; n.textContent = i + 1;
+    n.style.left = (r.left - a.left - 28) + 'px'; n.style.top = (r.top - a.top + Math.min(r.height, 40) / 2 - 12) + 'px'; app.appendChild(n); });
+  const p = document.createElement('div'); p.className = 'notes';
+  p.innerHTML = '<b>交互说明</b><ol>' + list.map(([, t]) => `<li>${t}</li>`).join('') + '</ol>'; app.appendChild(p);
+}
+
+// ======================================================================= state & render
+const q = new URLSearchParams(location.search);
+const state = { page: q.get('page') || 'home', theme: q.get('theme') || 'system', menu: q.get('menu') === '1', notes: q.get('notes') === '1', shot: q.get('shot') === '1', scanP: 0.62, doneP: 1, narrow: false };
+const PAGES = { home: ['首页', pageHome], scanning: ['扫描中', () => pageScanning()], results: ['结果页', () => pageResults()], drawer: ['详情抽屉', () => pageResults(true)], done: ['完成页', () => pageDone()] };
+let timer = null;
+function applyTheme() {
+  const dark = state.theme === 'dark' || (state.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.t = dark ? 'dark' : 'light';
+  document.getElementById('app').className = dark ? 'dark' : 'light';
+}
+function render() {
+  applyTheme();
+  state.narrow = innerWidth < 1100;
+  document.getElementById('app').innerHTML = PAGES[state.page][1]();
+  placeNotes();
+}
+// Motion demo (not in screenshots): the scan ring grows by category and the
+// done number counts up. Updates are capped at 20 per second, then stop - the
+// app must be idle (no running animation) once nothing changes.
+function play() {
+  clearInterval(timer); if (state.shot) return;
+  if (state.page === 'scanning') { state.scanP = 0; timer = setInterval(() => { state.scanP = Math.min(1, state.scanP + 0.01); render(); if (state.scanP >= 1) clearInterval(timer); }, 50); }
+  if (state.page === 'done') { state.doneP = 0; timer = setInterval(() => { state.doneP = Math.min(1, state.doneP + 0.05); render(); if (state.doneP >= 1) clearInterval(timer); }, 50); }
+}
+function toolbar() {
+  if (state.shot) { document.getElementById('toolbar').remove(); return; }
+  document.body.classList.add('has-toolbar');
+  const tb = document.getElementById('toolbar');
+  const draw = () => {
+    tb.innerHTML = Object.entries(PAGES).map(([k, [n]]) => `<button data-p="${k}" class="${k === state.page ? 'on' : ''}">${n}</button>`).join('') + '<span class="sep"></span>' +
+      [['system', '跟随系统'], ['dark', '深色'], ['light', '浅色']].map(([k, n]) => `<button data-t="${k}" class="${k === state.theme ? 'on' : ''}">${n}</button>`).join('') + '<span class="sep"></span>' +
+      `<button data-m="1" class="${state.menu ? 'on' : ''}">外观菜单</button><button data-n="1" class="${state.notes ? 'on' : ''}">交互说明</button><button data-a="1">重放动效</button>` +
+      '<span style="margin-left:auto;opacity:.6">方案 C · 拖动窗口宽度看窄屏（&lt;1100 单栏）和宽屏（内容最宽 1480）</span>';
+  };
+  draw();
+  tb.onclick = e => { const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.p) { state.page = b.dataset.p; play(); }
+    if (b.dataset.t) state.theme = b.dataset.t;
+    if (b.dataset.m) state.menu = !state.menu;
+    if (b.dataset.n) state.notes = !state.notes;
+    if (b.dataset.a) play();
+    history.replaceState(null, '', `?page=${state.page}&theme=${state.theme}${state.menu ? '&menu=1' : ''}${state.notes ? '&notes=1' : ''}`);
+    draw(); render(); };
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+addEventListener('resize', render);
+toolbar(); render(); play();
+</script>
+</body>
+</html>
