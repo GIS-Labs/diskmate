@@ -53,6 +53,9 @@ pub struct Data {
     file_rules: HashMap<String, u32>,
     from_mft: bool,
     elapsed: Duration,
+    /// Whether the folders exist on this computer, so that the files of
+    /// the folder in focus can be listed (not for made-up drives).
+    real: bool,
 }
 
 impl Data {
@@ -98,7 +101,14 @@ impl Data {
             file_rules,
             from_mft: drive.from_mft,
             elapsed: drive.elapsed,
+            real: true,
         }
+    }
+
+    /// For a made-up drive: never looks at the real folders.
+    pub fn made_up(mut self) -> Data {
+        self.real = false;
+        self
     }
 }
 
@@ -352,7 +362,7 @@ fn focus_changed(w: &AppWindow) {
 /// files, or none, or that cannot be read.
 fn focus_files(data: &Data, dir: NodeId) -> Option<Vec<FocusFile>> {
     let own = data.tree.node(dir).own;
-    if own.files == 0 || own.files > MAX_FOCUS_FILES {
+    if !data.real || own.files == 0 || own.files > MAX_FOCUS_FILES {
         return None;
     }
     let path = data.tree.path(dir);
@@ -522,9 +532,14 @@ fn labels(m: &Map, data: &Data) -> Vec<MapLabel> {
 fn hover(w: &AppWindow, x: f32, y: f32) {
     w.set_map_tip_x(x);
     w.set_map_tip_y(y);
+    let i = with_map(|m| treemap::hit(&m.blocks, x, y)).flatten();
+    show_tip(w, i);
+}
+
+/// Outlines block `i` and shows its tooltip; `None` hides them.
+fn show_tip(w: &AppWindow, i: Option<usize>) {
     let shown = with_map(|m| {
         let data = m.data.clone()?;
-        let i = treemap::hit(&m.blocks, x, y);
         if i == m.hovered {
             return None;
         }
@@ -642,17 +657,20 @@ pub fn go_into<'a>(w: &AppWindow, path: impl IntoIterator<Item = &'a str>) {
 
 /// Shows the tooltip of the first block called `name` (for screenshots).
 pub fn hover_named(w: &AppWindow, name: &str) {
-    let at = with_map(|m| {
+    let found = with_map(|m| {
         let data = m.data.clone()?;
-        let block = m.blocks.iter().find(|b| self::name(m, &data, b) == name)?;
-        Some((
-            block.rect.x + block.rect.w / 2.0,
-            block.rect.y + block.rect.h / 2.0,
-        ))
+        let i = m
+            .blocks
+            .iter()
+            .position(|b| self::name(m, &data, b) == name)?;
+        let r = m.blocks[i].rect;
+        Some((i, r.x + r.w / 2.0, r.y + r.h / 2.0))
     })
     .flatten();
-    if let Some((x, y)) = at {
-        hover(w, x, y);
+    if let Some((i, x, y)) = found {
+        w.set_map_tip_x(x);
+        w.set_map_tip_y(y);
+        show_tip(w, Some(i));
     }
 }
 

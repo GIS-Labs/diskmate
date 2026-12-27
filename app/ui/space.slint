@@ -375,7 +375,9 @@ export component SpacePage inherits Rectangle {
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
-                                Text {
+                                // Narrow blocks keep the name and drop the size
+                                // (the tooltip has it).
+                                if label.w >= 110px: Text {
                                     text: label.size;
                                     font-size: Theme.caption;
                                     color: Theme.text-2;
@@ -437,7 +439,8 @@ export component SpacePage inherits Rectangle {
                             drop-shadow-blur: 28px;
                             drop-shadow-offset-y: 8px;
                             drop-shadow-color: Theme.shadow;
-                            VerticalLayout {
+                            height: tip-layout.preferred-height;
+                            tip-layout := VerticalLayout {
                                 padding: 12px;
                                 padding-top: 10px;
                                 padding-bottom: 10px;

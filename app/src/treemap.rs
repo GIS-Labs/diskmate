@@ -283,7 +283,9 @@ fn items(
                 count: rest.len(),
             },
             size: rest.iter().map(|i| i.size).sum(),
-            class: NO_CLASS,
+            // Coloured like the folder, so that it does not look like a
+            // hole in a coloured one.
+            class,
         });
         // The merged block may be larger than the smallest shown one.
         items.sort_by_key(|i| std::cmp::Reverse(i.size));
@@ -337,8 +339,10 @@ pub fn layout(
             }
             let is_dir = matches!(item.kind, Kind::Dir(_));
             let header = is_dir && rect.w >= p.header_min_w && rect.h >= p.header_min_h;
-            let label = rect.w >= p.label_min_w && (header || rect.h >= p.label_min_h);
             let nested = is_dir && rect.w >= p.nest_min && rect.h >= p.nest_min;
+            // Without a name strip, the children of a folder start right
+            // at its top, where its name would go.
+            let label = rect.w >= p.label_min_w && (header || (!nested && rect.h >= p.label_min_h));
             let index = blocks.len();
             if let (true, Kind::Dir(child)) = (nested, &item.kind) {
                 let top = if header { p.header } else { p.pad };
@@ -488,11 +492,7 @@ pub fn render(
             .repeat(width as usize * height as usize),
     };
     for block in blocks {
-        let class = if matches!(block.kind, Kind::Other { .. }) {
-            NO_CLASS
-        } else {
-            block.class
-        };
+        let class = block.class;
         let colour = palette.fill(
             (class != NO_CLASS).then(|| category(class)).flatten(),
             block.depth,

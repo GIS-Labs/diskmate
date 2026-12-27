@@ -44,6 +44,8 @@ jobs:
             $env:DISKMATE_EXIT_AFTER_MS = $r.ms
             $env:DISKMATE_SNAPSHOT = "$PWD\shots\$($r.name).png"
             $env:DISKMATE_DATA_DIR = "$env:RUNNER_TEMP\dm-$($r.name)"
+            New-Item -ItemType Directory -Force $env:DISKMATE_DATA_DIR | Out-Null
+            Set-Content -Path "$env:DISKMATE_DATA_DIR\config.toml" -Value 'language = "zh"' -Encoding utf8NoBOM
             if ($r.hover -eq "") { Remove-Item Env:DISKMATE_MAP_HOVER }
             if ($r.path -eq "") { Remove-Item Env:DISKMATE_MAP_PATH }
             Start-Process -FilePath .\target\release\diskmate.exe -Wait

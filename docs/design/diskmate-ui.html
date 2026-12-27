@@ -508,8 +508,8 @@ function pageTreemap() {
   const tip = hov && `<div style="position:absolute;z-index:4;left:${Math.min(hov.x + hov.w / 2, W - 300)}px;top:${hov.y + hov.h / 2 + 14}px;width:300px;padding:10px 12px;border-radius:8px;background:var(--flyout);border:1px solid var(--stroke);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:4px">
       <span class="mono cap ell" style="color:var(--text)">${hov.path}</span>
       <span class="num"><b>${fmt(hov.k.v)}</b> <span class="cap" style="color:var(--text-3)">· ${hov.k.c ? '1.2 万个文件' : '8,214 个文件'}</span></span>
-      <span class="cap" style="display:flex;align-items:center;gap:6px"><i style="width:8px;height:8px;border-radius:4px;background:${cc(hov.cat)}"></i>${hov.k.rule} · 可放心清理</span>
-      <span class="cap" style="color:var(--text-3)">点击进入下一层</span></div>`;
+      <span class="cap" style="display:flex;align-items:center;gap:6px"><i style="width:8px;height:8px;border-radius:4px;background:${cc(hov.cat)}"></i>清理规则：${hov.k.rule}</span>
+      <span class="cap" style="color:var(--text-3)">点击进入「${state.at === 'zhou' ? 'Documents' : 'Users'}」</span></div>`;
   const label = b => {
     if (!b.label) return '';
     const name = `<b class="ell" style="font-size:12px;line-height:16px;font-weight:600;min-width:0">${b.k.n}</b>`;

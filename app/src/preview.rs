@@ -693,7 +693,8 @@ fn treemap(w: &AppWindow, folders: usize) {
         rules,
         &marks,
         HashMap::new(),
-    );
+    )
+    .made_up();
     space::set_data(w, data);
     space::set_findings(w, ids.iter().map(String::as_str));
     if let Ok(path) = std::env::var(MAP_PATH_ENV) {
