@@ -18,10 +18,13 @@ const IDLE_CHECK: Duration = Duration::from_secs(5);
 /// Gives up after this many failed connects in a row.
 const MAX_ACCEPT_ERRORS: u32 = 100;
 
-/// Prepares the process before anything else runs: DLLs only from
-/// System32; System32 as the working directory and no lookup of programs
-/// in the working directory, so a command rule such as `powercfg ...`
-/// cannot pick up a program planted next to diskmate.
+/// Prepares the process at the start of `main`: DLLs loaded from now on
+/// only from System32 (DLLs the exe imports are restricted at link time,
+/// see `build.rs`); System32 as the working directory; and no lookup of
+/// programs in the working directory, so `cmd /C powercfg ...` cannot pick
+/// up a `powercfg.exe` planted next to diskmate. `cmd.exe`, `diskpart.exe`
+/// and the other Windows programs the actions start are started by full
+/// path (`diskmate_actions::system_program`).
 pub fn harden() {
     win::restrict_dll_search();
     if let Some(dir) = diskmate_actions::system_dir() {
@@ -63,11 +66,12 @@ pub fn run(pipe: &str, user: &str) -> io::Result<()> {
             }
         };
         errors = 0;
-        let _busy = activity.busy();
         if !is_trusted(&conn, &helper, session) {
-            // Not diskmate: hang up without reading anything.
+            // Not diskmate: hang up without reading anything. Does not
+            // count as activity, so it cannot keep the helper alive.
             continue;
         }
+        let _busy = activity.busy();
         let Ok(request) = read_message::<Request>(&mut conn) else {
             continue;
         };

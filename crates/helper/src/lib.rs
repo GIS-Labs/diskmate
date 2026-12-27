@@ -38,10 +38,21 @@
 //!   the pipe's server process id must be the helper's, and its program
 //!   `diskmate-helper.exe` next to diskmate. The helper may identify
 //!   diskmate but not act as it (`SECURITY_IDENTIFICATION`).
-//! - **No planted programs.** The helper loads DLLs only from System32,
-//!   works in System32 and does not look up programs in the working
-//!   directory, so `cmd /C powercfg ...` cannot run a `powercfg.exe` placed
-//!   next to diskmate.
+//! - **No planted programs.** The helper's folder may be user-writable
+//!   (Downloads, `%LOCALAPPDATA%\Programs`), so nothing is loaded from it:
+//!   - `cmd.exe`, `diskpart.exe`, `taskkill.exe`, `tasklist.exe` and
+//!     `Dism.exe` are started by full path from System32
+//!     (`diskmate_actions::system_program`), never by bare name, which
+//!     Windows would look up in the program's folder first.
+//!   - DLLs the exe imports are searched in System32 only: the MSVC build
+//!     links with `/DEPENDENTLOADFLAG:0x800` (`build.rs`). DLLs loaded at
+//!     run time are restricted to System32 by `SetDefaultDllDirectories` at
+//!     the start of `main`. A GNU-toolchain build lacks the link option.
+//!   - The helper works in System32 and sets
+//!     `NoDefaultCurrentDirectoryInExePath`, so `cmd /C powercfg ...` does
+//!     not look in the working directory. Programs a rule's command names
+//!     without a path (`powercfg`, `powershell`) are found on `PATH`,
+//!     where Windows' own folders come first.
 //! - **No files written as administrator.** The helper writes no logs or
 //!   journal of its own; it returns what happened and diskmate records it
 //!   in the journal and log in the user's data folder, as for any other

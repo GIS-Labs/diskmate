@@ -46,7 +46,7 @@ pub use migrate::{MigratePlan, MigrateReport, MigrateRequest};
 pub use preview::{PathPreview, Preview, Size};
 pub use process::running_processes;
 pub use restore::{restore_recycled, undo_migration, RestoreReport, UndoMigrateReport};
-pub use sys::{available_space, is_elevated, system_dir};
+pub use sys::{available_space, is_elevated, system_dir, system_program};
 pub use vdisk::{CompactPlan, CompactReport, VdiskKind};
 
 /// Result type of this crate.

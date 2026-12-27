@@ -431,8 +431,10 @@ pub fn launch_elevated(exe: &Path, params: &str, dir: &Path) -> io::Result<Launc
     Ok(Launched { process, pid })
 }
 
-/// Makes the elevated helper load DLLs only from System32, never from its
-/// own (possibly user-writable) folder or the current directory.
+/// Makes the elevated helper load DLLs it loads at run time (`LoadLibrary`)
+/// only from System32, never from its own (possibly user-writable) folder
+/// or the current directory. DLLs the exe imports are loaded before `main`
+/// and are restricted by the `/DEPENDENTLOADFLAG` link option instead.
 pub fn restrict_dll_search() {
     // SAFETY: no preconditions.
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
