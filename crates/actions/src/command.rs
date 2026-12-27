@@ -69,16 +69,16 @@ pub fn run_program(cmd: Command, timeout: Duration) -> Result<CommandOutput> {
 }
 
 #[cfg(windows)]
-fn shell(line: &str) -> Command {
+pub(crate) fn shell(line: &str) -> Command {
     use std::os::windows::process::CommandExt;
-    let mut cmd = Command::new("cmd.exe");
+    let mut cmd = Command::new(crate::sys::system_program("cmd.exe"));
     // /S: strip the outer quotes and keep the rest of the line verbatim.
     cmd.raw_arg(format!("/D /S /C \"{line}\""));
     cmd
 }
 
 #[cfg(not(windows))]
-fn shell(line: &str) -> Command {
+pub(crate) fn shell(line: &str) -> Command {
     let mut cmd = Command::new("sh");
     cmd.arg("-c").arg(line);
     cmd
@@ -172,7 +172,7 @@ fn kill_tree(child: &mut Child) {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = Command::new("taskkill")
+        let _ = Command::new(crate::sys::system_program("taskkill.exe"))
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

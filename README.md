@@ -88,6 +88,8 @@ cargo run -p diskmate --release
 
 The first build downloads and compiles all dependencies and takes several
 minutes. The program ends up in `target\release\diskmate.exe`.
+`cargo build --release --workspace` also builds the elevated helper,
+`target\release\diskmate-helper.exe`, next to it.
 
 Run the same checks as CI:
 
@@ -112,8 +114,20 @@ These items need administrator rights:
 - Component store cleanup (WinSxS, via DISM)
 - Compacting the WSL and Docker Desktop virtual disks (uses `diskpart`)
 
-When an action fails for lack of rights, the result offers "Restart as
-administrator", which asks for UAC confirmation and opens a new elevated
+When you run one of these while diskmate runs as a normal user, diskmate
+starts its helper `diskmate-helper.exe` (next to `diskmate.exe`) with
+administrator rights. Windows asks for UAC confirmation once; later items
+reuse the helper without asking, until it exits by itself after five idle
+minutes. diskmate itself keeps running as a normal user.
+
+The helper only runs the actions of these rules, only on the paths the rule
+matches on your machine, and never touches forbidden paths. It accepts
+requests only from `diskmate.exe` in its own folder, writes no files of its
+own, and everything it does goes into diskmate's journal as usual. The
+security design is described in `crates/helper/src/lib.rs`.
+
+If you decline the prompt or the helper is missing, nothing runs and the
+result offers "Restart as administrator", which opens a new elevated
 diskmate. You can also start it with "Run as administrator" from the start.
 
 ## Safety
@@ -160,7 +174,8 @@ diskmate/
 │  ├─ scan/      scan engine
 │  ├─ rules/     rule loading, path expansion, matching, detection conditions
 │  ├─ actions/   delete, migrate, run commands, compact virtual disks
-│  └─ journal/   operation journal and undo
+│  ├─ journal/   operation journal and undo
+│  └─ helper/    diskmate-helper.exe: runs administrator actions on request
 ├─ rules/        *.toml rule files (built into the program)
 ├─ docs/         rules.md: rule file format; signing.md: code signing plan
 ├─ installer/    Inno Setup script for the installer

@@ -3,6 +3,7 @@ id = "docker-vdisk"
 group = "dev"
 risk = "confirm"
 action = { type = "compact-vdisk" }
+admin = true
 paths = [
     "%LOCALAPPDATA%/Docker/wsl/disk/docker_data.vhdx",
     "%LOCALAPPDATA%/Docker/wsl/data/ext4.vhdx",

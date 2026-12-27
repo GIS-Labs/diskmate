@@ -3,6 +3,7 @@ id = "windows-temp"
 group = "system"
 risk = "safe"
 action = { type = "delete" }
+admin = true
 delete = "permanent"
 paths = ["%WINDIR%/Temp/*"]
 

@@ -186,8 +186,11 @@ fn detach_script(path: &str) -> String {
 /// in a user-writable place (such as `%TEMP%`) could be swapped by another
 /// program between writing and reading, running any diskpart command with
 /// administrator rights.
-fn diskpart(script: &str) -> (Command, Vec<u8>) {
-    (Command::new("diskpart"), script.as_bytes().to_vec())
+pub(crate) fn diskpart(script: &str) -> (Command, Vec<u8>) {
+    (
+        Command::new(sys::system_program("diskpart.exe")),
+        script.as_bytes().to_vec(),
+    )
 }
 
 fn run_diskpart(script: &str, timeout: Duration) -> Result<CommandOutput> {
@@ -245,7 +248,7 @@ mod tests {
     fn script_goes_through_standard_input_not_a_file() {
         let script = compact_script(r"C:\x\ext4.vhdx");
         let (cmd, input) = diskpart(&script);
-        assert_eq!(cmd.get_program(), "diskpart");
+        assert!(Path::new(cmd.get_program()).ends_with("diskpart.exe"));
         assert_eq!(cmd.get_args().count(), 0, "no `/s <file>`");
         assert_eq!(input, script.as_bytes());
     }

@@ -3,6 +3,7 @@ id = "error-reports"
 group = "system"
 risk = "safe"
 action = { type = "delete" }
+admin = true
 delete = "permanent"
 paths = [
     "%LOCALAPPDATA%/Microsoft/Windows/WER/ReportArchive/*",

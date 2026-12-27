@@ -3,6 +3,7 @@ id = "windows-old"
 group = "system"
 risk = "confirm"
 action = { type = "delete" }
+admin = true
 paths = ["%SYSTEMDRIVE%/Windows.old"]
 
 [rule.name]

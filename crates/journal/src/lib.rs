@@ -359,26 +359,7 @@ impl Journal {
             plan.paths().to_vec(),
             plan.preview(),
             || plan.execute(mode, guard),
-            |r| {
-                (
-                    Details {
-                        freed: r.freed,
-                        recycled: r.recycled.clone(),
-                        skipped_in_use: r.skipped_in_use.clone(),
-                        failed: r
-                            .failed
-                            .iter()
-                            .map(|(path, reason)| FailedPath {
-                                path: path.clone(),
-                                reason: reason.clone(),
-                            })
-                            .collect(),
-                        missing: r.missing.clone(),
-                        ..Details::default()
-                    },
-                    None,
-                )
-            },
+            |r| (delete_details(r), None),
         )
     }
 
@@ -405,26 +386,7 @@ impl Journal {
             paths,
             plan.preview(),
             || plan.execute(guard),
-            |r| {
-                let mut d = Details {
-                    freed: r.freed,
-                    ..Details::default()
-                };
-                match r.output.status {
-                    CommandStatus::Exited(0) => {
-                        d.exit_code = Some(0);
-                        (d, None)
-                    }
-                    CommandStatus::Exited(code) => {
-                        d.exit_code = Some(code);
-                        (d, Some(format!("the command exited with code {code}")))
-                    }
-                    CommandStatus::TimedOut => {
-                        d.timed_out = true;
-                        (d, Some("the command timed out".into()))
-                    }
-                }
-            },
+            command_details,
         )
     }
 
@@ -476,15 +438,7 @@ impl Journal {
             vec![plan.path().to_path_buf()],
             plan.preview(),
             || plan.execute(guard, timeout),
-            |r| {
-                (
-                    Details {
-                        freed: r.freed,
-                        ..Details::default()
-                    },
-                    None,
-                )
-            },
+            |r| (compact_details(r), None),
         )
     }
 
@@ -510,6 +464,57 @@ impl Journal {
         let text = serde_json::to_vec_pretty(entry).expect("entries always serialize");
         fs::write(&tmp, text).map_err(io_err("write", &tmp))?;
         fs::rename(&tmp, &path).map_err(io_err("write", &path))
+    }
+}
+
+/// What a deletion did, as recorded in the journal. Public so that a
+/// deletion run elsewhere (by the elevated helper) is recorded the same way.
+pub fn delete_details(r: &DeleteReport) -> Details {
+    Details {
+        freed: r.freed,
+        recycled: r.recycled.clone(),
+        skipped_in_use: r.skipped_in_use.clone(),
+        failed: r
+            .failed
+            .iter()
+            .map(|(path, reason)| FailedPath {
+                path: path.clone(),
+                reason: reason.clone(),
+            })
+            .collect(),
+        missing: r.missing.clone(),
+        ..Details::default()
+    }
+}
+
+/// What a command did, plus the error to record when it ran but did not
+/// succeed (non-zero exit code, timeout).
+pub fn command_details(r: &CommandReport) -> (Details, Option<String>) {
+    let mut d = Details {
+        freed: r.freed,
+        ..Details::default()
+    };
+    match r.output.status {
+        CommandStatus::Exited(0) => {
+            d.exit_code = Some(0);
+            (d, None)
+        }
+        CommandStatus::Exited(code) => {
+            d.exit_code = Some(code);
+            (d, Some(format!("the command exited with code {code}")))
+        }
+        CommandStatus::TimedOut => {
+            d.timed_out = true;
+            (d, Some("the command timed out".into()))
+        }
+    }
+}
+
+/// What compacting a virtual disk did.
+pub fn compact_details(r: &CompactReport) -> Details {
+    Details {
+        freed: r.freed,
+        ..Details::default()
     }
 }
 

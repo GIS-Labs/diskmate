@@ -132,6 +132,11 @@ pub struct Rule {
     /// How action `delete` deletes. Always [`Deletion::Recycle`] for other
     /// actions, which delete nothing.
     pub deletion: Deletion,
+    /// The action needs administrator rights (for all or some of its
+    /// paths). Without them, the app runs it through the elevated helper
+    /// (`diskmate-helper.exe`), which only runs actions of rules marked like
+    /// this.
+    pub admin: bool,
     pub name: LocalizedText,
     pub explain: LocalizedText,
     /// Where the rule came from (file path), for error messages.

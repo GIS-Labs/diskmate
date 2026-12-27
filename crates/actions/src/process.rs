@@ -36,7 +36,7 @@ fn normalize(name: &str) -> String {
 fn list_processes() -> io::Result<Vec<String>> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let output = Command::new("tasklist")
+    let output = Command::new(crate::sys::system_program("tasklist.exe"))
         .args(["/FO", "CSV", "/NH"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())

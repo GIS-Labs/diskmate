@@ -54,7 +54,7 @@ cd diskmate
 cargo run -p diskmate --release
 ```
 
-第一次构建要下载并编译全部依赖，需要几分钟。生成的程序在 `target\release\diskmate.exe`。
+第一次构建要下载并编译全部依赖，需要几分钟。生成的程序在 `target\release\diskmate.exe`。用 `cargo build --release --workspace` 会同时构建提权辅助程序 `target\release\diskmate-helper.exe`，放在同一目录。
 
 在本地跑和 CI 相同的检查：
 
@@ -77,7 +77,11 @@ diskmate 默认以普通用户身份启动，扫描和大部分操作这样就�
 - 系统组件存储清理（WinSxS，用 DISM）
 - 压缩 WSL 和 Docker Desktop 的虚拟磁盘（用 `diskpart`）
 
-操作因权限不足失败时，结果里会出现“以管理员身份重启”，确认 UAC 提示后会打开一个以管理员身份运行的 diskmate。也可以一开始就右键“以管理员身份运行”。
+diskmate 以普通用户身份运行时执行这些项，会以管理员身份启动同目录下的辅助程序 `diskmate-helper.exe`。Windows 只弹一次 UAC 确认；之后的项直接交给辅助程序，不再询问，辅助程序空闲 5 分钟后自动退出。diskmate 本身始终以普通用户身份运行。
+
+辅助程序只执行这些规则自己的操作，只处理规则在本机匹配到的路径，禁区路径一律拒绝；只接受同目录下 `diskmate.exe` 的请求，自己不写任何文件，做了什么照常记进 diskmate 的操作记录。安全设计见 `crates/helper/src/lib.rs`。
+
+拒绝 UAC 提示或找不到辅助程序时，什么都不会执行，结果里会出现“以管理员身份重启”，确认后会打开一个以管理员身份运行的 diskmate。也可以一开始就右键“以管理员身份运行”。
 
 ## 安全说明
 
@@ -100,7 +104,8 @@ diskmate/
 │  ├─ scan/      扫描引擎
 │  ├─ rules/     规则加载、路径展开、匹配、检测条件
 │  ├─ actions/   删除、迁移、执行命令、压缩虚拟磁盘
-│  └─ journal/   操作日志和撤销
+│  ├─ journal/   操作日志和撤销
+│  └─ helper/    diskmate-helper.exe：按请求执行需要管理员权限的操作
 ├─ rules/        *.toml 规则文件（构建时打包进程序）
 ├─ docs/         rules.md：规则文件格式；signing.md：代码签名计划
 ├─ installer/    安装包的 Inno Setup 脚本

@@ -44,6 +44,7 @@ caught instead of silently ignored.
 | `older_than_days` | no | List only files not modified for at least this many days. See [File filters](#file-filters). |
 | `estimate` | no | How the space the action frees is estimated: `size` (default), `after-action` or `component-store`. See [`estimate`](#estimate). |
 | `delete` | no | How action `delete` deletes: `recycle` (default) or `permanent`. See [`delete`](#delete). |
+| `admin` | no | `true` when the action needs administrator rights. See [`admin`](#admin). |
 | `name.zh`, `name.en` | yes | Short name in Chinese and English. |
 | `explain.zh`, `explain.en` | yes | What it is, what happens if it is removed, whether it can be recovered. |
 
@@ -171,6 +172,32 @@ delete = "permanent"
 - The finish page shows the two separately: space freed (deleted directly,
   and freed by commands, migrations and compaction) and space moved to the
   Recycle Bin.
+
+### `admin`
+
+`admin = true` marks a rule whose action needs administrator rights, for
+all of its paths or only some of them (files under `C:\Windows`,
+`C:\ProgramData`, `powercfg`, DISM, compacting a virtual disk).
+
+```toml
+action = { type = "delete" }
+admin = true
+delete = "permanent"
+```
+
+- When diskmate does not run as administrator, such a rule's action runs
+  through the elevated helper `diskmate-helper.exe`: the first time,
+  Windows shows the UAC prompt; the helper then serves later actions until
+  it has been idle for five minutes. If the user declines, nothing runs and
+  diskmate offers to restart itself as administrator instead.
+- The helper only runs rules marked like this, only their own action, and
+  only on paths the rule matches on that machine; forbidden paths are
+  refused. Marking a rule `admin` therefore widens what runs with
+  administrator rights: keep it to rules that really need it. The test
+  `only_system_rules_run_as_administrator` lists them.
+- Only for action types `delete`, `command` and `compact-vdisk`; any other
+  action with `admin` is an error. Migrations never need it.
+- The explanation should say that administrator rights are needed.
 
 ### File filters
 
