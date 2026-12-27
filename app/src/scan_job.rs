@@ -10,10 +10,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use diskmate_rules::{parse_rule, Action, Resolved, Risk, RuleSet, SystemEnvironment, Usage};
+use diskmate_rules::{
+    parse_rule, Action, Estimate, Resolved, Risk, RuleSet, SystemEnvironment, Usage,
+};
 use diskmate_scan::{scan, CancelToken, ScanError, ScanOptions};
 
-use crate::findings::{self, Finding};
+use crate::component_store;
+use crate::findings::{self, Finding, Reclaim};
 
 /// Rule files compiled into the program: `(path below rules/, contents)`.
 const BUNDLED_RULES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/bundled_rules.rs"));
@@ -46,6 +49,8 @@ pub enum Update {
         /// Directory being measured.
         current: PathBuf,
     },
+    /// Waiting for DISM's component store analysis.
+    AnalyzingComponentStore,
 }
 
 /// Result of a finished scan.
@@ -79,7 +84,10 @@ pub fn run(
     let mut paths: Vec<(PathBuf, bool)> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
     for rule in resolved.rules() {
-        let counts = rule.rule.risk != Risk::Forbidden && rule.rule.action != Action::None;
+        // Only sizes that the action frees in full count as found.
+        let counts = rule.rule.risk != Risk::Forbidden
+            && rule.rule.action != Action::None
+            && rule.rule.estimate == Estimate::Size;
         for path in &rule.paths {
             let reclaimable = counts && resolved.forbidden_by(path).is_none();
             match seen.get(&key(path)) {
@@ -94,7 +102,29 @@ pub fn run(
 
     let sizes = measure(&paths, exclude_dirs, cancel, &mut on_update)?;
     let lookup = |path: &Path| sizes.get(&key(path)).copied();
-    let findings = findings::build(&resolved.evaluate(&lookup));
+    let mut findings = findings::build(&resolved.evaluate(&lookup));
+    if findings.iter().any(|f| f.reclaim == Reclaim::Pending) {
+        on_update(Update::AnalyzingComponentStore);
+        let reclaim = match component_store::analyze() {
+            Ok(analysis) => {
+                tracing::info!(?analysis, "component store analysed");
+                Reclaim::Analyzed(analysis)
+            }
+            Err(why) => {
+                tracing::info!(?why, "no component store analysis");
+                Reclaim::Unavailable(why)
+            }
+        };
+        if cancel.is_cancelled() {
+            return None;
+        }
+        for finding in findings
+            .iter_mut()
+            .filter(|f| f.reclaim == Reclaim::Pending)
+        {
+            finding.reclaim = reclaim;
+        }
+    }
     tracing::info!(
         rules = resolved.rules().len(),
         paths = paths.len(),

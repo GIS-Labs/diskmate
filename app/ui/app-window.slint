@@ -11,6 +11,9 @@ export struct Card {
     selectable: bool,
     selected: bool,
     actionable: bool,
+    // How the action deletes: 0 no deletion, 1 deleted directly
+    // (regenerated when needed), 2 moved to the Recycle Bin (can be restored).
+    deletion: int,
 }
 
 export struct PathRow {
@@ -25,7 +28,10 @@ export struct ExecRow {
     // 0 waiting, 1 running, 2 done, 3 partly done, 4 failed
     status: int,
     message: string,
+    // Space gone from the item's paths.
     freed: string,
+    // That space went to the Recycle Bin (still on C: until it is emptied).
+    recycled: bool,
 }
 
 export struct HistoryRow {
@@ -207,7 +213,7 @@ component ScanPage inherits Rectangle {
             wrap: word-wrap;
         }
         Muted {
-            text: @tr("diskmate explains each item, tells you whether it is safe to remove, and moves deleted files to the Recycle Bin.");
+            text: @tr("diskmate explains each item and tells you whether it is safe to remove. Caches that are regenerated are deleted directly; your own files go to the Recycle Bin.");
             horizontal-alignment: center;
             wrap: word-wrap;
         }
@@ -352,6 +358,8 @@ component Drawer inherits Rectangle {
     in property <string> explain;
     in property <string> size;
     in property <int> action;
+    // Same values as Card.deletion.
+    in property <int> deletion;
     in property <string> command;
     in property <bool> per-path;
     in property <bool> actionable;
@@ -406,7 +414,8 @@ component Drawer inherits Rectangle {
                         font-weight: 600;
                         color: Theme.text;
                         wrap: word-wrap;
-                        text: root.action == 1 ? @tr("Action: move the ticked items to the Recycle Bin (they can be restored).")
+                        text: root.action == 1 && root.deletion == 1 ? @tr("Action: delete the ticked items directly; they are regenerated when needed (not moved to the Recycle Bin, cannot be undone).")
+                            : root.action == 1 ? @tr("Action: move the ticked items to the Recycle Bin (they can be restored).")
                             : root.action == 2 ? @tr("Action: run a command that cleans everything listed below.")
                             : root.action == 3 ? @tr("Action: move the ticked folders to another drive and leave a link in the old place.")
                             : root.action == 4 ? @tr("Action: compact the virtual disk (needs administrator rights; close Docker Desktop or WSL first).")
@@ -532,6 +541,8 @@ component ExecPage inherits Rectangle {
     in property <float> progress;
     in property <[ExecRow]> rows;
     in property <string> freed;
+    in property <string> recycled;
+    in property <int> skipped;
     in property <string> free-change;
     in property <bool> needs-admin;
     callback restart-admin();
@@ -550,9 +561,13 @@ component ExecPage inherits Rectangle {
         HorizontalLayout {
             spacing: 12px;
             Stat {
-                label: @tr("Freed by the actions");
+                label: @tr("Freed (deleted directly)");
                 value: root.freed;
                 tint: Theme.safe;
+            }
+            Stat {
+                label: @tr("Moved to the Recycle Bin");
+                value: root.recycled;
             }
             Stat {
                 label: @tr("Change in free space on C:");
@@ -561,6 +576,10 @@ component ExecPage inherits Rectangle {
         }
         Muted {
             text: @tr("Files moved to the Recycle Bin still take space on C: until the Recycle Bin is emptied.");
+            wrap: word-wrap;
+        }
+        if root.skipped > 0: Muted {
+            text: @tr("{} files in use were skipped; close the programs using them and clean again.", root.skipped);
             wrap: word-wrap;
         }
         ListView {
@@ -595,7 +614,7 @@ component ExecPage inherits Rectangle {
                         }
                     }
                     Text {
-                        text: row.freed;
+                        text: row.recycled ? @tr("{} to the Recycle Bin", row.freed) : row.freed;
                         color: Theme.text;
                         horizontal-alignment: right;
                         min-width: 70px;
@@ -642,7 +661,7 @@ component HistoryPage inherits Rectangle {
         spacing: 12px;
         Heading { text: @tr("History"); }
         Muted {
-            text: @tr("Items moved to the Recycle Bin and migrated folders can be undone. Commands and compacted disks cannot.");
+            text: @tr("Items moved to the Recycle Bin and migrated folders can be undone. Items deleted directly, commands and compacted disks cannot.");
             wrap: word-wrap;
         }
         if root.message != "": Text {
@@ -827,6 +846,7 @@ export component AppWindow inherits Window {
     in property <string> drawer-explain;
     in property <string> drawer-size;
     in property <int> drawer-action;
+    in property <int> drawer-deletion;
     in property <string> drawer-command;
     in property <bool> drawer-per-path;
     in property <bool> drawer-actionable;
@@ -844,6 +864,8 @@ export component AppWindow inherits Window {
     in property <float> exec-progress;
     in property <[ExecRow]> exec-rows;
     in property <string> exec-freed;
+    in property <string> exec-recycled;
+    in property <int> exec-skipped;
     in property <string> exec-free-change;
     in property <bool> exec-needs-admin;
 
@@ -951,6 +973,8 @@ export component AppWindow inherits Window {
                 progress: root.exec-progress;
                 rows: root.exec-rows;
                 freed: root.exec-freed;
+                recycled: root.exec-recycled;
+                skipped: root.exec-skipped;
                 free-change: root.exec-free-change;
                 needs-admin: root.exec-needs-admin;
                 restart-admin => { root.restart-admin(); }
@@ -985,6 +1009,7 @@ export component AppWindow inherits Window {
                 explain: root.drawer-explain;
                 size: root.drawer-size;
                 action: root.drawer-action;
+                deletion: root.drawer-deletion;
                 command: root.drawer-command;
                 per-path: root.drawer-per-path;
                 actionable: root.drawer-actionable;

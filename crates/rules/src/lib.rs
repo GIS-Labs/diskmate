@@ -35,5 +35,5 @@ pub use engine::{PathMatch, Resolved, ResolvedRule, RuleMatch, SizeIndex, Usage}
 pub use error::RuleError;
 pub use filter::Filter;
 pub use load::{load_dir, load_file, parse_rule, LoadReport};
-pub use model::{Action, Detect, Lang, LocalizedText, Risk, Rule, RuleSet};
+pub use model::{Action, Deletion, Detect, Estimate, Lang, LocalizedText, Risk, Rule, RuleSet};
 pub use pattern::PathPattern;

@@ -3,6 +3,7 @@ id = "pip-cache"
 group = "dev"
 risk = "safe"
 action = { type = "delete" }
+delete = "permanent"
 paths = ["%LOCALAPPDATA%/pip/Cache"]
 detect = { path = "%LOCALAPPDATA%/pip/Cache" }
 
@@ -11,5 +12,5 @@ zh = "pip 缓存"
 en = "pip cache"
 
 [rule.explain]
-zh = "Python 的 pip 下载和编译过的包副本。删除后需要时会重新下载，已经装好的包不受影响。默认移到回收站，可以还原。"
-en = "Copies of packages pip (Python) has downloaded and built. They are downloaded again when needed; installed packages are not affected. They go to the Recycle Bin by default and can be restored."
+zh = "Python 的 pip 下载和编译过的包副本。删除后需要时会重新下载，已经装好的包不受影响。直接删除，不进回收站，空间立即释放，不能撤销。"
+en = "Copies of packages pip (Python) has downloaded and built. They are downloaded again when needed; installed packages are not affected. They are deleted directly, not moved to the Recycle Bin, so the space is freed at once; this cannot be undone."

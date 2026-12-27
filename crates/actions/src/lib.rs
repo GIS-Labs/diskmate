@@ -34,7 +34,9 @@ mod restore;
 mod sys;
 mod vdisk;
 
-pub use command::{run_command, CommandOutput, CommandPlan, CommandReport, CommandStatus};
+pub use command::{
+    run_command, run_program, CommandOutput, CommandPlan, CommandReport, CommandStatus,
+};
 pub use delete::{DeleteMode, DeletePlan, DeleteReport, PermanentConfirmation};
 pub use error::ActionError;
 pub use guard::{Guard, NoForbiddenRules};
@@ -42,7 +44,7 @@ pub use migrate::{MigratePlan, MigrateReport, MigrateRequest};
 pub use preview::{PathPreview, Preview, Size};
 pub use process::running_processes;
 pub use restore::{restore_recycled, undo_migration, RestoreReport, UndoMigrateReport};
-pub use sys::{available_space, is_elevated};
+pub use sys::{available_space, is_elevated, system_dir};
 pub use vdisk::{CompactPlan, CompactReport, VdiskKind};
 
 /// Result type of this crate.

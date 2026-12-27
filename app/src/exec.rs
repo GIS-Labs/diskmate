@@ -10,7 +10,7 @@ use diskmate_actions::{
     MigratePlan, MigrateRequest,
 };
 use diskmate_journal::{Journal, JournalError};
-use diskmate_rules::{Action, Lang};
+use diskmate_rules::{Action, Deletion, Lang};
 
 use crate::findings::{format_bytes, Finding};
 
@@ -20,6 +20,8 @@ pub struct Task {
     pub rule_id: String,
     pub name: String,
     pub action: Action,
+    /// How action `delete` deletes.
+    pub deletion: Deletion,
     pub paths: Vec<PathBuf>,
     /// For migrations: the folder that receives the migrated folders.
     pub destination: Option<PathBuf>,
@@ -32,6 +34,7 @@ impl Task {
             rule_id: finding.rule.id.clone(),
             name: finding.rule.name.get(lang).to_string(),
             action: finding.rule.action.clone(),
+            deletion: finding.rule.deletion,
             paths: finding.chosen_paths(),
             destination,
         }
@@ -39,13 +42,14 @@ impl Task {
 }
 
 /// How a task ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Status {
     /// Everything was done.
     Done,
     /// Done, but some files were left (in use, failed).
     Partial,
     /// Nothing was done.
+    #[default]
     Failed,
 }
 
@@ -61,12 +65,18 @@ impl Status {
 }
 
 /// Result of one task.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Outcome {
     pub status: Status,
-    /// Bytes gone from the rule's paths (moved to the recycle bin, cleaned
-    /// by a command, moved to another drive).
+    /// Bytes really freed on the rule's drive: deleted directly, cleaned by
+    /// a command, moved to another drive, given back by a virtual disk.
     pub freed: u64,
+    /// Bytes moved to the recycle bin: gone from the rule's paths, but
+    /// still on the drive until the recycle bin is emptied.
+    pub recycled: u64,
+    /// Files and folders left in place because another program has them
+    /// open.
+    pub skipped_in_use: usize,
     /// What happened, in the UI language.
     pub message: String,
     /// The action needs administrator rights.
@@ -76,11 +86,34 @@ pub struct Outcome {
 impl Outcome {
     fn failed(err: &JournalError, lang: Lang) -> Self {
         Outcome {
-            status: Status::Failed,
-            freed: 0,
             message: describe_error(err, lang),
             needs_admin: needs_admin(err),
+            ..Outcome::default()
         }
+    }
+
+    /// Bytes gone from the rule's paths, however they went.
+    pub fn removed(&self) -> u64 {
+        self.freed.saturating_add(self.recycled)
+    }
+}
+
+/// What a run of several tasks did, for the finish page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Totals {
+    /// Bytes really freed (see [`Outcome::freed`]).
+    pub freed: u64,
+    /// Bytes moved to the recycle bin (see [`Outcome::recycled`]).
+    pub recycled: u64,
+    /// Files and folders skipped because they were in use.
+    pub skipped_in_use: usize,
+}
+
+impl Totals {
+    pub fn add(&mut self, outcome: &Outcome) {
+        self.freed = self.freed.saturating_add(outcome.freed);
+        self.recycled = self.recycled.saturating_add(outcome.recycled);
+        self.skipped_in_use += outcome.skipped_in_use;
     }
 }
 
@@ -163,22 +196,18 @@ fn processes_for(rule_id: &str) -> &'static [&'static str] {
 pub fn run(task: &Task, journal: &Journal, guard: &dyn Guard, lang: Lang) -> Outcome {
     if task.paths.is_empty() {
         return Outcome {
-            status: Status::Failed,
-            freed: 0,
             message: t(lang, "没有选中的路径。", "No paths selected."),
-            needs_admin: false,
+            ..Outcome::default()
         };
     }
     let result = match &task.action {
         Action::None => Ok(Outcome {
-            status: Status::Failed,
-            freed: 0,
             message: t(
                 lang,
                 "这一项没有自动操作，请按说明手动处理。",
                 "Nothing to run for this item; follow its explanation.",
             ),
-            needs_admin: false,
+            ..Outcome::default()
         }),
         Action::Delete => delete(task, journal, guard, lang),
         Action::Command { run, timeout_secs } => {
@@ -197,30 +226,53 @@ fn delete(
     lang: Lang,
 ) -> Result<Outcome, JournalError> {
     let plan = DeletePlan::new(task.paths.clone(), guard)?;
-    let (_, report) =
-        journal.run_delete(Some(&task.rule_id), &plan, DeleteMode::RecycleBin, guard)?;
-    let left = report.skipped_in_use.len() + report.failed.len();
+    // The rule itself says its files are regenerated and may be deleted for
+    // good, and the confirmation dialog told the user so. Files in use are
+    // skipped, never sent to the recycle bin instead.
+    let mode = match task.deletion {
+        Deletion::Recycle => DeleteMode::RecycleBin,
+        Deletion::Permanent => DeleteMode::Permanent(plan.confirm_permanent()),
+    };
+    let (_, report) = journal.run_delete(Some(&task.rule_id), &plan, mode, guard)?;
     for (path, reason) in &report.failed {
         tracing::warn!(rule = %task.rule_id, path = %path.display(), %reason, "delete failed");
     }
-    let mut message = match lang {
-        Lang::Zh => format!("已移到回收站 {}。", format_bytes(report.freed)),
-        Lang::En => format!("Moved {} to the Recycle Bin.", format_bytes(report.freed)),
+    let in_use = report.skipped_in_use.len();
+    let failed = report.failed.len();
+    let size = format_bytes(report.freed);
+    let mut message = match (task.deletion, lang) {
+        (Deletion::Recycle, Lang::Zh) => format!("已移到回收站 {size}。"),
+        (Deletion::Recycle, Lang::En) => format!("Moved {size} to the Recycle Bin."),
+        (Deletion::Permanent, Lang::Zh) => format!("已直接删除，释放 {size}。"),
+        (Deletion::Permanent, Lang::En) => format!("Deleted directly and freed {size}."),
     };
-    if left > 0 {
+    if in_use > 0 {
         message.push(' ');
         message.push_str(&match lang {
-            Lang::Zh => format!("{left} 个文件正在使用或无法删除，已跳过。"),
-            Lang::En => format!("Skipped {left} files that are in use or could not be deleted."),
+            Lang::Zh => format!("{in_use} 个文件正在使用，已跳过。"),
+            Lang::En => format!("Skipped {in_use} files in use."),
         });
     }
+    if failed > 0 {
+        message.push(' ');
+        message.push_str(&match lang {
+            Lang::Zh => format!("{failed} 个文件无法删除，详情见日志。"),
+            Lang::En => format!("{failed} files could not be deleted; see the log."),
+        });
+    }
+    let (freed, recycled) = match task.deletion {
+        Deletion::Recycle => (0, report.freed),
+        Deletion::Permanent => (report.freed, 0),
+    };
     Ok(Outcome {
-        status: if left == 0 {
+        status: if in_use + failed == 0 {
             Status::Done
         } else {
             Status::Partial
         },
-        freed: report.freed,
+        freed,
+        recycled,
+        skipped_in_use: in_use,
         message,
         needs_admin: false,
     })
@@ -268,7 +320,7 @@ fn command(
             },
             freed: report.freed,
             message,
-            needs_admin: false,
+            ..Outcome::default()
         });
     }
     Ok(Outcome {
@@ -281,7 +333,7 @@ fn command(
                 format_bytes(report.freed)
             ),
         },
-        needs_admin: false,
+        ..Outcome::default()
     })
 }
 
@@ -349,6 +401,7 @@ fn migrate(
         freed,
         message,
         needs_admin: errors.iter().any(needs_admin),
+        ..Outcome::default()
     })
 }
 
@@ -374,7 +427,7 @@ fn compact(
                 format_bytes(freed)
             ),
         },
-        needs_admin: false,
+        ..Outcome::default()
     })
 }
 
@@ -420,9 +473,110 @@ mod tests {
             rule_id: "test".into(),
             name: "test".into(),
             action,
+            deletion: Deletion::Recycle,
             paths,
             destination: None,
         }
+    }
+
+    #[test]
+    fn permanent_delete_frees_the_space_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        std::fs::create_dir_all(cache.join("sub")).unwrap();
+        std::fs::write(cache.join("a.bin"), vec![0u8; 3000]).unwrap();
+        std::fs::write(cache.join("sub/b.bin"), vec![0u8; 2000]).unwrap();
+        let (_jdir, journal) = journal();
+        let mut t = task(Action::Delete, vec![cache.clone()]);
+        t.deletion = Deletion::Permanent;
+
+        let outcome = run(&t, &journal, &NoForbiddenRules, Lang::Zh);
+        assert_eq!(outcome.status, Status::Done, "{}", outcome.message);
+        assert!(!cache.exists());
+        assert!(outcome.freed >= 5000, "{outcome:?}");
+        assert_eq!(outcome.recycled, 0);
+        assert_eq!(outcome.skipped_in_use, 0);
+        assert!(
+            outcome.message.starts_with("已直接删除"),
+            "{}",
+            outcome.message
+        );
+
+        // Recorded as a permanent deletion, which cannot be undone.
+        let entries = journal.recent(10).unwrap();
+        assert_eq!(
+            entries[0].action,
+            diskmate_journal::Action::DeletePermanently
+        );
+        assert!(!entries[0].can_undo());
+    }
+
+    /// Windows only: elsewhere an open file does not block deletion.
+    #[cfg(windows)]
+    #[test]
+    fn permanent_delete_skips_and_counts_files_in_use() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("free.bin"), vec![0u8; 1000]).unwrap();
+        let busy = cache.join("busy.bin");
+        std::fs::write(&busy, vec![0u8; 1000]).unwrap();
+        // No sharing at all, like a program holding the file open.
+        let _lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&busy)
+            .unwrap();
+        let (_jdir, journal) = journal();
+        let mut t = task(Action::Delete, vec![cache.clone()]);
+        t.deletion = Deletion::Permanent;
+
+        let outcome = run(&t, &journal, &NoForbiddenRules, Lang::En);
+        assert_eq!(outcome.status, Status::Partial, "{}", outcome.message);
+        assert_eq!(outcome.skipped_in_use, 1);
+        assert_eq!(outcome.recycled, 0, "never falls back to the recycle bin");
+        assert!(busy.exists());
+        assert!(!cache.join("free.bin").exists());
+        assert!(
+            outcome.message.contains("Skipped 1 files in use"),
+            "{}",
+            outcome.message
+        );
+    }
+
+    #[test]
+    fn totals_keep_freed_and_recycled_apart() {
+        let mut totals = Totals::default();
+        totals.add(&Outcome {
+            freed: 100,
+            ..Outcome::default()
+        });
+        totals.add(&Outcome {
+            recycled: 40,
+            skipped_in_use: 2,
+            ..Outcome::default()
+        });
+        totals.add(&Outcome {
+            freed: 5,
+            skipped_in_use: 1,
+            ..Outcome::default()
+        });
+        assert_eq!(
+            totals,
+            Totals {
+                freed: 105,
+                recycled: 40,
+                skipped_in_use: 3,
+            }
+        );
+        let both = Outcome {
+            freed: 1,
+            recycled: 2,
+            ..Outcome::default()
+        };
+        assert_eq!(both.removed(), 3);
     }
 
     #[test]

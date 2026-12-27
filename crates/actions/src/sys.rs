@@ -18,6 +18,13 @@ pub fn is_elevated() -> bool {
     platform::is_elevated()
 }
 
+/// The Windows system directory (`C:\Windows\System32`), as Windows itself
+/// reports it. Programs that ship with Windows are started from here by full
+/// path, never looked up in the current directory or on `PATH`.
+pub fn system_dir() -> Option<std::path::PathBuf> {
+    platform::system_dir()
+}
+
 /// The 8.3 short form of an existing path, if the volume keeps short names.
 pub(crate) fn short_path(path: &Path) -> Option<std::path::PathBuf> {
     platform::short_path(path)
@@ -44,6 +51,7 @@ mod platform {
 
     use windows_sys::Win32::Globalization::MultiByteToWideChar;
     use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetShortPathNameW};
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     use windows_sys::Win32::UI::Shell::IsUserAnAdmin;
 
     const CP_OEMCP: u32 = 1;
@@ -86,6 +94,25 @@ mod platform {
         }
         buf.truncate(len as usize);
         Some(std::ffi::OsString::from_wide(&buf).into())
+    }
+
+    pub(super) fn system_dir() -> Option<std::path::PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        let mut buf = vec![0u16; 260];
+        loop {
+            let size = u32::try_from(buf.len()).ok()?;
+            // SAFETY: `buf` is writable for `size` elements.
+            let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), size) };
+            if len == 0 {
+                return None;
+            }
+            if len < size {
+                buf.truncate(len as usize);
+                return Some(std::ffi::OsString::from_wide(&buf).into());
+            }
+            // Too small: `len` is the size needed, including the NUL.
+            buf.resize(len as usize, 0);
+        }
     }
 
     pub(super) fn is_elevated() -> bool {
@@ -135,6 +162,10 @@ mod platform {
         None
     }
 
+    pub(super) fn system_dir() -> Option<std::path::PathBuf> {
+        None
+    }
+
     pub(super) fn is_elevated() -> bool {
         false
     }
@@ -151,6 +182,17 @@ mod tests {
     #[test]
     fn utf8_output_is_kept() {
         assert_eq!(decode_console("清理 ok".as_bytes()), "清理 ok");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn system_dir_is_an_absolute_system32() {
+        let dir = system_dir().unwrap();
+        assert!(dir.is_absolute(), "{}", dir.display());
+        assert!(dir.join("cmd.exe").is_file(), "{}", dir.display());
+        assert!(dir
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("System32")));
     }
 
     #[cfg(windows)]
