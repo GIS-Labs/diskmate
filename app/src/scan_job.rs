@@ -10,30 +10,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use diskmate_rules::{
-    parse_rule, Action, Estimate, Resolved, Risk, RuleSet, SystemEnvironment, Usage,
-};
+use diskmate_rules::{Action, Estimate, Resolved, Risk, SystemEnvironment, Usage};
 use diskmate_scan::{scan, CancelToken, ScanError, ScanOptions};
 
 use crate::component_store;
 use crate::findings::{self, Finding, Reclaim};
 
-/// Rule files compiled into the program: `(path below rules/, contents)`.
-const BUNDLED_RULES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/bundled_rules.rs"));
-
-/// Loads the rules shipped with the program. Broken rules are skipped and
-/// reported as messages.
-pub fn bundled_rules() -> (RuleSet, Vec<String>) {
-    let mut set = RuleSet::default();
-    let mut errors = Vec::new();
-    for (name, text) in BUNDLED_RULES {
-        let origin = format!("rules/{name}");
-        if let Err(err) = parse_rule(text, &origin).and_then(|rule| set.insert(rule)) {
-            errors.push(err.to_string());
-        }
-    }
-    (set, errors)
-}
+pub use diskmate_rules::bundled_rules;
 
 /// Where the scan is.
 #[derive(Debug, Clone, PartialEq)]

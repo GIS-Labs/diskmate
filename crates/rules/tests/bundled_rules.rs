@@ -95,6 +95,42 @@ fn only_regenerated_caches_are_deleted_permanently() {
     }
 }
 
+/// The rules whose actions the elevated helper may run. Adding one widens
+/// what runs with administrator rights, so it has to be added here too.
+#[test]
+fn only_system_rules_run_as_administrator() {
+    let report = load_dir(&rules_dir());
+    let mut admin: Vec<&str> = report
+        .rules
+        .rules()
+        .iter()
+        .filter(|r| r.admin)
+        .map(|r| r.id.as_str())
+        .collect();
+    admin.sort_unstable();
+    assert_eq!(
+        admin,
+        [
+            "crash-dumps",
+            "delivery-optimization",
+            "docker-vdisk",
+            "error-reports",
+            "hibernation-file",
+            "windows-old",
+            "windows-temp",
+            "windows-update-cache",
+            "winsxs",
+            "wsl-vdisk",
+        ]
+    );
+    for rule in report.rules.rules() {
+        // Personal files and migrations never need it.
+        if rule.group == "personal" || rule.action == Action::Migrate {
+            assert!(!rule.admin, "{}", rule.origin);
+        }
+    }
+}
+
 /// An environment where only `%USERPROFILE%` is set.
 struct Profile(String);
 

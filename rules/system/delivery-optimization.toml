@@ -3,6 +3,7 @@ id = "delivery-optimization"
 group = "system"
 risk = "safe"
 action = { type = "command", run = "powershell -NoProfile -Command Delete-DeliveryOptimizationCache -Force", timeout_secs = 300 }
+admin = true
 paths = ["%WINDIR%/ServiceProfiles/NetworkService/AppData/Local/Microsoft/Windows/DeliveryOptimization/Cache"]
 
 [rule.name]

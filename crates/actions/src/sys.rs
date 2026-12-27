@@ -25,6 +25,20 @@ pub fn system_dir() -> Option<std::path::PathBuf> {
     platform::system_dir()
 }
 
+/// Full path of a program that ships with Windows, such as `cmd.exe`, in
+/// the system directory. Always start these by full path:
+/// `Command::new("cmd.exe")` looks in the program's own folder first,
+/// which is user-writable for a portable diskmate, so a planted
+/// `cmd.exe` there would run instead (with administrator rights in the
+/// elevated helper). Outside Windows, where there is no system directory,
+/// the bare name is returned.
+pub fn system_program(name: &str) -> std::path::PathBuf {
+    match system_dir() {
+        Some(dir) => dir.join(name),
+        None => std::path::PathBuf::from(name),
+    }
+}
+
 /// The 8.3 short form of an existing path, if the volume keeps short names.
 pub(crate) fn short_path(path: &Path) -> Option<std::path::PathBuf> {
     platform::short_path(path)
@@ -193,6 +207,29 @@ mod tests {
         assert!(dir
             .file_name()
             .is_some_and(|n| n.eq_ignore_ascii_case("System32")));
+    }
+
+    /// Every Windows program diskmate starts itself comes from System32 by
+    /// full path, never from diskmate's own folder or `PATH`.
+    #[cfg(windows)]
+    #[test]
+    fn windows_programs_are_started_from_the_system_directory() {
+        let system = system_dir().unwrap();
+        for name in ["cmd.exe", "taskkill.exe", "tasklist.exe", "diskpart.exe"] {
+            let path = system_program(name);
+            assert!(path.is_absolute(), "{}", path.display());
+            assert_eq!(path.parent(), Some(system.as_path()), "{}", path.display());
+            assert!(path.is_file(), "{}", path.display());
+        }
+        // The command line and the virtual disk script go through them.
+        assert_eq!(
+            std::path::Path::new(crate::command::shell("x").get_program()),
+            system_program("cmd.exe")
+        );
+        assert_eq!(
+            std::path::Path::new(crate::vdisk::diskpart("x").0.get_program()),
+            system_program("diskpart.exe")
+        );
     }
 
     #[cfg(windows)]
