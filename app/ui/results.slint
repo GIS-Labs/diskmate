@@ -10,7 +10,7 @@ export struct Card {
     // Index of the finding on the Rust side.
     id: int,
     // Group heading shown above the row: -1 none, 0 safe, 1 needs
-    // confirming, 2 better moved.
+    // confirming, 2 better moved, 3 cleaned in this session.
     header: int,
     name: string,
     category: int,
@@ -31,11 +31,17 @@ export struct Card {
     size: string,
     // What the figure is: 0 can be freed, 1 can be freed (less than it
     // takes, see `used`), 2 takes; known after compacting, 3 takes; needs
-    // admin to estimate, 4 takes; known after running, 5 can be moved.
+    // admin to estimate, 4 takes; known after running, 5 can be moved,
+    // 6 cleaned, 7 moved.
     size-kind: int,
     used: string,
     // Bar length, already scaled (0 to 1).
     bar: float,
+    // How its last cleaning in this session ended: 0 not cleaned yet,
+    // 1 cleaned, 2 partly cleaned (something is left), 3 failed.
+    state: int,
+    // What that cleaning did, or why something was left.
+    note: string,
 }
 
 // One entry of the category legend.
@@ -72,7 +78,8 @@ component GroupHeader inherits HorizontalLayout {
     padding-bottom: 8px;
     padding-left: 4px;
     Text {
-        text: root.group == 0 ? @tr("Safe to clean") : root.group == 1 ? @tr("Needs your decision") : @tr("Better moved to another drive");
+        text: root.group == 0 ? @tr("Safe to clean") : root.group == 1 ? @tr("Needs your decision")
+            : root.group == 2 ? @tr("Better moved to another drive") : @tr("Cleaned");
         font-size: Theme.group;
         font-weight: 600;
         color: Theme.text;
@@ -81,7 +88,8 @@ component GroupHeader inherits HorizontalLayout {
     Text {
         text: root.group == 0 ? @tr("Caches and temporary files, rebuilt when needed")
             : root.group == 1 ? @tr("Read the details first, then tick")
-            : @tr("Your own data; move it to another drive, a link keeps the old path working");
+            : root.group == 2 ? @tr("Your own data; move it to another drive, a link keeps the old path working")
+            : @tr("Done in this session; scan again to measure everything afresh");
         font-size: Theme.caption;
         color: Theme.text-2;
         vertical-alignment: center;
@@ -143,6 +151,19 @@ component ResultRow inherits Rectangle {
                         fg: Theme.accent;
                         fill: Theme.selected;
                     }
+                    if root.card.state == 1: Tag {
+                        text: root.card.how == 5 ? @tr("Moved") : @tr("Cleaned");
+                        fg: Theme.success;
+                    }
+                    if root.card.state == 2: Tag {
+                        text: @tr("Partly cleaned");
+                        fg: Theme.caution;
+                        fill: Theme.caution-bg;
+                    }
+                    if root.card.state == 3: Tag {
+                        text: @tr("Failed");
+                        fg: Theme.critical;
+                    }
                     Rectangle { horizontal-stretch: 1; }
                 }
                 HorizontalLayout {
@@ -156,10 +177,11 @@ component ResultRow inherits Rectangle {
                             height: 12px;
                         }
                     }
+                    // After a cleaning, what it did or why something was left.
                     Text {
-                        text: HowText.label(root.card.how);
+                        text: root.card.state > 0 && root.card.note != "" ? root.card.note : HowText.label(root.card.how);
                         font-size: Theme.caption;
-                        color: Theme.text-2;
+                        color: root.card.state == 3 ? Theme.critical : root.card.state == 2 ? Theme.caution : Theme.text-2;
                         overflow: elide;
                         horizontal-stretch: 1;
                     }
@@ -191,6 +213,8 @@ component ResultRow inherits Rectangle {
                         : root.card.size-kind == 2 ? @tr("uses · known after compacting")
                         : root.card.size-kind == 3 ? @tr("uses · admin needed to estimate")
                         : root.card.size-kind == 5 ? @tr("can be moved")
+                        : root.card.size-kind == 6 ? @tr("cleaned")
+                        : root.card.size-kind == 7 ? @tr("moved")
                         : @tr("uses · known afterwards");
                     font-size: Theme.caption-small;
                     color: Theme.text-3;
