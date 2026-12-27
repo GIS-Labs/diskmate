@@ -1,9 +1,7 @@
 //! The app's side: start the helper (one UAC prompt) and send it requests.
 
 use std::io;
-#[cfg(not(windows))]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(not(windows))]
 use crate::protocol::{Request, Response};
@@ -35,6 +33,32 @@ pub enum ClientError {
 
 #[cfg(windows)]
 pub use imp::Helper;
+
+/// Whether only administrators can change the folder `app` runs from and
+/// the programs diskmate trusts in it (`app` itself and
+/// `diskmate-helper.exe`), as seen from this process. The helper runs as
+/// administrator, so if a program without those rights could replace it,
+/// the next UAC prompt would start that program instead. True for an
+/// installation under Program Files; usually false for a portable copy in
+/// the user's own folders.
+#[cfg(windows)]
+pub fn install_is_admin_only(app: &Path) -> io::Result<bool> {
+    let dir = app
+        .parent()
+        .ok_or_else(|| io::Error::other("the program has no folder"))?;
+    for path in [dir, app, &crate::caller::helper_path(app)] {
+        if crate::win::may_change(path)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Stand-in outside Windows.
+#[cfg(not(windows))]
+pub fn install_is_admin_only(_app: &Path) -> io::Result<bool> {
+    Err(io::ErrorKind::Unsupported.into())
+}
 
 #[cfg(windows)]
 mod imp {

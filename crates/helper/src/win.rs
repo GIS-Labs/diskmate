@@ -18,8 +18,10 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
-    TOKEN_USER,
+    AccessCheck, DuplicateToken, GetFileSecurityW, GetTokenInformation, SecurityImpersonation,
+    TokenUser, DACL_SECURITY_INFORMATION, GENERIC_MAPPING, GROUP_SECURITY_INFORMATION,
+    OWNER_SECURITY_INFORMATION, PRIVILEGE_SET, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+    TOKEN_DUPLICATE, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE,
@@ -440,10 +442,156 @@ pub fn restrict_dll_search() {
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
 }
 
+/// Access rights that let someone replace what a program file contains or
+/// what a folder holds: write or append data (in a folder: add a file or
+/// subfolder), delete a child, delete, change the permissions or the owner.
+const CHANGE_RIGHTS: u32 = 0x0002 | 0x0004 | 0x0040 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000;
+const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+/// FILE_GENERIC_READ / _WRITE / _EXECUTE and FILE_ALL_ACCESS.
+const FILE_MAPPING: GENERIC_MAPPING = GENERIC_MAPPING {
+    GenericRead: 0x0012_0089,
+    GenericWrite: 0x0012_0116,
+    GenericExecute: 0x0012_00A0,
+    GenericAll: 0x001F_01FF,
+};
+
+/// Whether this process, with the rights it has right now, could change
+/// the file or folder at `path` (see [`CHANGE_RIGHTS`]). Asks Windows
+/// (`AccessCheck`) with this process's own token, so for a diskmate
+/// running without administrator rights `false` means only administrators
+/// (or SYSTEM, TrustedInstaller) can change it.
+pub fn may_change(path: &Path) -> io::Result<bool> {
+    let name = wide(path.as_os_str());
+    let info = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+    let mut len = 0u32;
+    // SAFETY: asks for the size only.
+    unsafe { GetFileSecurityW(name.as_ptr(), info, null_mut(), 0, &mut len) };
+    if len == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // u64 elements keep the buffer aligned for SECURITY_DESCRIPTOR.
+    let mut descriptor = vec![0u64; (len as usize).div_ceil(8)];
+    // SAFETY: `descriptor` is writable for at least `len` bytes.
+    if unsafe {
+        GetFileSecurityW(
+            name.as_ptr(),
+            info,
+            descriptor.as_mut_ptr().cast(),
+            len,
+            &mut len,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+
+    let mut process_token: HANDLE = null_mut();
+    // SAFETY: the pseudo handle needs no closing; the token is owned below.
+    if unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_DUPLICATE | TOKEN_QUERY,
+            &mut process_token,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a fresh handle we own.
+    let process_token = unsafe { OwnedHandle::from_raw_handle(process_token) };
+    // AccessCheck wants an impersonation token.
+    let mut token: HANDLE = null_mut();
+    // SAFETY: a live token handle; the copy is owned below.
+    if unsafe {
+        DuplicateToken(
+            process_token.as_raw_handle() as HANDLE,
+            SecurityImpersonation,
+            &mut token,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a fresh handle we own.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+
+    // SAFETY: all-zero is a valid PRIVILEGE_SET.
+    let mut privileges: PRIVILEGE_SET = unsafe { std::mem::zeroed() };
+    let mut privileges_len = std::mem::size_of::<PRIVILEGE_SET>() as u32;
+    let mut granted = 0u32;
+    let mut status = 0;
+    // SAFETY: the descriptor comes from GetFileSecurityW and lives in
+    // `descriptor`; every out pointer is valid.
+    if unsafe {
+        AccessCheck(
+            descriptor.as_mut_ptr().cast(),
+            token.as_raw_handle() as HANDLE,
+            MAXIMUM_ALLOWED,
+            &FILE_MAPPING,
+            &mut privileges,
+            &mut privileges_len,
+            &mut granted,
+            &mut status,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(status != 0 && granted & CHANGE_RIGHTS != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::caller::{pipe_name, pipe_sddl};
+    use windows_sys::Win32::Security::SetFileSecurityW;
+
+    #[test]
+    fn a_folder_of_our_own_can_be_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(may_change(dir.path()).unwrap());
+        let file = dir.path().join("program.exe");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(may_change(&file).unwrap());
+    }
+
+    #[test]
+    fn a_read_only_folder_cannot_be_changed() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("locked");
+        std::fs::create_dir(&dir).unwrap();
+        // Everyone may read, nobody may write. The OWNER RIGHTS entry takes
+        // away the owner's implicit right to change the permissions.
+        let sddl = wide(OsStr::new("D:P(A;;FR;;;WD)(A;;FR;;;OW)"));
+        let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+        // SAFETY: `sd` receives a LocalAlloc'ed descriptor, freed below.
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                null_mut(),
+            )
+        };
+        assert_ne!(ok, 0, "{}", io::Error::last_os_error());
+        let name = wide(dir.as_os_str());
+        // SAFETY: a valid path and descriptor.
+        let ok = unsafe { SetFileSecurityW(name.as_ptr(), DACL_SECURITY_INFORMATION, sd) };
+        let err = io::Error::last_os_error();
+        // SAFETY: allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW.
+        unsafe { LocalFree(sd) };
+        assert_ne!(ok, 0, "{err}");
+
+        assert!(!may_change(&dir).unwrap());
+        // The parent folder still lets us delete it.
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_path_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(may_change(&dir.path().join("missing")).is_err());
+    }
 
     fn unique_name() -> String {
         let nanos = std::time::SystemTime::now()

@@ -1,16 +1,18 @@
 name: Release
 
-# Pushing a `v*` tag builds diskmate.exe, packs a portable zip with its
-# SHA256 file and publishes both as a GitHub Release named after the tag.
+# Pushing a `v*` tag builds diskmate.exe, packs a portable zip and an
+# installer (Inno Setup, installer/diskmate.iss), each with its SHA256 file,
+# and publishes all four as a GitHub Release named after the tag.
 #
-# A pull request that changes this file runs the build job only, as a dry run:
-# the zip is uploaded as a workflow artifact and no release is created.
+# A pull request that changes this file or the installer runs the build job
+# only, as a dry run: the files are uploaded as a workflow artifact and no
+# release is created.
 
 on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [".github/workflows/release.yml"]
+    paths: [".github/workflows/release.yml", "installer/**"]
 
 # Read-only by default; only the release job, which runs on tags, can write.
 permissions:
@@ -31,7 +33,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       name: ${{ steps.version.outputs.name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -50,13 +52,17 @@ jobs:
             $tag = "v$crate"
           }
           "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$crate" >> $env:GITHUB_OUTPUT
           "name=diskmate-$tag-windows-x64" >> $env:GITHUB_OUTPUT
+          "setup=diskmate-$tag-setup.exe" >> $env:GITHUB_OUTPUT
 
       - name: Build
-        run: cargo build --release --locked -p diskmate
+        run: cargo build --release --locked -p diskmate -p diskmate-helper
 
-      # Rules and translations are compiled into diskmate.exe (see
-      # app/build.rs), so the exe needs no files next to it.
+      # Rules and translations are compiled into the exe files (see
+      # crates/rules/build.rs and app/build.rs). diskmate.exe needs only
+      # diskmate-helper.exe next to it, for items that need administrator
+      # rights.
       - name: Package
         shell: pwsh
         env:
@@ -64,7 +70,7 @@ jobs:
         run: |
           $stage = "dist\$env:NAME"
           New-Item -ItemType Directory -Force $stage | Out-Null
-          Copy-Item target\release\diskmate.exe, README.md, README.zh-CN.md, LICENSE-MIT, LICENSE-APACHE $stage
+          Copy-Item target\release\diskmate.exe, target\release\diskmate-helper.exe, README.md, README.zh-CN.md, LICENSE-MIT, LICENSE-APACHE $stage
           Compress-Archive -Path $stage -DestinationPath "dist\$env:NAME.zip"
           $hash = (Get-FileHash "dist\$env:NAME.zip" -Algorithm SHA256).Hash.ToLower()
           # Same format as `sha256sum`, so `sha256sum -c` can check it.
@@ -72,14 +78,81 @@ jobs:
           Get-ChildItem -Recurse dist | Select-Object FullName, Length
           Get-Content "dist\$env:NAME.zip.sha256"
 
+      # Not every windows-latest image has Inno Setup 6; install it from
+      # Chocolatey when it is missing.
+      - name: Build installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SETUP: ${{ steps.version.outputs.setup }}
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "installing Inno Setup failed" }
+          }
+          & $iscc "/DVersion=$env:VERSION" "/DBinDir=$PWD\target\release" "/O$PWD\dist" installer\diskmate.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with code $LASTEXITCODE" }
+          $hash = (Get-FileHash "dist\$env:SETUP" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD\dist\$env:SETUP.sha256", "$hash  $env:SETUP`n")
+          Get-Content "dist\$env:SETUP.sha256"
+
+      # Silent install for all users (the runner is already elevated), start,
+      # silent uninstall. The question
+      # about deleting the data folder is only asked when uninstalling
+      # interactively; a silent uninstall keeps the folder.
+      - name: Test installer
+        shell: pwsh
+        env:
+          SETUP: ${{ steps.version.outputs.setup }}
+          VERSION: ${{ steps.version.outputs.version }}
+          # The runner has no OpenGL driver; use Slint's software renderer.
+          SLINT_BACKEND: winit-software
+          DISKMATE_EXIT_AFTER_MS: "3000"
+          DISKMATE_DATA_DIR: ${{ runner.temp }}\diskmate-installed
+        run: |
+          $app = "$env:ProgramFiles\diskmate"
+          $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\diskmate.lnk"
+          $key = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1C2A9E-4D3B-4E8A-9C57-2B8D0E5A7F13}_is1"
+          $log = "$env:RUNNER_TEMP\setup.log"
+
+          $p = Start-Process "dist\$env:SETUP" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content $log; throw "setup exited with code $($p.ExitCode)" }
+          if (-not (Test-Path "$app\diskmate.exe")) { Get-Content $log; throw "diskmate.exe is not in $app" }
+          if (-not (Test-Path "$app\diskmate-helper.exe")) { throw "diskmate-helper.exe is not in $app" }
+          if (-not (Test-Path $menu)) { throw "no Start menu shortcut at $menu" }
+          $entry = Get-ItemProperty $key
+          if ($entry.DisplayVersion -ne $env:VERSION) { throw "Apps and features shows version $($entry.DisplayVersion)" }
+          "Installed: $($entry.DisplayName) $($entry.DisplayVersion) in $app"
+          Get-ChildItem $app | Format-Table Name, Length
+
+          & "$app\diskmate.exe" | Out-Default
+          if ($LASTEXITCODE -ne 0) { throw "installed diskmate exited with code $LASTEXITCODE" }
+          if (-not (Test-Path "$env:DISKMATE_DATA_DIR\config.toml")) { throw "installed diskmate wrote no config.toml" }
+          "Installed diskmate started and exited cleanly."
+
+          # The uninstaller restarts itself from a temporary folder and the
+          # first process may return early, so wait for the files to go.
+          $uninstaller = $entry.UninstallString.Trim('"')
+          Start-Process $uninstaller -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Test-Path "$app\diskmate.exe") -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path "$app\diskmate.exe") { throw "uninstall left diskmate.exe behind" }
+          if (Test-Path "$app\diskmate-helper.exe") { throw "uninstall left diskmate-helper.exe behind" }
+          if (Test-Path $menu) { throw "uninstall left the Start menu shortcut behind" }
+          if (Test-Path $key) { throw "uninstall left the Apps and features entry behind" }
+          "Uninstalled: program, shortcut and Apps and features entry are gone."
+
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.version.outputs.name }}
           if-no-files-found: error
           path: |
             dist/*.zip
             dist/*.zip.sha256
+            dist/*-setup.exe
+            dist/*-setup.exe.sha256
 
   # The only job with write access. It runs no build tools and no code from
   # the repository: it downloads the packaged files and publishes them.
@@ -91,7 +164,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.build.outputs.name }}
           path: dist
@@ -103,5 +176,8 @@ jobs:
           NAME: ${{ needs.build.outputs.name }}
         run: |
           cd dist
+          SETUP="diskmate-$TAG-setup.exe"
           sha256sum -c "$NAME.zip.sha256"
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes "$NAME.zip" "$NAME.zip.sha256"
+          sha256sum -c "$SETUP.sha256"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes \
+            "$NAME.zip" "$NAME.zip.sha256" "$SETUP" "$SETUP.sha256"

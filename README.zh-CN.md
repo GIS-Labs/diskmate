@@ -4,7 +4,7 @@
 
 diskmate 是开源的 Windows C 盘清理工具：说明每项占用是什么、能不能删，支持安全清理、迁移到其他盘和撤销。
 
-> 状态：v0.1。暂时没有安装包：可以从 Releases 下载便携版 zip，或从源码构建（见下文）。
+> 状态：v0.1。可以从 Releases 下载便携版 zip，或从源码构建（见下文）。安装包随下一个版本发布。
 
 ## v0.1 能做什么
 
@@ -22,13 +22,21 @@ v0.1 还不能做：
 
 ## 下载和使用
 
-1. 从 [Releases](https://github.com/GIS-Labs/diskmate/releases) 下载 `diskmate-<版本>-windows-x64.zip`。同名的 `.sha256` 文件是这个 zip 的 SHA256 校验值。
-2. 解压到任意位置，双击 `diskmate.exe` 即可。不需要安装；规则已编译进程序，不需要其他文件。
-3. 程序没有代码签名。第一次运行时 Windows SmartScreen 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。
+[Releases](https://github.com/GIS-Labs/diskmate/releases) 里每个版本有两种下载，每个文件旁边同名的 `.sha256` 文件是它的 SHA256 校验值。安装包从 v0.2 开始提供，v0.1 只有便携版 zip。
 
-有几项需要管理员权限，见[管理员权限](#管理员权限)。处理这几项时，右键 `diskmate.exe` 选“以管理员身份运行”，或在操作失败后点“以管理员身份重启”。
+**安装版**（`diskmate-<版本>-setup.exe`）
 
-卸载：删除解压出来的文件夹即可；如果也不想保留配置、日志和操作日志，再删除 `%LOCALAPPDATA%\diskmate`。
+1. 运行安装程序。为所有用户安装到 `C:\Program Files\diskmate`，安装时需要管理员权限（弹一次 UAC）。装到 Program Files 是因为 diskmate 的辅助程序以管理员身份运行，这里的程序只有管理员能改。安装程序会在开始菜单里加上 diskmate；勾选后也会在桌面放快捷方式。
+2. 卸载：在“设置 > 应用 > 已安装的应用”（“应用和功能”）里卸载，同样需要管理员权限。卸载时会询问是否同时删除 `%LOCALAPPDATA%\diskmate`（配置、日志和操作日志）。
+
+**便携版**（`diskmate-<版本>-windows-x64.zip`）
+
+1. 解压到任意位置，双击 `diskmate.exe` 即可。不需要安装；规则已编译进程序。`diskmate-helper.exe` 要和 `diskmate.exe` 放在一起：需要管理员权限的项由 diskmate 启动它来处理。辅助程序以管理员身份运行，请把便携版放在可信、其他程序改不了的目录；如果所在目录不需要管理员权限就能修改，diskmate 会在日志里提示。
+2. 卸载：删除解压出来的文件夹即可；如果也不想保留配置、日志和操作日志，再删除 `%LOCALAPPDATA%\diskmate`。
+
+安装程序和程序都还没有代码签名。第一次运行时 Windows SmartScreen 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。
+
+有几项需要管理员权限，见[管理员权限](#管理员权限)。处理这几项时，右键 `diskmate.exe`（或开始菜单里的 diskmate）选“以管理员身份运行”，或在操作失败后点“以管理员身份重启”。
 
 ## 环境要求
 
@@ -99,7 +107,8 @@ diskmate/
 │  ├─ journal/   操作日志和撤销
 │  └─ helper/    diskmate-helper.exe：按请求执行需要管理员权限的操作
 ├─ rules/        *.toml 规则文件（构建时打包进程序）
-├─ docs/         rules.md：规则文件格式
+├─ docs/         rules.md：规则文件格式；signing.md：代码签名计划
+├─ installer/    安装包的 Inno Setup 脚本
 └─ app/          Slint 界面和 diskmate 程序本身
 ```
 

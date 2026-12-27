@@ -35,10 +35,35 @@ fn start() -> Result<Arc<Helper>, ClientError> {
         return Ok(helper.clone());
     }
     *slot = None;
+    warn_if_folder_is_user_writable();
     tracing::info!("starting the elevated helper");
     let helper = Arc::new(Helper::start()?);
     *slot = Some(helper.clone());
     Ok(helper)
+}
+
+/// Logs a warning when programs without administrator rights could change
+/// diskmate's folder, typically a portable copy outside Program Files:
+/// another program could replace the helper before the UAC prompt. The
+/// helper is started anyway; where to keep a portable copy is the user's
+/// choice.
+fn warn_if_folder_is_user_writable() {
+    let Ok(app) = std::env::current_exe() else {
+        return;
+    };
+    let folder = app.parent().unwrap_or(&app).display().to_string();
+    match diskmate_helper::install_is_admin_only(&app) {
+        Ok(true) => {}
+        Ok(false) => tracing::warn!(
+            %folder,
+            "programs without administrator rights can change diskmate's folder, so they \
+             could replace the helper that runs as administrator; install diskmate or keep \
+             it in a folder only administrators can change"
+        ),
+        Err(error) => {
+            tracing::warn!(%folder, %error, "could not check who can change diskmate's folder")
+        }
+    }
 }
 
 /// Whether a helper is running, so admin actions run without another
