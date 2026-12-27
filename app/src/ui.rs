@@ -23,6 +23,7 @@ use crate::findings::{
     format_bytes, shown_path, split_bytes, ActionKind, Category, Finding, Group, Reclaim,
 };
 use crate::scan_job::{self, Update};
+use crate::space;
 use crate::{
     history, AppWindow, Card, CategoryChip, ExecRow, HistoryRow, LegendItem, PathRow, Segment,
 };
@@ -73,7 +74,7 @@ pub struct Options {
 }
 
 /// The drive Windows is installed on, e.g. `C:\`.
-fn system_root() -> PathBuf {
+pub(crate) fn system_root() -> PathBuf {
     let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
     PathBuf::from(format!("{}\\", drive.trim_end_matches(['\\', '/'])))
 }
@@ -84,6 +85,7 @@ fn free_space() -> Option<u64> {
 
 /// Wires up the callbacks of `window`.
 pub fn install(window: &AppWindow, options: Options) {
+    space::install(window, options.lang, options.exclude_dirs.clone());
     let default_destination = exec::default_migration_root(&system_root())
         .map(|p| shown_path(&p))
         .unwrap_or_default();
@@ -257,6 +259,21 @@ pub fn install(window: &AppWindow, options: Options) {
     let weak = window.as_weak();
     let s = state.clone();
     window.on_confirm_accepted(move || start_actions(&weak, &s));
+
+    // "Details" on the space map: the rule's details on the results page.
+    let weak = window.as_weak();
+    let s = state.clone();
+    window.on_map_rule(move |class| {
+        let Some(w) = weak.upgrade() else { return };
+        let Some(id) = space::rule_id(class) else {
+            return;
+        };
+        let mut st = lock(&s);
+        if let Some(i) = st.findings.iter().position(|f| f.rule.id == id) {
+            w.set_page(1);
+            open_drawer(&w, &mut st, i);
+        }
+    });
 
     window.on_restart_admin(restart_as_admin);
 
@@ -854,7 +871,7 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
     std::thread::spawn(move || {
         let mut last = Instant::now() - Duration::from_secs(1);
         let progress_weak = weak.clone();
-        let outcome = scan_job::run(&excludes, &cancel, |update| {
+        let mut outcome = scan_job::run(&excludes, &cancel, |update| {
             // At most 20 updates a second reach the UI thread; the last
             // measurement and the start of the analysis always do.
             let must_show = matches!(update, Update::Measuring { fraction, .. } if fraction >= 1.0)
@@ -900,7 +917,16 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
                 }
             });
         });
+        // The whole drive, when the scan read it from its MFT, for the
+        // space map; colouring it takes a moment, so it is done here.
+        let map = outcome.as_mut().and_then(|o| {
+            let drive = o.drive.take()?;
+            Some(space::Data::build(drive, &o.resolved, lang))
+        });
         let _ = weak.upgrade_in_event_loop(move |w| {
+            if let Some(map) = map {
+                space::set_data(&w, map);
+            }
             let mut st = lock(&state);
             st.busy = false;
             st.cancel = None;
@@ -932,6 +958,7 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
                         }
                     };
                     w.set_notice(notice.into());
+                    space::set_findings(&w, st.findings.iter().map(|f| f.rule.id.as_str()));
                     refresh_results(&w, &st);
                     w.set_page(1);
                 }

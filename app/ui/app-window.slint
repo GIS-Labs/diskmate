@@ -9,8 +9,9 @@ import { HomePage, CategoryChip } from "scan.slint";
 import { ResultsPage, Drawer, Card, LegendItem, PathRow } from "results.slint";
 import { ExecPage, ExecRow } from "done.slint";
 import { HistoryPage, AboutPage, ConfirmDialog, ThemeMenu, HistoryRow } from "other.slint";
+import { SpacePage, MapLabel } from "space.slint";
 
-export { Theme, Segment, CategoryChip, Card, LegendItem, PathRow, ExecRow, HistoryRow }
+export { Theme, Segment, CategoryChip, Card, LegendItem, PathRow, ExecRow, HistoryRow, MapLabel }
 
 component NavItem inherits Rectangle {
     in property <string> text;
@@ -79,7 +80,8 @@ export component AppWindow inherits Window {
     // A font with Chinese glyphs that ships with every Windows 10/11.
     default-font-family: "Microsoft YaHei UI";
 
-    // 0 home and scan, 1 results, 2 cleaning and finish, 3 about, 4 history
+    // 0 home and scan, 1 results, 2 cleaning and finish, 3 about, 4 history,
+    // 5 space map
     in-out property <int> page: 0;
     // The cleaning page to go back to from History or About.
     property <int> flow-page: 0;
@@ -137,6 +139,29 @@ export component AppWindow inherits Window {
     in property <[PathRow]> drawer-paths;
     in-out property <string> drawer-destination;
 
+    // Space map (see SpacePage)
+    in property <int> map-state;
+    in property <string> map-progress;
+    in property <string> map-current;
+    in property <string> map-message;
+    in property <string> map-summary;
+    in property <string> map-focus-size;
+    in property <[string]> map-crumbs;
+    in property <image> map-image;
+    in property <[MapLabel]> map-labels;
+    in property <bool> map-hover;
+    in property <length> map-hover-x;
+    in property <length> map-hover-y;
+    in property <length> map-hover-w;
+    in property <length> map-hover-h;
+    in property <length> map-tip-x;
+    in property <length> map-tip-y;
+    in property <string> map-tip-path;
+    in property <string> map-tip-size;
+    in property <string> map-tip-rule;
+    in property <int> map-tip-category: -1;
+    in property <string> map-tip-hint;
+
     // Confirmation
     in-out property <bool> confirm-open;
     in property <string> confirm-message;
@@ -173,6 +198,15 @@ export component AppWindow inherits Window {
     callback confirm-accepted();
     callback restart-admin();
     callback open-history();
+    callback map-read();
+    callback map-cancel();
+    callback map-up();
+    callback map-crumb(int);
+    callback map-rule(int);
+    callback map-resized(length, length, bool);
+    callback map-hovered(length, length);
+    callback map-left();
+    callback map-clicked(length, length);
     callback undo(string);
     callback open-logs();
     callback finish();
@@ -253,6 +287,12 @@ export component AppWindow inherits Window {
                         icon: Icons.broom;
                         current: root.page <= 2;
                         clicked => { root.go(0); }
+                    }
+                    NavItem {
+                        text: @tr("Space map");
+                        icon: Icons.treemap;
+                        current: root.page == 5;
+                        clicked => { root.go(5); }
                     }
                     NavItem {
                         text: @tr("History");
@@ -365,6 +405,41 @@ export component AppWindow inherits Window {
                 undo(id) => { root.undo(id); }
                 refresh => { root.open-history(); }
                 back => { root.go(0); }
+            }
+            if root.page == 5: SpacePage {
+                width: parent.width;
+                height: parent.height;
+                state: root.map-state;
+                progress: root.map-progress;
+                current: root.map-current;
+                message: root.map-message;
+                summary: root.map-summary;
+                focus-size: root.map-focus-size;
+                crumbs: root.map-crumbs;
+                map: root.map-image;
+                labels: root.map-labels;
+                busy: root.scanning || root.exec-running;
+                hover: root.map-hover;
+                hover-x: root.map-hover-x;
+                hover-y: root.map-hover-y;
+                hover-w: root.map-hover-w;
+                hover-h: root.map-hover-h;
+                tip-x: root.map-tip-x;
+                tip-y: root.map-tip-y;
+                tip-path: root.map-tip-path;
+                tip-size: root.map-tip-size;
+                tip-rule: root.map-tip-rule;
+                tip-category: root.map-tip-category;
+                tip-hint: root.map-tip-hint;
+                read => { root.map-read(); }
+                cancel => { root.map-cancel(); }
+                up => { root.map-up(); }
+                crumb(i) => { root.map-crumb(i); }
+                rule(c) => { root.map-rule(c); }
+                resized(w, h, dark) => { root.map-resized(w, h, dark); }
+                hovered(x, y) => { root.map-hovered(x, y); }
+                left => { root.map-left(); }
+                clicked(x, y) => { root.map-clicked(x, y); }
             }
             if root.page == 3: AboutPage {
                 width: parent.width;

@@ -28,6 +28,12 @@ msgstr "另有 {} 已移到回收站，可找回"
 msgid "Appearance"
 msgstr "外观"
 
+msgid "Area follows the space used. Click a block to go in; blocks covered by a cleaning rule have Details to review and clean them."
+msgstr "面积按实际占用。点击色块进入下一层；属于清理规则的色块点「详情」查看和处理"
+
+msgid "Available once the scan or the cleaning has finished."
+msgstr "扫描或清理结束后可用。"
+
 msgid "Back"
 msgstr "返回"
 
@@ -94,6 +100,9 @@ msgstr "直接删除，可重新生成"
 msgid "Deleted permanently"
 msgstr "彻底删除"
 
+msgid "Details"
+msgstr "详情"
+
 msgid "Development"
 msgstr "开发"
 
@@ -105,6 +114,9 @@ msgstr "本次已处理；想重新统计请点「重新扫描」"
 
 msgid "Each item says what it is and whether it can go. Caches are deleted directly; your own files go to the Recycle Bin first."
 msgstr "每一项都说明是什么、能不能删。缓存直接清掉，个人文件先进回收站。"
+
+msgid "Every folder becomes a block sized by the space it takes, coloured by the cleaning rule that covers it. Only reads, changes nothing."
+msgstr "每个文件夹是一个色块，面积按占用的空间，颜色按覆盖它的清理规则。只读取，不改动任何文件。"
 
 msgid "Explained only, not cleaned automatically"
 msgstr "只作说明，不自动处理"
@@ -202,6 +214,9 @@ msgstr "需要确认"
 msgid "Needs your decision"
 msgstr "需要确认"
 
+msgid "Not covered by a rule"
+msgstr "未归类"
+
 msgid "Not moved to the Recycle Bin: the space is freed at once; this cannot be undone."
 msgstr "不进回收站，空间立即释放；不能撤销。"
 
@@ -238,6 +253,12 @@ msgstr "受保护"
 msgid "Ran a command"
 msgstr "运行命令"
 
+msgid "Read again"
+msgstr "重新读取"
+
+msgid "Read all of C:"
+msgstr "读取整个 C 盘"
+
 msgid "Read the details first, then tick"
 msgstr "先看说明，点开详情后再勾选"
 
@@ -271,8 +292,14 @@ msgstr "已扫描 {}%"
 msgid "See what is filling up your C: drive"
 msgstr "看看 C 盘被什么占满了"
 
+msgid "See where the space on C: goes"
+msgstr "看看 C 盘的空间都用在了哪里"
+
 msgid "Selected to free"
 msgstr "已选可释放"
+
+msgid "Space map"
+msgstr "空间分布"
 
 msgid "Start"
 msgstr "开始"
@@ -301,6 +328,9 @@ msgstr "勾选的文件可以在回收站或「操作记录」里恢复。"
 msgid "To the Recycle Bin, can be restored"
 msgstr "进回收站，可找回"
 
+msgid "Try again"
+msgstr "重试"
+
 msgid "Undo"
 msgstr "撤销"
 
@@ -321,6 +351,9 @@ msgstr "微信、企业微信、QQ 的文件"
 
 msgid "What {} can free is only known afterwards; not counted"
 msgstr "{} 的可回收量执行后才知道，不计入"
+
+msgid "With administrator rights this takes seconds; otherwise every folder is read in turn, which can take a few minutes."
+msgstr "有管理员权限时几秒就能读完；否则要逐个文件夹读取，可能需要几分钟。"
 
 msgid "Your own data; move it to another drive, a link keeps the old path working"
 msgstr "你自己的数据，迁到其他盘，原路径留链接还能用"
