@@ -65,8 +65,9 @@ mod platform {
 
     use windows_sys::Win32::Foundation::{GetLastError, HANDLE, NO_ERROR};
     use windows_sys::Win32::Storage::FileSystem::{
-        GetCompressedFileSizeW, GetDiskFreeSpaceW, GetFileInformationByHandle, GetVolumePathNameW,
-        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FileCompressionInfo, GetCompressedFileSizeW, GetDiskFreeSpaceW, GetFileInformationByHandle,
+        GetFileInformationByHandleEx, GetVolumePathNameW, BY_HANDLE_FILE_INFORMATION,
+        FILE_COMPRESSION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         INVALID_FILE_SIZE,
     };
 
@@ -102,8 +103,8 @@ mod platform {
     }
 
     pub(super) fn file_info(sizer: &Sizer, path: &Path) -> io::Result<FileInfo> {
-        let (attributes, logical, links, id) = match by_handle(path) {
-            Ok(info) => (
+        let (attributes, logical, links, id, queried) = match by_handle(path) {
+            Ok((info, queried)) => (
                 info.dwFileAttributes,
                 (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow),
                 info.nNumberOfLinks.max(1),
@@ -111,19 +112,24 @@ mod platform {
                     volume: u64::from(info.dwVolumeSerialNumber),
                     index: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
                 }),
+                queried,
             ),
             // Files that cannot be opened even for their attributes, such
             // as pagefile.sys: the standard library falls back to the
             // directory entry.
             Err(_) => {
                 let metadata = std::fs::symlink_metadata(path)?;
-                (metadata.file_attributes(), metadata.len(), 1, None)
+                (metadata.file_attributes(), metadata.len(), 1, None, None)
             }
         };
-        let stored = if attributes & NOT_FULLY_ALLOCATED != 0 {
-            compressed_size(path).unwrap_or(logical)
-        } else {
-            logical
+        // Files Windows compressed (`compact /exe`, CompactOS) look like
+        // ordinary files from outside; only the stored size shows it.
+        let stored = match queried {
+            Some(stored) => stored.min(logical),
+            None if attributes & NOT_FULLY_ALLOCATED != 0 => {
+                compressed_size(path).unwrap_or(logical)
+            }
+            None => logical,
         };
         Ok(FileInfo {
             logical,
@@ -134,8 +140,10 @@ mod platform {
     }
 
     /// Opens the file itself (not a link's target) without asking for any
-    /// access and reads its attributes, size, link count and file index.
-    fn by_handle(path: &Path) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
+    /// access and reads its attributes, size, link count and file index,
+    /// and the bytes it stores (as `GetCompressedFileSize` reports them:
+    /// less than the length for compressed and sparse files) if available.
+    fn by_handle(path: &Path) -> io::Result<(BY_HANDLE_FILE_INFORMATION, Option<u64>)> {
         let file = OpenOptions::new()
             .access_mode(0)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
@@ -148,7 +156,20 @@ mod platform {
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(info)
+        let mut compression = FILE_COMPRESSION_INFO::default();
+        // SAFETY: as above; the buffer is a live local of the size passed.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle() as HANDLE,
+                FileCompressionInfo,
+                (&mut compression as *mut FILE_COMPRESSION_INFO).cast(),
+                std::mem::size_of::<FILE_COMPRESSION_INFO>() as u32,
+            )
+        };
+        let stored = (ok != 0)
+            .then(|| u64::try_from(compression.CompressedFileSize).ok())
+            .flatten();
+        Ok((info, stored))
     }
 
     /// Bytes actually stored for a compressed, sparse or placeholder file.

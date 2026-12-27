@@ -324,3 +324,27 @@ fn unreadable_directory_is_skipped() {
     let all = output.tree.node(output.tree.root()).total;
     assert_eq!((all.files, all.logical), (1, 10));
 }
+
+/// Files compressed by `compact /exe` look like ordinary files from outside;
+/// only their stored size shows the compression.
+#[cfg(windows)]
+#[test]
+fn files_windows_compressed_count_with_their_stored_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("text.txt");
+    fs::write(&file, "diskmate compression test line\n".repeat(100_000)).unwrap();
+    let status = std::process::Command::new("compact.exe")
+        .args(["/c", "/exe:xpress4k"])
+        .arg(&file)
+        .stdout(std::process::Stdio::null())
+        .status();
+    if !status.is_ok_and(|s| s.success()) {
+        eprintln!("compact /exe is not available here; skipping");
+        return;
+    }
+
+    let output = scan(&ScanOptions::new(dir.path()), &CancelToken::new(), |_| {}).unwrap();
+    let all = output.tree.node(output.tree.root()).total;
+    assert_eq!(all.logical, 3_100_000);
+    assert!(all.allocated < all.logical / 4, "{all:?}");
+}

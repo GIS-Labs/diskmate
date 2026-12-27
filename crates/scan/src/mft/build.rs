@@ -228,9 +228,11 @@ impl Records {
 /// length, rounded up to whole clusters.
 fn usage(entry: &Entry, cluster_size: u64) -> Usage {
     let data = entry.data.unwrap_or_default();
-    let stored = if entry.attributes & NOT_FULLY_ALLOCATED != 0 {
+    let stored = if let Some(wof) = entry.wof {
         // Files Windows compressed keep their data in another stream.
-        entry.wof.map_or(data.stored, |wof| wof.stored)
+        wof.stored.min(data.size)
+    } else if entry.attributes & NOT_FULLY_ALLOCATED != 0 {
+        data.stored
     } else {
         data.size
     };
@@ -400,7 +402,8 @@ mod tests {
         assert_eq!(usage(&sparse, CLUSTER).allocated, 8192);
 
         let compacted = Entry {
-            attributes: 0x200 | 0x400,
+            // From outside such files look like ordinary files.
+            attributes: 0x20,
             data: Some(Stream {
                 size: 50_000,
                 stored: 0,

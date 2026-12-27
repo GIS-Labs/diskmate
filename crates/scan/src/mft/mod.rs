@@ -5,8 +5,9 @@
 //! walk ([`crate::scan`]) builds, with the same rules:
 //!
 //! - Logical size is the length of the unnamed data stream; on-disk size is
-//!   the length, or for compressed, sparse and cloud placeholder files the
-//!   bytes actually stored, rounded up to whole clusters.
+//!   the length, or for compressed, sparse and cloud placeholder files and
+//!   files Windows compressed (`compact /exe`, CompactOS) the bytes
+//!   actually stored, rounded up to whole clusters.
 //! - Symbolic links, junctions and mount points are neither followed nor
 //!   sized.
 //! - A file with several hard links counts once, in the deepest directory
@@ -14,10 +15,9 @@
 //! - NTFS metadata files (`$MFT`, `$LogFile`, `$Extend\...`), which no
 //!   directory listing shows, are left out.
 //!
-//! Differences that remain: the MFT also shows what the walk cannot read
-//! (for example `System Volume Information`, which only SYSTEM may list),
-//! and files Windows compressed (`compact /exe`) count with their
-//! compressed size.
+//! The difference that remains: the MFT also shows what the walk cannot
+//! read (for example `System Volume Information`, which only SYSTEM may
+//! list).
 //!
 //! Reading the MFT needs administrator rights (the volume is opened
 //! directly) and only works for NTFS volumes, scanned from their root. The
