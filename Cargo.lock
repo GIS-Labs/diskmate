@@ -1059,6 +1059,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "diskmate-software"
+version = "0.2.0-preview.1"
+dependencies = [
+ "diskmate-actions",
+ "diskmate-rules",
+ "diskmate-scan",
+ "tempfile",
+ "thiserror 2.0.24",
+ "windows-sys 0.61.2",
+ "winreg",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

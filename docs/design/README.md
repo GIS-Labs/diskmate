@@ -283,7 +283,7 @@ GT-171 的设计稿，2026-12-27 选定方案 C。GT-172 照这份说明和 `dis
 - `sizes-1080p100.jpg`、`sizes-1080p150.jpg`、`sizes-2560.jpg`：三种分辨率和缩放下的 5 个页面。
 - `extras.jpg`：外观菜单、关于页、960 宽单栏。
 
-截图用示例数据生成：`DISKMATE_PREVIEW=home|scanning|results|drawer|done|menu|about` 填入本稿的示例数字，`DISKMATE_SNAPSHOT=<文件.png>` 配合 `DISKMATE_EXIT_AFTER_MS` 在关闭前保存窗口画面，`DISKMATE_WINDOW_SIZE=1280x800`、`DISKMATE_THEME=dark|light`、`SLINT_SCALE_FACTOR=1.5` 控制尺寸、深浅和缩放。`DISKMATE_PREVIEW=scan` 启动后直接开始真实扫描，`DISKMATE_FPS=1` 每秒记录一次帧数。
+截图用示例数据生成：`DISKMATE_PREVIEW=home|scanning|results|drawer|done|after|menu|about` 填入本稿的示例数字（`after` 是清理完点「完成」回到的结果页），`DISKMATE_SNAPSHOT=<文件.png>` 配合 `DISKMATE_EXIT_AFTER_MS` 在关闭前保存窗口画面，`DISKMATE_WINDOW_SIZE=1280x800`、`DISKMATE_THEME=dark|light`、`SLINT_SCALE_FACTOR=1.5` 控制尺寸、深浅和缩放。`DISKMATE_PREVIEW=scan` 启动后直接开始真实扫描，`DISKMATE_FPS=1` 每秒记录一次帧数。
 
 和本稿不同的地方：
 

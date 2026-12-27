@@ -70,6 +70,9 @@ msgstr "清理"
 msgid "Clean selected {}"
 msgstr "清理已选 {}"
 
+msgid "Cleaned"
+msgstr "已清理"
+
 msgid "Cleaning"
 msgstr "正在清理"
 
@@ -105,6 +108,9 @@ msgstr "开发"
 
 msgid "Done"
 msgstr "完成"
+
+msgid "Done in this session; scan again to measure everything afresh"
+msgstr "本次已处理；想重新统计请点「重新扫描」"
 
 msgid "Each item says what it is and whether it can go. Caches are deleted directly; your own files go to the Recycle Bin first."
 msgstr "每一项都说明是什么、能不能删。缓存直接清掉，个人文件先进回收站。"
@@ -178,6 +184,9 @@ msgstr "迁移"
 msgid "Move to"
 msgstr "迁移到"
 
+msgid "Moved"
+msgstr "已迁移"
+
 msgid "Moved to another drive, a link stays"
 msgstr "迁移到其他盘，留链接"
 
@@ -225,6 +234,9 @@ msgstr "只读取，不改动任何文件；System32、Program Files 永远不�
 
 msgid "Open log folder"
 msgstr "打开日志文件夹"
+
+msgid "Partly cleaned"
+msgstr "部分完成"
 
 msgid "Paths ({})"
 msgstr "路径（{}）"
@@ -352,6 +364,9 @@ msgstr "可释放"
 msgid "can be moved"
 msgstr "可迁移"
 
+msgid "cleaned"
+msgstr "已清理"
+
 msgid "diskmate is built with Slint, a toolkit for native user interfaces."
 msgstr "diskmate 的界面使用 Slint 构建。"
 
@@ -363,6 +378,9 @@ msgstr "在回收站"
 
 msgid "move {}"
 msgstr "迁移 {}"
+
+msgid "moved"
+msgstr "已迁移"
 
 msgid "npm, pip, Gradle, Maven and NuGet caches, node_modules, Docker and WSL disks"
 msgstr "npm、pip、Gradle、Maven、NuGet 缓存，node_modules，Docker 和 WSL 虚拟磁盘"

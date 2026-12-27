@@ -383,6 +383,23 @@ fn look_up(trees: &HashMap<char, Drive>, path: &Path) -> Option<Usage> {
     })
 }
 
+/// On-disk size of a path after an action ran on it: 0 when it is gone,
+/// `None` when it cannot be measured.
+pub fn size_now(path: &Path, exclude_dirs: &[PathBuf]) -> Option<u64> {
+    match std::fs::symlink_metadata(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Some(0),
+        Err(_) => return None,
+        Ok(_) => {}
+    }
+    match measure_one(path, exclude_dirs, &CancelToken::new(), |_| {}) {
+        Ok(usage) => Some(usage.allocated),
+        Err(err) => {
+            tracing::debug!(path = %path.display(), %err, "cannot measure again");
+            None
+        }
+    }
+}
+
 /// Size of a file or a directory tree.
 fn measure_one(
     path: &Path,
@@ -448,6 +465,16 @@ mod tests {
         assert!(inside(r"c:\a\b", r"c:\a"));
         assert!(inside(r"c:\a", r"c:\a"));
         assert!(!inside(r"c:\ab", r"c:\a"));
+    }
+
+    #[test]
+    fn sizes_after_an_action_count_what_is_gone_as_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("d")).unwrap();
+        std::fs::write(dir.path().join("f"), vec![0u8; 100]).unwrap();
+        assert_eq!(size_now(&dir.path().join("gone"), &[]), Some(0));
+        assert_eq!(size_now(&dir.path().join("f"), &[]), Some(100));
+        assert!(size_now(&dir.path().join("d"), &[]).is_some());
     }
 
     #[test]
