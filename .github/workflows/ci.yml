@@ -60,27 +60,3 @@ jobs:
           if (-not $logs) { throw "no log file was written" }
           Get-Content "$dir\config.toml"
           Get-Content $logs[0].FullName
-
-      - name: Screenshots (temporary, GT-190)
-        shell: pwsh
-        env:
-          SLINT_BACKEND: winit-software
-          DISKMATE_EXIT_AFTER_MS: "4000"
-          DISKMATE_DATA_DIR: ${{ runner.temp }}\diskmate
-          DISKMATE_WINDOW_SIZE: 1280x800
-        run: |
-          New-Item -ItemType Directory -Force shots | Out-Null
-          foreach ($theme in "dark", "light") {
-            foreach ($page in "results", "done", "after") {
-              $env:DISKMATE_THEME = $theme
-              $env:DISKMATE_PREVIEW = $page
-              $env:DISKMATE_SNAPSHOT = "$PWD\shots\$page-$theme.png"
-              cargo run --locked -p diskmate
-            }
-          }
-          Get-ChildItem shots
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: gt-190-screenshots
-          path: shots
