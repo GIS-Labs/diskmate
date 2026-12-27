@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{AppWindow, Card, CategoryChip, ExecRow, LegendItem, PathRow, Segment, Theme};
 
@@ -82,6 +82,8 @@ pub fn apply(window: &AppWindow) {
             drawer(window);
         }
         "done" => done(window),
+        // The results page after "Done" on the finish page.
+        "after" => after(window),
         "menu" => {
             results(window);
             window.set_menu_open(true);
@@ -284,6 +286,8 @@ fn results(w: &AppWindow) {
                 size_kind,
                 used: s(used),
                 bar: (gb / 17.3f32).sqrt(),
+                state: 0,
+                note: s(""),
             });
         }
     }
@@ -406,4 +410,87 @@ fn done(w: &AppWindow) {
     w.set_exec_free_after(s("317.3 GB"));
     w.set_exec_free_change(s("+6.3 GB"));
     w.set_exec_running(false);
+}
+
+/// The results page once the cleaning of the finish page above is done:
+/// what was cleaned moved to the last group, Edge cache kept with what
+/// is left, the rest as it was.
+fn after(w: &AppWindow) {
+    results(w);
+    let cards = w.get_cards();
+    // Each row with its group, read from the headings before they move.
+    let mut group = -1;
+    let rows: Vec<(Card, i32)> = (0..cards.row_count())
+        .filter_map(|i| cards.row_data(i))
+        .map(|card| {
+            if card.header >= 0 {
+                group = card.header;
+            }
+            (card, group)
+        })
+        .collect();
+    let (done, left): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .partition(|(card, _)| card.checked && card.name.as_str() != "Edge 缓存");
+    let mut cards = Vec::new();
+    let mut previous = -1;
+    for (mut card, group) in left {
+        if card.name.as_str() == "Edge 缓存" {
+            card.checked = false;
+            card.state = 2;
+            card.note = s("已直接删除，释放 1.0 GB。3 个文件正在使用，已跳过。");
+            card.size = s("96 MB");
+            card.bar = (0.09f32 / 17.3).sqrt();
+        }
+        card.header = if group != previous { group } else { -1 };
+        previous = group;
+        cards.push(card);
+    }
+    for (i, (mut card, _)) in done.into_iter().enumerate() {
+        card.header = if i == 0 { 3 } else { -1 };
+        card.checkable = false;
+        card.checked = false;
+        card.confirmed = false;
+        card.state = 1;
+        card.size_kind = 6;
+        card.bar = 0.0;
+        card.note = s(if card.how == 2 {
+            "已移到回收站 6.1 GB。"
+        } else {
+            "已直接删除。"
+        });
+        cards.push(card);
+    }
+    for (i, card) in cards.iter_mut().enumerate() {
+        card.id = i as i32;
+    }
+    w.set_cards(model(cards));
+    w.set_chosen_number(s("0"));
+    w.set_chosen_unit(s("B"));
+    w.set_chosen(s("0 B"));
+    w.set_chosen_count(0);
+    w.set_chosen_direct(s("0 B"));
+    w.set_chosen_recycled(s("0 B"));
+    w.set_runnable(false);
+    w.set_result_segments(model(
+        (0..5)
+            .map(|category| Segment {
+                start: 0.0,
+                length: 0.0,
+                category,
+            })
+            .collect(),
+    ));
+    let legend = |category, value: &str, migrate| LegendItem {
+        category,
+        value: s(value),
+        migrate,
+    };
+    w.set_legend(model(vec![
+        legend(0, "0 B", false),
+        legend(1, "0 B", false),
+        legend(2, "0 B", false),
+        legend(3, "0 B", false),
+        legend(4, "9.6 GB", true),
+    ]));
 }
