@@ -1,0 +1,21 @@
+[package]
+name = "diskmate-growth"
+description = "Growth tracking: a size summary of each scanned drive, kept between scans and compared."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+diskmate-scan.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

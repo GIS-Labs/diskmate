@@ -14,6 +14,7 @@ use diskmate_rules::{Action, Deletion, Lang, Resolved};
 use diskmate_scan::CancelToken;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
+use diskmate_growth::SnapshotStore;
 use diskmate_journal::Journal;
 use diskmate_rules::SystemEnvironment;
 
@@ -36,6 +37,8 @@ struct State {
     exclude_dirs: Vec<PathBuf>,
     logs_dir: PathBuf,
     journal_dir: PathBuf,
+    /// Where each scan leaves a snapshot of the drive for growth tracking.
+    snapshots: SnapshotStore,
     /// Rule names by id, for the history page.
     rule_names: HashMap<String, String>,
     findings: Vec<Finding>,
@@ -70,6 +73,7 @@ pub struct Options {
     pub exclude_dirs: Vec<PathBuf>,
     pub logs_dir: PathBuf,
     pub journal_dir: PathBuf,
+    pub snapshots: SnapshotStore,
 }
 
 /// The drive Windows is installed on, e.g. `C:\`.
@@ -92,6 +96,7 @@ pub fn install(window: &AppWindow, options: Options) {
         exclude_dirs: options.exclude_dirs,
         logs_dir: options.logs_dir,
         journal_dir: options.journal_dir,
+        snapshots: options.snapshots,
         rule_names: scan_job::bundled_rules()
             .0
             .rules()
@@ -782,6 +787,7 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
     let cancel = CancelToken::new();
     st.cancel = Some(cancel.clone());
     let excludes = st.exclude_dirs.clone();
+    let snapshots = st.snapshots.clone();
     let lang = st.lang;
     drop(st);
 
@@ -805,7 +811,7 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
     std::thread::spawn(move || {
         let mut last = Instant::now() - Duration::from_secs(1);
         let progress_weak = weak.clone();
-        let outcome = scan_job::run(&excludes, &cancel, |update| {
+        let outcome = scan_job::run(&excludes, Some(&snapshots), &cancel, |update| {
             // At most 20 updates a second reach the UI thread; the last
             // measurement and the start of the analysis always do.
             let must_show = matches!(update, Update::Measuring { fraction, .. } if fraction >= 1.0)

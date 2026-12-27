@@ -17,6 +17,7 @@ mod window;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use diskmate_growth::SnapshotStore;
 use diskmate_rules::Lang;
 
 slint::include_modules!();
@@ -36,6 +37,7 @@ fn main() -> Result<()> {
         language = ?config.language,
         theme = ?config.theme,
         exclude_dirs = config.exclude_dirs.len(),
+        snapshot_keep = config.snapshot_keep,
         "loaded config"
     );
 
@@ -58,6 +60,7 @@ fn main() -> Result<()> {
             exclude_dirs: config.exclude_dirs.clone(),
             logs_dir: paths::logs_dir()?,
             journal_dir: paths::journal_dir()?,
+            snapshots: SnapshotStore::new(paths::snapshots_dir()?, config.snapshot_keep),
         },
     );
     window::install(&window, config.clone(), config_path);

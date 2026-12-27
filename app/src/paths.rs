@@ -32,3 +32,8 @@ pub fn config_file() -> Result<PathBuf> {
 pub fn journal_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("journal"))
 }
+
+/// Directory of the growth-tracking snapshots: `<data dir>/snapshots`.
+pub fn snapshots_dir() -> Result<PathBuf> {
+    Ok(data_dir()?.join("snapshots"))
+}

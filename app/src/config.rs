@@ -52,7 +52,7 @@ impl Theme {
 }
 
 /// Contents of `config.toml`. Missing fields fall back to their defaults.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Interface language.
@@ -61,6 +61,19 @@ pub struct Config {
     pub theme: Theme,
     /// Directories the scanner should skip.
     pub exclude_dirs: Vec<PathBuf>,
+    /// How many growth-tracking snapshots to keep per drive (at least 1).
+    pub snapshot_keep: usize,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            language: Language::default(),
+            theme: Theme::default(),
+            exclude_dirs: Vec::new(),
+            snapshot_keep: diskmate_growth::DEFAULT_KEEP,
+        }
+    }
 }
 
 impl Config {
@@ -133,6 +146,7 @@ mod tests {
             language = "zh"
             theme = "dark"
             exclude_dirs = ['D:\data', 'C:\Projects']
+            snapshot_keep = 30
         "#;
         let config = Config::from_toml(text).unwrap();
         assert_eq!(config.language, Language::Zh);
@@ -141,6 +155,14 @@ mod tests {
             config.exclude_dirs,
             vec![PathBuf::from(r"D:\data"), PathBuf::from(r"C:\Projects")]
         );
+        assert_eq!(config.snapshot_keep, 30);
+    }
+
+    #[test]
+    fn keeps_ten_snapshots_by_default() {
+        // Also for config files written before the setting existed.
+        let config = Config::from_toml(r#"language = "en""#).unwrap();
+        assert_eq!(config.snapshot_keep, 10);
     }
 
     #[test]
@@ -169,6 +191,7 @@ mod tests {
             language: Language::En,
             theme: Theme::Light,
             exclude_dirs: vec![PathBuf::from(r"C:\Temp\keep")],
+            snapshot_keep: 3,
         };
         let text = config.to_toml().unwrap();
         assert_eq!(Config::from_toml(&text).unwrap(), config);
