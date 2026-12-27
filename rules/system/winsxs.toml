@@ -2,7 +2,9 @@
 id = "winsxs"
 group = "system"
 risk = "confirm"
-action = { type = "command", run = "Dism.exe /Online /Cleanup-Image /StartComponentCleanup", timeout_secs = 3600 }
+# Full path, expanded by cmd.exe: never pick up a Dism.exe from the current
+# directory or PATH.
+action = { type = "command", run = '%SystemRoot%\System32\Dism.exe /Online /Cleanup-Image /StartComponentCleanup', timeout_secs = 3600 }
 paths = ["%WINDIR%/WinSxS"]
 estimate = "component-store"
 

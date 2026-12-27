@@ -6,13 +6,28 @@
 //! /AnalyzeComponentStore` reports the superseded components and whether a
 //! cleanup is recommended. It needs administrator rights.
 
+use std::path::PathBuf;
+use std::process::Command;
 use std::time::Duration;
 
-use diskmate_actions::{run_command, ActionError, CommandStatus};
+use diskmate_actions::{run_program, ActionError, CommandStatus};
 
-/// The analysis command. `/English` keeps the output parseable on every
+/// Arguments of the analysis. `/English` keeps the output parseable on every
 /// Windows display language.
-const ANALYZE: &str = "Dism.exe /Online /English /Cleanup-Image /AnalyzeComponentStore";
+const ANALYZE: [&str; 4] = [
+    "/Online",
+    "/English",
+    "/Cleanup-Image",
+    "/AnalyzeComponentStore",
+];
+
+/// Full path of DISM in the Windows system directory. The analysis runs as
+/// administrator on every scan without asking, so DISM is never looked up in
+/// the current directory or on `PATH`, where another program could pose as
+/// it (a portable diskmate typically runs from Downloads).
+fn dism_path() -> Option<PathBuf> {
+    diskmate_actions::system_dir().map(|dir| dir.join("Dism.exe"))
+}
 
 /// The analysis usually takes well under a minute; give up after this.
 const TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -58,7 +73,13 @@ pub fn analyze() -> Result<Analysis, Unavailable> {
     if !diskmate_actions::is_elevated() {
         return Err(Unavailable::NeedsAdmin);
     }
-    let output = match run_command(ANALYZE, TIMEOUT) {
+    let Some(dism) = dism_path() else {
+        tracing::warn!("cannot find the Windows system directory");
+        return Err(Unavailable::Failed);
+    };
+    let mut command = Command::new(&dism);
+    command.args(ANALYZE);
+    let output = match run_program(command, TIMEOUT) {
         Ok(output) => output,
         Err(ActionError::NeedsAdmin) => return Err(Unavailable::NeedsAdmin),
         Err(err) => {
@@ -176,6 +197,28 @@ Component Store Cleanup Recommended : Yes
 
 The operation completed successfully.
 ";
+
+    #[cfg(windows)]
+    #[test]
+    fn dism_is_started_from_the_system_directory() {
+        let dism = dism_path().unwrap();
+        assert!(dism.is_absolute(), "{}", dism.display());
+        let dir = dism.parent().unwrap();
+        assert!(
+            dir.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("System32")),
+            "{}",
+            dism.display()
+        );
+        let windir = std::env::var_os("SystemRoot").unwrap();
+        assert!(
+            dir.to_string_lossy()
+                .to_lowercase()
+                .starts_with(&windir.to_string_lossy().to_lowercase()),
+            "{}",
+            dism.display()
+        );
+    }
 
     #[test]
     fn reads_the_analysis() {

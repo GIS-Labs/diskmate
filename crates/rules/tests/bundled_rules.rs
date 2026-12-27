@@ -75,6 +75,12 @@ fn winsxs_is_estimated_by_dism() {
     let report = load_dir(&rules_dir());
     let winsxs = report.rules.get("winsxs").unwrap();
     assert_eq!(winsxs.estimate, Estimate::ComponentStore);
+    // DISM runs as administrator: by full path, never looked up in the
+    // current directory or on PATH.
+    let Action::Command { run, .. } = &winsxs.action else {
+        panic!("winsxs runs a command");
+    };
+    assert!(run.starts_with(r"%SystemRoot%\System32\Dism.exe "), "{run}");
 }
 
 #[test]
