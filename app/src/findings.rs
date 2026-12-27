@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use diskmate_rules::{Action, Estimate, Lang, Risk, Rule, RuleMatch};
+use diskmate_rules::{Action, Deletion, Estimate, Lang, Risk, Rule, RuleMatch};
 
 use crate::component_store::{Analysis, Unavailable};
 
@@ -144,6 +144,23 @@ pub struct Finding {
 }
 
 impl Finding {
+    /// How the action deletes, for rules whose action is `delete`; `None`
+    /// for every other action.
+    pub fn deletion(&self) -> Option<Deletion> {
+        (self.rule.action == Action::Delete).then_some(self.rule.deletion)
+    }
+
+    /// [`Finding::deletion`] as the UI's index: 0 no deletion, 1 deleted
+    /// directly (regenerated when needed), 2 moved to the recycle bin
+    /// (can be restored).
+    pub fn deletion_index(&self) -> i32 {
+        match self.deletion() {
+            None => 0,
+            Some(Deletion::Permanent) => 1,
+            Some(Deletion::Recycle) => 2,
+        }
+    }
+
     /// Paths the action will touch, given the current ticks.
     pub fn chosen_paths(&self) -> Vec<PathBuf> {
         self.paths
@@ -440,6 +457,34 @@ en = "explain"
 
         assert_eq!(findings[1].group, Group::Migrate);
         assert!(!findings[1].selected);
+    }
+
+    #[test]
+    fn deletion_is_known_for_delete_rules_only() {
+        let finding = |action: &str| {
+            let rule = rule("r", "system", "safe", action, &[Path::new("C:/x")]);
+            Finding {
+                kind: ActionKind::of(&rule.action),
+                rule,
+                group: Group::Safe,
+                paths: vec![],
+                total: 0,
+                reclaim: Reclaim::Measured,
+                actionable: true,
+                selected: true,
+            }
+        };
+        let recycle = finding(DELETE);
+        assert_eq!(recycle.deletion(), Some(Deletion::Recycle));
+        assert_eq!(recycle.deletion_index(), 2);
+
+        let permanent = finding("action = { type = \"delete\" }\ndelete = \"permanent\"");
+        assert_eq!(permanent.deletion(), Some(Deletion::Permanent));
+        assert_eq!(permanent.deletion_index(), 1);
+
+        let command = finding(r#"action = { type = "command", run = "x" }"#);
+        assert_eq!(command.deletion(), None);
+        assert_eq!(command.deletion_index(), 0);
     }
 
     #[test]

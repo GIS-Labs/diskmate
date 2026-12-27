@@ -80,8 +80,8 @@ msgstr "C 盘剩余空间：{}"
 msgid "Free space on C:"
 msgstr "C 盘剩余空间"
 
-msgid "Freed by the actions"
-msgstr "本次处理的空间"
+msgid "Freed (deleted directly)"
+msgstr "已释放（直接删除）"
 
 msgid "History and undo"
 msgstr "查看记录和撤销"
@@ -155,8 +155,8 @@ msgstr "等待"
 msgid "Your own data. Move it to another drive; a link keeps the old path working."
 msgstr "你自己的数据。建议迁移到其他盘，原路径通过目录链接继续可用。"
 
-msgid "diskmate explains each item, tells you whether it is safe to remove, and moves deleted files to the Recycle Bin."
-msgstr "diskmate 会说明每一项是什么、能不能删，删除的文件会先移到回收站。"
+msgid "diskmate explains each item and tells you whether it is safe to remove. Caches that are regenerated are deleted directly; your own files go to the Recycle Bin."
+msgstr "diskmate 会说明每一项是什么、能不能删。会自动重新生成的缓存直接删除，你自己的文件移到回收站。"
 
 msgid "diskmate is built with Slint, a toolkit for native user interfaces."
 msgstr "diskmate 的界面使用 Slint 构建。"
@@ -164,8 +164,8 @@ msgstr "diskmate 的界面使用 Slint 构建。"
 msgid "History"
 msgstr "操作记录"
 
-msgid "Items moved to the Recycle Bin and migrated folders can be undone. Commands and compacted disks cannot."
-msgstr "移到回收站的项目和迁移过的文件夹可以撤销；运行的命令和压缩虚拟磁盘不能撤销。"
+msgid "Items moved to the Recycle Bin and migrated folders can be undone. Items deleted directly, commands and compacted disks cannot."
+msgstr "移到回收站的项目和迁移过的文件夹可以撤销；直接删除的项目、运行的命令和压缩虚拟磁盘不能撤销。"
 
 msgid "Nothing has been done yet."
 msgstr "还没有任何操作。"
@@ -196,3 +196,12 @@ msgstr "撤销"
 
 msgid "Refresh"
 msgstr "刷新"
+
+msgid "Action: delete the ticked items directly; they are regenerated when needed (not moved to the Recycle Bin, cannot be undone)."
+msgstr "动作：直接删除勾选的项目，需要时会自动重新生成（不进回收站，不能撤销）。"
+
+msgid "{} files in use were skipped; close the programs using them and clean again."
+msgstr "{} 个正在使用的文件已跳过，关闭占用它们的程序后可以再清理一次。"
+
+msgid "{} to the Recycle Bin"
+msgstr "{} 进回收站"

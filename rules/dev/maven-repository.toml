@@ -3,6 +3,7 @@ id = "maven-repository"
 group = "dev"
 risk = "confirm"
 action = { type = "delete" }
+delete = "permanent"
 paths = ["%USERPROFILE%/.m2/repository"]
 detect = { path = "%USERPROFILE%/.m2/repository" }
 
@@ -11,5 +12,5 @@ zh = "Maven 本地仓库"
 en = "Maven local repository"
 
 [rule.explain]
-zh = "Maven 下载的依赖包。删除后下次构建会重新下载。注意：用 mvn install 装进本地、远程仓库里没有的包也在这里，删了要重新构建安装。默认移到回收站，可以还原。"
-en = "Dependencies downloaded by Maven. The next build downloads them again. Note that artifacts you installed locally with mvn install, which no remote repository has, live here too and must be rebuilt. They go to the Recycle Bin by default and can be restored."
+zh = "Maven 下载的依赖包。删除后下次构建会重新下载。注意：用 mvn install 装进本地、远程仓库里没有的包也在这里，删了要重新构建安装。直接删除，不进回收站，空间立即释放，不能撤销。"
+en = "Dependencies downloaded by Maven. The next build downloads them again. Note that artifacts you installed locally with mvn install, which no remote repository has, live here too and must be rebuilt. They are deleted directly, not moved to the Recycle Bin, so the space is freed at once; this cannot be undone."

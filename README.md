@@ -17,15 +17,16 @@ remove, and it can clean up safely, move data to another drive, and undo.
   another drive" and "Needs your decision".
 - **Explain**: every item says what it is, what happens if it is removed, and
   whether it can be recovered, in Chinese or English.
-- **Clean up**: deletes files (to the Recycle Bin), runs Windows' own cleanup
+- **Clean up**: deletes files (caches that are regenerated directly, your
+  own files to the Recycle Bin), runs Windows' own cleanup
   commands (DISM, `powercfg`, …), and compacts the virtual disks of WSL and
   Docker Desktop.
 - **Migrate**: moves a folder (for example WeChat or QQ files) to another
   drive and leaves a directory link in the old place, so programs keep
   working. It refuses to start while the program that uses the folder (such
   as WeChat) is still running.
-- **Undo**: every action is recorded in a journal. Deletions and migrations
-  can be undone on the History page ("History and undo").
+- **Undo**: every action is recorded in a journal. Deletions to the Recycle
+  Bin and migrations can be undone on the History page ("History and undo").
 
 Not in v0.1 yet:
 
@@ -102,14 +103,20 @@ diskmate. You can also start it with "Run as administrator" from the start.
 
 ## Safety
 
-- **Deletion goes to the Recycle Bin.** v0.1 has no permanent delete. Paths
-  too long for the Recycle Bin are skipped and reported. Windows may not keep
-  very large items such as `Windows.old` in the Recycle Bin; that item's
-  explanation warns about it.
-- **Deletions and migrations can be undone** on the History page: recycled
-  files are put back, migrated folders are moved back and the link removed.
-  Commands (DISM, `powercfg`, …) and disk compaction cannot be undone; each
-  item's explanation says whether and how its effect can be reversed.
+- **Only regenerated caches are deleted directly.** Caches and temporary
+  files that programs recreate by themselves (browser and package caches,
+  temp folders, thumbnails, crash dumps, Windows Update downloads, …) are
+  deleted for good, so the space is freed at once. Everything else, your own
+  files above all, goes to the Recycle Bin. Each rule says which
+  (`delete = "permanent"` in its file), and so do its explanation and the
+  confirmation dialog. Paths too long for the Recycle Bin are skipped and
+  reported. Windows may not keep very large items such as `Windows.old` in
+  the Recycle Bin; that item's explanation warns about it.
+- **Recycle Bin deletions and migrations can be undone** on the History
+  page: recycled files are put back, migrated folders are moved back and the
+  link removed. Direct deletions, commands (DISM, `powercfg`, …) and disk
+  compaction cannot be undone; each item's explanation says whether and how
+  its effect can be reversed.
 - **Forbidden paths are never touched.** Rules in `rules/forbidden/` protect
   places such as `C:\Windows\System32`, `C:\Windows\Installer`,
   `C:\Program Files`, the page file and `System Volume Information`. Any action that would reach them is refused,
