@@ -44,20 +44,25 @@ only.
 
 **Installer** (`diskmate-<version>-setup.exe`)
 
-1. Run the installer. It installs for your user account only, into
-   `%LOCALAPPDATA%\Programs\diskmate`, and needs no administrator rights.
-   It adds diskmate to the Start menu and, if you tick the box, to the
-   desktop.
+1. Run the installer. It installs for all users into
+   `C:\Program Files\diskmate` and needs administrator rights (one UAC
+   prompt). Program Files is used because diskmate's helper runs as
+   administrator: only administrators can change the programs there. The
+   installer adds diskmate to the Start menu and, if you tick the box, to
+   the desktop.
 2. To remove diskmate, uninstall it from Settings > Apps > Installed apps
-   ("Apps and features"). The uninstaller asks whether to delete
-   `%LOCALAPPDATA%\diskmate` (config, logs and journal) as well.
+   ("Apps and features"); this also asks for administrator rights. The
+   uninstaller asks whether to delete `%LOCALAPPDATA%\diskmate` (config,
+   logs and journal) as well.
 
 **Portable zip** (`diskmate-<version>-windows-x64.zip`)
 
 1. Unzip it anywhere and double-click `diskmate.exe`. Nothing is installed;
    the rules are built into the program. Keep `diskmate-helper.exe` next to
    `diskmate.exe`: diskmate starts it for items that need administrator
-   rights.
+   rights. Because the helper runs as administrator, keep the portable copy
+   in a folder you trust that other programs cannot change; diskmate notes
+   in its log when its folder can be changed without administrator rights.
 2. To remove diskmate, delete the folder, and `%LOCALAPPDATA%\diskmate` if
    you want its config, logs and journal gone too.
 

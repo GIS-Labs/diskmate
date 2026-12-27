@@ -38,8 +38,15 @@
 //!   the pipe's server process id must be the helper's, and its program
 //!   `diskmate-helper.exe` next to diskmate. The helper may identify
 //!   diskmate but not act as it (`SECURITY_IDENTIFICATION`).
-//! - **No planted programs.** The helper's folder may be user-writable
-//!   (Downloads, `%LOCALAPPDATA%\Programs`), so nothing is loaded from it:
+//! - **Admin-only folder.** The installer puts diskmate and the helper in
+//!   Program Files, which only administrators can change. Before starting
+//!   the helper diskmate checks that ([`install_is_admin_only`]) and logs a
+//!   warning when it is not so, for example for a portable copy in the
+//!   user's own folders: there another program of the same user could
+//!   replace the helper before the UAC prompt. It does not refuse; where to
+//!   keep a portable copy is the user's choice.
+//! - **No planted programs.** The helper's folder may still be user-writable
+//!   (a portable copy in Downloads), so nothing is loaded from it:
 //!   - `cmd.exe`, `diskpart.exe`, `taskkill.exe`, `tasklist.exe` and
 //!     `Dism.exe` are started by full path from System32
 //!     (`diskmate_actions::system_program`), never by bare name, which
@@ -73,7 +80,7 @@ pub mod server;
 #[cfg(windows)]
 pub mod win;
 
-pub use client::{ClientError, Helper};
+pub use client::{install_is_admin_only, ClientError, Helper};
 pub use policy::{Approved, Policy, Refusal};
 pub use protocol::{FailureKind, ProgramOutput, Request, Response, RunResult, PROTOCOL_VERSION};
 

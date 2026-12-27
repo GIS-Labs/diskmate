@@ -97,7 +97,8 @@ jobs:
           [IO.File]::WriteAllText("$PWD\dist\$env:SETUP.sha256", "$hash  $env:SETUP`n")
           Get-Content "dist\$env:SETUP.sha256"
 
-      # Silent install, start, silent uninstall on the runner. The question
+      # Silent install for all users (the runner is already elevated), start,
+      # silent uninstall. The question
       # about deleting the data folder is only asked when uninstalling
       # interactively; a silent uninstall keeps the folder.
       - name: Test installer
@@ -110,9 +111,9 @@ jobs:
           DISKMATE_EXIT_AFTER_MS: "3000"
           DISKMATE_DATA_DIR: ${{ runner.temp }}\diskmate-installed
         run: |
-          $app = "$env:LOCALAPPDATA\Programs\diskmate"
-          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\diskmate.lnk"
-          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1C2A9E-4D3B-4E8A-9C57-2B8D0E5A7F13}_is1"
+          $app = "$env:ProgramFiles\diskmate"
+          $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\diskmate.lnk"
+          $key = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1C2A9E-4D3B-4E8A-9C57-2B8D0E5A7F13}_is1"
           $log = "$env:RUNNER_TEMP\setup.log"
 
           $p = Start-Process "dist\$env:SETUP" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$log`"" -Wait -PassThru

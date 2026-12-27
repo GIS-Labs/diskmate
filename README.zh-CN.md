@@ -26,12 +26,12 @@ v0.1 还不能做：
 
 **安装版**（`diskmate-<版本>-setup.exe`）
 
-1. 运行安装程序。只为当前用户安装，装到 `%LOCALAPPDATA%\Programs\diskmate`，不需要管理员权限。会在开始菜单里加上 diskmate；勾选后也会在桌面放快捷方式。
-2. 卸载：在“设置 > 应用 > 已安装的应用”（“应用和功能”）里卸载。卸载时会询问是否同时删除 `%LOCALAPPDATA%\diskmate`（配置、日志和操作日志）。
+1. 运行安装程序。为所有用户安装到 `C:\Program Files\diskmate`，安装时需要管理员权限（弹一次 UAC）。装到 Program Files 是因为 diskmate 的辅助程序以管理员身份运行，这里的程序只有管理员能改。安装程序会在开始菜单里加上 diskmate；勾选后也会在桌面放快捷方式。
+2. 卸载：在“设置 > 应用 > 已安装的应用”（“应用和功能”）里卸载，同样需要管理员权限。卸载时会询问是否同时删除 `%LOCALAPPDATA%\diskmate`（配置、日志和操作日志）。
 
 **便携版**（`diskmate-<版本>-windows-x64.zip`）
 
-1. 解压到任意位置，双击 `diskmate.exe` 即可。不需要安装；规则已编译进程序。`diskmate-helper.exe` 要和 `diskmate.exe` 放在一起：需要管理员权限的项由 diskmate 启动它来处理。
+1. 解压到任意位置，双击 `diskmate.exe` 即可。不需要安装；规则已编译进程序。`diskmate-helper.exe` 要和 `diskmate.exe` 放在一起：需要管理员权限的项由 diskmate 启动它来处理。辅助程序以管理员身份运行，请把便携版放在可信、其他程序改不了的目录；如果所在目录不需要管理员权限就能修改，diskmate 会在日志里提示。
 2. 卸载：删除解压出来的文件夹即可；如果也不想保留配置、日志和操作日志，再删除 `%LOCALAPPDATA%\diskmate`。
 
 安装程序和程序都还没有代码签名。第一次运行时 Windows SmartScreen 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。

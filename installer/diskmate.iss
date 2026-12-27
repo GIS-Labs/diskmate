@@ -7,8 +7,11 @@
 ;
 ; /DBinDir=<absolute path> picks another folder for the built exe files.
 ;
-; The installer installs for the current user only and needs no
-; administrator rights: the program goes to %LOCALAPPDATA%\Programs\diskmate.
+; The installer installs for all users into C:\Program Files\diskmate and
+; asks for administrator rights (UAC). diskmate starts its helper
+; diskmate-helper.exe as administrator, so both must sit in a folder only
+; administrators can change; that is why there is no per-user install and
+; no choice of folder in the wizard.
 
 #ifndef Version
   #error Pass the version with /DVersion=X.Y.Z
@@ -31,12 +34,12 @@ AppPublisherURL=https://github.com/GIS-Labs/diskmate
 AppSupportURL=https://github.com/GIS-Labs/diskmate/issues
 AppUpdatesURL=https://github.com/GIS-Labs/diskmate/releases
 VersionInfoVersion={#Version}
-; Per-user install, no UAC prompt. {autopf} is %LOCALAPPDATA%\Programs here.
-PrivilegesRequired=lowest
+; Install for all users; {autopf} is C:\Program Files here.
+PrivilegesRequired=admin
 DefaultDirName={autopf}\diskmate
 DefaultGroupName=diskmate
 DisableProgramGroupPage=yes
-DisableDirPage=auto
+DisableDirPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; Windows 10 1809, the same minimum as the program.
@@ -81,11 +84,12 @@ Name: "{autoprograms}\diskmate"; Filename: "{app}\diskmate.exe"
 Name: "{autodesktop}\diskmate"; Filename: "{app}\diskmate.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\diskmate.exe"; Description: "{cm:LaunchProgram,diskmate}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\diskmate.exe"; Description: "{cm:LaunchProgram,diskmate}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
-// diskmate keeps its data in %LOCALAPPDATA%\diskmate (see app/src/paths.rs).
-// Ask before deleting it; a silent uninstall keeps it.
+// diskmate keeps its data in %LOCALAPPDATA%\diskmate (see app/src/paths.rs)
+// of each user who ran it. Offer to delete the folder of the user running
+// the uninstaller (the elevated account); a silent uninstall keeps it.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: String;
