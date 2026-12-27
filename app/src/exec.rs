@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use diskmate_actions::{
-    ActionError, CommandPlan, CommandStatus, CompactPlan, DeleteMode, DeletePlan, Guard,
-    MigratePlan, MigrateRequest,
+    ActionError, CommandPlan, CompactPlan, DeleteMode, DeletePlan, Guard, MigratePlan,
+    MigrateRequest,
 };
-use diskmate_journal::{Journal, JournalError};
+use diskmate_helper::{ClientError, FailureKind, Response, RunResult};
+use diskmate_journal::{Details, Journal, JournalError};
 use diskmate_rules::{Action, Deletion, Lang};
 
 use crate::findings::{format_bytes, Finding};
@@ -25,6 +26,9 @@ pub struct Task {
     pub paths: Vec<PathBuf>,
     /// For migrations: the folder that receives the migrated folders.
     pub destination: Option<PathBuf>,
+    /// The rule's action needs administrator rights: without them it runs
+    /// through the elevated helper.
+    pub admin: bool,
 }
 
 impl Task {
@@ -37,6 +41,7 @@ impl Task {
             deletion: finding.rule.deletion,
             paths: finding.chosen_paths(),
             destination,
+            admin: finding.rule.admin,
         }
     }
 }
@@ -192,13 +197,20 @@ fn processes_for(rule_id: &str) -> &'static [&'static str] {
 }
 
 /// Runs one task and records it in `journal`. Blocks; call it on a worker
-/// thread.
+/// thread. A task that needs administrator rights runs through the elevated
+/// helper unless diskmate already runs as administrator; starting the
+/// helper shows the UAC prompt.
 pub fn run(task: &Task, journal: &Journal, guard: &dyn Guard, lang: Lang) -> Outcome {
+    if task.admin && !diskmate_actions::is_elevated() {
+        return run_elevated(task, journal, &crate::elevated::Shared, lang);
+    }
+    run_here(task, journal, guard, lang)
+}
+
+/// Runs the task in this process.
+fn run_here(task: &Task, journal: &Journal, guard: &dyn Guard, lang: Lang) -> Outcome {
     if task.paths.is_empty() {
-        return Outcome {
-            message: t(lang, "没有选中的路径。", "No paths selected."),
-            ..Outcome::default()
-        };
+        return no_paths(lang);
     }
     let result = match &task.action {
         Action::None => Ok(Outcome {
@@ -234,13 +246,23 @@ fn delete(
         Deletion::Permanent => DeleteMode::Permanent(plan.confirm_permanent()),
     };
     let (_, report) = journal.run_delete(Some(&task.rule_id), &plan, mode, guard)?;
-    for (path, reason) in &report.failed {
-        tracing::warn!(rule = %task.rule_id, path = %path.display(), %reason, "delete failed");
+    Ok(delete_outcome(
+        &task.rule_id,
+        task.deletion,
+        &diskmate_journal::delete_details(&report),
+        lang,
+    ))
+}
+
+/// What a deletion did, in the UI language.
+fn delete_outcome(rule: &str, deletion: Deletion, details: &Details, lang: Lang) -> Outcome {
+    for failed in &details.failed {
+        tracing::warn!(rule, path = %failed.path.display(), reason = %failed.reason, "delete failed");
     }
-    let in_use = report.skipped_in_use.len();
-    let failed = report.failed.len();
-    let size = format_bytes(report.freed);
-    let mut message = match (task.deletion, lang) {
+    let in_use = details.skipped_in_use.len();
+    let failed = details.failed.len();
+    let size = format_bytes(details.freed);
+    let mut message = match (deletion, lang) {
         (Deletion::Recycle, Lang::Zh) => format!("已移到回收站 {size}。"),
         (Deletion::Recycle, Lang::En) => format!("Moved {size} to the Recycle Bin."),
         (Deletion::Permanent, Lang::Zh) => format!("已直接删除，释放 {size}。"),
@@ -260,11 +282,11 @@ fn delete(
             Lang::En => format!("{failed} files could not be deleted; see the log."),
         });
     }
-    let (freed, recycled) = match task.deletion {
-        Deletion::Recycle => (0, report.freed),
-        Deletion::Permanent => (report.freed, 0),
+    let (freed, recycled) = match deletion {
+        Deletion::Recycle => (0, details.freed),
+        Deletion::Permanent => (details.freed, 0),
     };
-    Ok(Outcome {
+    Outcome {
         status: if in_use + failed == 0 {
             Status::Done
         } else {
@@ -275,7 +297,7 @@ fn delete(
         skipped_in_use: in_use,
         message,
         needs_admin: false,
-    })
+    }
 }
 
 fn command(
@@ -293,48 +315,61 @@ fn command(
         guard,
     )?;
     let (_, report) = journal.run_command(Some(&task.rule_id), &plan, guard)?;
+    let (details, _) = diskmate_journal::command_details(&report);
     let output = &report.output;
-    if !output.success() {
-        let detail = last_line(&output.stderr).or_else(|| last_line(&output.stdout));
-        tracing::warn!(rule = %task.rule_id, status = ?output.status, ?detail, "command failed");
-        let reason = match output.status {
-            CommandStatus::TimedOut => t(lang, "超时", "timed out"),
-            CommandStatus::Exited(code) => match lang {
+    let tail = last_line(&output.stderr).or_else(|| last_line(&output.stdout));
+    Ok(command_outcome(&task.rule_id, &details, tail, lang))
+}
+
+/// What a command did, in the UI language. `tail` is the last line it
+/// printed, shown when it failed.
+fn command_outcome(rule: &str, details: &Details, tail: Option<String>, lang: Lang) -> Outcome {
+    if details.exit_code != Some(0) {
+        tracing::warn!(
+            rule,
+            exit_code = ?details.exit_code,
+            timed_out = details.timed_out,
+            detail = ?tail,
+            "command failed"
+        );
+        let reason = match details.exit_code {
+            Some(code) if !details.timed_out => match lang {
                 Lang::Zh => format!("返回码 {code}"),
                 Lang::En => format!("exit code {code}"),
             },
+            _ => t(lang, "超时", "timed out"),
         };
         let mut message = match lang {
             Lang::Zh => format!("命令失败（{reason}）。"),
             Lang::En => format!("The command failed ({reason})."),
         };
-        if let Some(detail) = detail {
+        if let Some(tail) = tail {
             message.push(' ');
-            message.push_str(&detail);
+            message.push_str(&tail);
         }
-        return Ok(Outcome {
-            status: if report.freed > 0 {
+        return Outcome {
+            status: if details.freed > 0 {
                 Status::Partial
             } else {
                 Status::Failed
             },
-            freed: report.freed,
+            freed: details.freed,
             message,
             ..Outcome::default()
-        });
+        };
     }
-    Ok(Outcome {
+    Outcome {
         status: Status::Done,
-        freed: report.freed,
+        freed: details.freed,
         message: match lang {
-            Lang::Zh => format!("命令已完成，释放 {}。", format_bytes(report.freed)),
+            Lang::Zh => format!("命令已完成，释放 {}。", format_bytes(details.freed)),
             Lang::En => format!(
                 "The command finished and freed {}.",
-                format_bytes(report.freed)
+                format_bytes(details.freed)
             ),
         },
         ..Outcome::default()
-    })
+    }
 }
 
 fn migrate(
@@ -417,7 +452,11 @@ fn compact(
         let (_, report) = journal.run_compact(Some(&task.rule_id), &plan, guard, None)?;
         freed = freed.saturating_add(report.freed);
     }
-    Ok(Outcome {
+    Ok(compact_outcome(freed, lang))
+}
+
+fn compact_outcome(freed: u64, lang: Lang) -> Outcome {
+    Outcome {
         status: Status::Done,
         freed,
         message: match lang {
@@ -428,7 +467,149 @@ fn compact(
             ),
         },
         ..Outcome::default()
-    })
+    }
+}
+
+fn no_paths(lang: Lang) -> Outcome {
+    Outcome {
+        message: t(lang, "没有选中的路径。", "No paths selected."),
+        ..Outcome::default()
+    }
+}
+
+/// Runs actions with administrator rights. The app uses the elevated helper
+/// ([`crate::elevated::Shared`]); tests substitute a fake.
+pub trait Elevator {
+    /// Makes sure the helper runs, starting it (UAC prompt) if needed.
+    fn ensure(&self) -> Result<(), ClientError>;
+    /// Asks the running helper to run rule `rule` on `paths`.
+    fn run(&self, rule: &str, paths: &[PathBuf]) -> Result<Response, ClientError>;
+}
+
+/// Runs the task through the elevated helper and records it in the journal
+/// here, in the user's data folder, like any other action. The journal
+/// entry is written before the helper is asked to act.
+fn run_elevated(task: &Task, journal: &Journal, elevator: &dyn Elevator, lang: Lang) -> Outcome {
+    if task.paths.is_empty() {
+        return no_paths(lang);
+    }
+    let recorded = match &task.action {
+        Action::Delete => match task.deletion {
+            Deletion::Recycle => diskmate_journal::Action::Recycle,
+            Deletion::Permanent => diskmate_journal::Action::DeletePermanently,
+        },
+        Action::Command { run, .. } => diskmate_journal::Action::Command { run: run.clone() },
+        Action::CompactVdisk => diskmate_journal::Action::CompactVdisk,
+        // Rules with these actions cannot be marked `admin`.
+        Action::None | Action::Migrate => {
+            return failed_outcome(
+                t(
+                    lang,
+                    "这一项不能用管理员权限执行。",
+                    "This item cannot run with administrator rights.",
+                ),
+                false,
+            )
+        }
+    };
+    if let Err(err) = elevator.ensure() {
+        tracing::warn!(rule = %task.rule_id, %err, "the elevated helper is not available");
+        return helper_unavailable(&err, lang);
+    }
+    let mut entry = match journal.begin(Some(&task.rule_id), recorded, task.paths.clone(), 0) {
+        Ok(entry) => entry,
+        Err(err) => return Outcome::failed(&err, lang),
+    };
+    let (recorded, outcome) = match elevator.run(&task.rule_id, &task.paths) {
+        Ok(Response::Done(result)) => {
+            let outcome = elevated_outcome(task, &result, lang);
+            entry.size = result.size;
+            let RunResult { details, error, .. } = *result;
+            let recorded = match error {
+                None => Ok(details),
+                Some(error) => {
+                    entry.details = details;
+                    Err(error)
+                }
+            };
+            (recorded, outcome)
+        }
+        Ok(Response::Refused { reason }) => {
+            tracing::warn!(rule = %task.rule_id, %reason, "the helper refused the action");
+            let message = match lang {
+                Lang::Zh => format!("已拒绝：{reason}"),
+                Lang::En => format!("Refused: {reason}"),
+            };
+            (Err(reason), failed_outcome(message, false))
+        }
+        Ok(Response::Failed { kind, message }) => {
+            let text = match (kind, lang) {
+                (FailureKind::Forbidden | FailureKind::UnsafePath, Lang::Zh) => {
+                    format!("已拒绝：{message}")
+                }
+                (FailureKind::Forbidden | FailureKind::UnsafePath, Lang::En) => {
+                    format!("Refused: {message}")
+                }
+                (_, Lang::Zh) => format!("失败：{message}"),
+                (_, Lang::En) => format!("Failed: {message}"),
+            };
+            let needs_admin = kind == FailureKind::NeedsAdmin;
+            (Err(message), failed_outcome(text, needs_admin))
+        }
+        Ok(other) => {
+            let message = format!("unexpected answer from the helper: {other:?}");
+            (Err(message.clone()), failed_outcome(message, false))
+        }
+        Err(err) => (Err(err.to_string()), helper_unavailable(&err, lang)),
+    };
+    if let Err(err) = journal.finish(&mut entry, recorded) {
+        tracing::error!(rule = %task.rule_id, %err, "cannot record the end of an elevated action");
+    }
+    outcome
+}
+
+fn failed_outcome(message: String, needs_admin: bool) -> Outcome {
+    Outcome {
+        message,
+        needs_admin,
+        ..Outcome::default()
+    }
+}
+
+/// The outcome of an action the helper ran, in the UI language.
+fn elevated_outcome(task: &Task, result: &RunResult, lang: Lang) -> Outcome {
+    match &task.action {
+        Action::Delete => delete_outcome(&task.rule_id, task.deletion, &result.details, lang),
+        Action::Command { .. } => command_outcome(
+            &task.rule_id,
+            &result.details,
+            result.output_tail.clone(),
+            lang,
+        ),
+        _ => compact_outcome(result.details.freed, lang),
+    }
+}
+
+/// The helper could not be started or reached. Restarting diskmate as
+/// administrator stays available as the fallback.
+fn helper_unavailable(err: &ClientError, lang: Lang) -> Outcome {
+    let message = match (err, lang) {
+        (ClientError::Declined, Lang::Zh) => {
+            "没有获得管理员权限，未执行。可以再试一次，或以管理员身份重新启动 diskmate。"
+                .to_string()
+        }
+        (ClientError::Declined, Lang::En) => {
+            "Administrator rights were not granted; nothing was run. Try again, or restart diskmate as administrator."
+                .to_string()
+        }
+        (_, Lang::Zh) => {
+            format!("无法使用提权辅助程序（{err}）：请以管理员身份重新启动 diskmate。")
+        }
+        (_, Lang::En) => format!(
+            "The elevated helper is not available ({err}): restart diskmate as administrator."
+        ),
+    };
+    failed_outcome(message, true)
 }
 
 fn last_line(text: &str) -> Option<String> {
@@ -476,7 +657,176 @@ mod tests {
             deletion: Deletion::Recycle,
             paths,
             destination: None,
+            admin: false,
         }
+    }
+
+    /// A stand-in for the elevated helper.
+    struct FakeHelper {
+        start: Result<(), fn() -> ClientError>,
+        answer: fn() -> Result<Response, ClientError>,
+        asked: std::cell::RefCell<Vec<(String, Vec<PathBuf>)>>,
+    }
+
+    impl FakeHelper {
+        fn answering(answer: fn() -> Result<Response, ClientError>) -> Self {
+            FakeHelper {
+                start: Ok(()),
+                answer,
+                asked: Default::default(),
+            }
+        }
+    }
+
+    impl Elevator for FakeHelper {
+        fn ensure(&self) -> Result<(), ClientError> {
+            self.start.map_err(|e| e())
+        }
+
+        fn run(&self, rule: &str, paths: &[PathBuf]) -> Result<Response, ClientError> {
+            self.asked
+                .borrow_mut()
+                .push((rule.to_string(), paths.to_vec()));
+            (self.answer)()
+        }
+    }
+
+    fn admin_task(action: Action, deletion: Deletion) -> Task {
+        Task {
+            rule_id: "windows-temp".into(),
+            deletion,
+            admin: true,
+            ..task(action, vec![PathBuf::from(r"C:\Windows\Temp\a")])
+        }
+    }
+
+    #[test]
+    fn elevated_deletion_is_recorded_here() {
+        let (_dir, journal) = journal();
+        let helper = FakeHelper::answering(|| {
+            Ok(Response::Done(Box::new(RunResult {
+                action: diskmate_journal::Action::DeletePermanently,
+                size: 5000,
+                details: Details {
+                    freed: 4000,
+                    skipped_in_use: vec![PathBuf::from(r"C:\Windows\Temp\a\busy")],
+                    ..Details::default()
+                },
+                error: None,
+                output_tail: None,
+            })))
+        });
+        let t = admin_task(Action::Delete, Deletion::Permanent);
+        let outcome = run_elevated(&t, &journal, &helper, Lang::En);
+
+        assert_eq!(outcome.status, Status::Partial, "{}", outcome.message);
+        assert_eq!(outcome.freed, 4000);
+        assert_eq!(outcome.skipped_in_use, 1);
+        assert!(!outcome.needs_admin);
+        // Only the rule id and the paths go to the helper.
+        assert_eq!(
+            helper.asked.borrow().as_slice(),
+            &[("windows-temp".to_string(), t.paths.clone())]
+        );
+        let entries = journal.recent(10).unwrap();
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry.rule.as_deref(), Some("windows-temp"));
+        assert_eq!(entry.action, diskmate_journal::Action::DeletePermanently);
+        assert_eq!(entry.status, diskmate_journal::Status::Succeeded);
+        assert_eq!(entry.size, 5000);
+        assert_eq!(entry.details.freed, 4000);
+        assert_eq!(entry.paths, t.paths);
+    }
+
+    #[test]
+    fn elevated_command_failure_is_recorded_as_failed() {
+        let (_dir, journal) = journal();
+        let helper = FakeHelper::answering(|| {
+            Ok(Response::Done(Box::new(RunResult {
+                action: diskmate_journal::Action::Command { run: "x".into() },
+                size: 0,
+                details: Details {
+                    exit_code: Some(5),
+                    ..Details::default()
+                },
+                error: Some("the command exited with code 5".into()),
+                output_tail: Some("Access is denied.".into()),
+            })))
+        });
+        let t = admin_task(
+            Action::Command {
+                run: "powercfg /hibernate off".into(),
+                timeout_secs: None,
+            },
+            Deletion::Recycle,
+        );
+        let outcome = run_elevated(&t, &journal, &helper, Lang::En);
+        assert_eq!(outcome.status, Status::Failed);
+        assert!(
+            outcome.message.contains("exit code 5"),
+            "{}",
+            outcome.message
+        );
+        assert!(
+            outcome.message.contains("Access is denied."),
+            "{}",
+            outcome.message
+        );
+        let entry = &journal.recent(10).unwrap()[0];
+        assert!(matches!(
+            entry.status,
+            diskmate_journal::Status::Failed { .. }
+        ));
+        assert_eq!(entry.details.exit_code, Some(5));
+    }
+
+    #[test]
+    fn refusals_are_shown_and_recorded() {
+        let (_dir, journal) = journal();
+        let helper = FakeHelper::answering(|| {
+            Ok(Response::Refused {
+                reason: "not a path rule `windows-temp` matches".into(),
+            })
+        });
+        let outcome = run_elevated(
+            &admin_task(Action::Delete, Deletion::Permanent),
+            &journal,
+            &helper,
+            Lang::Zh,
+        );
+        assert_eq!(outcome.status, Status::Failed);
+        assert!(outcome.message.starts_with("已拒绝"), "{}", outcome.message);
+        assert!(!outcome.needs_admin);
+        let entry = &journal.recent(10).unwrap()[0];
+        assert!(matches!(
+            entry.status,
+            diskmate_journal::Status::Failed { .. }
+        ));
+    }
+
+    #[test]
+    fn declined_uac_runs_nothing_and_offers_the_restart() {
+        let (_dir, journal) = journal();
+        let helper = FakeHelper {
+            start: Err(|| ClientError::Declined),
+            ..FakeHelper::answering(|| unreachable!("nothing is sent"))
+        };
+        let outcome = run_elevated(
+            &admin_task(Action::Delete, Deletion::Permanent),
+            &journal,
+            &helper,
+            Lang::Zh,
+        );
+        assert_eq!(outcome.status, Status::Failed);
+        assert!(outcome.needs_admin, "the restart button stays as fallback");
+        assert!(
+            outcome.message.contains("没有获得管理员权限"),
+            "{}",
+            outcome.message
+        );
+        assert!(helper.asked.borrow().is_empty());
+        assert!(journal.recent(10).unwrap().is_empty(), "nothing ran");
     }
 
     #[test]

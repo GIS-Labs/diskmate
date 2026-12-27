@@ -981,6 +981,7 @@ dependencies = [
  "anyhow",
  "dirs",
  "diskmate-actions",
+ "diskmate-helper",
  "diskmate-journal",
  "diskmate-rules",
  "diskmate-scan",
@@ -1004,6 +1005,20 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "trash",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "diskmate-helper"
+version = "0.1.0"
+dependencies = [
+ "diskmate-actions",
+ "diskmate-journal",
+ "diskmate-rules",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
  "windows-sys 0.61.2",
 ]
 

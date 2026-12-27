@@ -22,6 +22,7 @@
 //!
 //! The rule file format is documented in `docs/rules.md`.
 
+mod bundled;
 mod detect;
 mod engine;
 mod error;
@@ -30,6 +31,7 @@ mod load;
 mod model;
 mod pattern;
 
+pub use bundled::bundled_rules;
 pub use detect::{Environment, RegistryKey, RegistryRoot, SystemEnvironment};
 pub use engine::{PathMatch, Resolved, ResolvedRule, RuleMatch, SizeIndex, Usage};
 pub use error::RuleError;

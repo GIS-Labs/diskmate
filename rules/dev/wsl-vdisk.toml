@@ -3,6 +3,7 @@ id = "wsl-vdisk"
 group = "dev"
 risk = "confirm"
 action = { type = "compact-vdisk" }
+admin = true
 paths = [
     "%LOCALAPPDATA%/Packages/*/LocalState/ext4.vhdx",
     "%LOCALAPPDATA%/wsl/*/ext4.vhdx",

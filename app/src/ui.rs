@@ -367,6 +367,26 @@ fn ask_confirmation(w: &AppWindow, st: &mut State, tasks: Vec<Task>, size: Optio
             "Other deleted files go to the Recycle Bin and can be restored.",
         ));
     }
+    // No prompt when running as administrator or the helper is still up.
+    if !diskmate_actions::is_elevated() && !crate::elevated::is_running() {
+        let admin: Vec<&str> = tasks
+            .iter()
+            .filter(|t| t.admin)
+            .map(|t| t.name.as_str())
+            .collect();
+        if !admin.is_empty() {
+            lines.push(match lang {
+                Lang::Zh => format!(
+                    "「{}」需要管理员权限：开始后 Windows 会弹出一次授权窗口。",
+                    admin.join("」「")
+                ),
+                Lang::En => format!(
+                    "\"{}\" need(s) administrator rights: Windows asks once when they start.",
+                    admin.join("\", \"")
+                ),
+            });
+        }
+    }
     for task in &tasks {
         match &task.action {
             Action::Command { run, .. } => lines.push(match lang {
