@@ -5,15 +5,23 @@
 //! is what the results page needs, it is much faster than walking all of
 //! C:, and it lets the scan page show a real progress bar and the space
 //! found so far.
+//!
+//! With administrator rights (diskmate itself, or an elevated helper that is
+//! already running) the drives are first read from their master file table,
+//! which takes seconds for a whole drive, and matched paths are looked up in
+//! that tree. Paths it cannot answer (files, paths behind links, drives that
+//! are not NTFS), and every path when the MFT cannot be read, are measured
+//! by walking them. A scan never shows a UAC prompt by itself.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use diskmate_rules::{Action, Estimate, Resolved, Risk, SystemEnvironment, Usage};
-use diskmate_scan::{scan, CancelToken, ScanError, ScanOptions};
+use diskmate_scan::{mft, scan, CancelToken, DirTree, ScanError, ScanOptions, ScanOutput};
 
 use crate::component_store;
+use crate::elevated;
 use crate::findings::{self, Finding, Reclaim};
 
 pub use diskmate_rules::bundled_rules;
@@ -128,6 +136,7 @@ fn measure(
     on_update: &mut impl FnMut(Update),
 ) -> Option<HashMap<String, Usage>> {
     let excluded: Vec<String> = exclude_dirs.iter().map(|d| key(d)).collect();
+    let trees = volume_trees(paths, exclude_dirs, cancel, on_update)?;
     let mut sizes = HashMap::new();
     let mut found = 0u64;
     let total = paths.len().max(1) as f32;
@@ -143,6 +152,13 @@ fn measure(
         });
         let k = key(path);
         if excluded.iter().any(|e| inside(&k, e)) {
+            continue;
+        }
+        if let Some(usage) = look_up(&trees, path) {
+            if *reclaimable {
+                found = found.saturating_add(usage.allocated);
+            }
+            sizes.insert(k, usage);
             continue;
         }
         let usage = match measure_one(path, exclude_dirs, cancel, |current| {
@@ -170,6 +186,88 @@ fn measure(
         current: PathBuf::new(),
     });
     Some(sizes)
+}
+
+/// Trees of the drives that hold `paths`, read from their MFT where
+/// possible. Returns `None` when cancelled.
+fn volume_trees(
+    paths: &[(PathBuf, bool)],
+    exclude_dirs: &[PathBuf],
+    cancel: &CancelToken,
+    on_update: &mut impl FnMut(Update),
+) -> Option<HashMap<char, DirTree>> {
+    let mut drives: Vec<char> = paths.iter().filter_map(|(p, _)| drive_of(p)).collect();
+    drives.sort_unstable();
+    drives.dedup();
+    let mut trees = HashMap::new();
+    for letter in drives {
+        let root = PathBuf::from(format!("{letter}:\\"));
+        let mut options = ScanOptions::new(&root);
+        options.exclude_dirs = exclude_dirs.to_vec();
+        options.progress_interval = std::time::Duration::from_millis(150);
+        let on_progress = |_: &diskmate_scan::Progress| {
+            on_update(Update::Measuring {
+                fraction: 0.0,
+                found: 0,
+                current: root.clone(),
+            })
+        };
+        match read_mft(&options, cancel, on_progress) {
+            Ok(output) => {
+                tracing::info!(
+                    drive = %root.display(),
+                    elapsed_ms = output.elapsed.as_millis() as u64,
+                    directories = output.tree.len(),
+                    files = output.tree.node(output.tree.root()).total.files,
+                    "read the drive from its MFT"
+                );
+                trees.insert(letter, output.tree);
+            }
+            Err(why) => {
+                if cancel.is_cancelled() {
+                    return None;
+                }
+                tracing::info!(drive = %root.display(), %why, "measuring by walking the folders");
+            }
+        }
+    }
+    Some(trees)
+}
+
+/// Reads the MFT in this process when diskmate runs as administrator,
+/// through the helper when one is running, and not at all otherwise.
+fn read_mft(
+    options: &ScanOptions,
+    cancel: &CancelToken,
+    on_progress: impl FnMut(&diskmate_scan::Progress),
+) -> Result<ScanOutput, String> {
+    if diskmate_actions::is_elevated() {
+        return mft::scan(options, cancel, on_progress).map_err(|e| e.to_string());
+    }
+    match elevated::scan_volume_if_running(options, cancel, on_progress) {
+        Some(result) => result.map_err(|e| e.to_string()),
+        None => Err("no administrator rights".into()),
+    }
+}
+
+/// The drive letter of an absolute path such as `C:\Users`.
+fn drive_of(path: &Path) -> Option<char> {
+    let text = path.to_str()?;
+    let mut chars = text.chars();
+    let letter = chars.next().filter(char::is_ascii_alphabetic)?;
+    let rest = chars.as_str();
+    (rest.starts_with(":\\") || rest.starts_with(":/")).then(|| letter.to_ascii_uppercase())
+}
+
+/// The size of `path` from the MFT tree of its drive, if that tree has it
+/// as a directory.
+fn look_up(trees: &HashMap<char, DirTree>, path: &Path) -> Option<Usage> {
+    let tree = trees.get(&drive_of(path)?)?;
+    let total = tree.node(tree.find(path)?).total;
+    Some(Usage {
+        logical: total.logical,
+        allocated: total.allocated,
+    })
 }
 
 /// Size of a file or a directory tree.
@@ -274,6 +372,43 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn drive_letters_of_paths() {
+        assert_eq!(drive_of(Path::new(r"c:\Users\me")), Some('C'));
+        assert_eq!(drive_of(Path::new("D:/x")), Some('D'));
+        assert_eq!(drive_of(Path::new(r"\\server\share")), None);
+        assert_eq!(drive_of(Path::new("relative")), None);
+    }
+
+    #[test]
+    fn sizes_come_from_the_drive_tree_when_it_has_the_path() {
+        let nodes = vec![
+            (0, "Users".into(), diskmate_scan::Usage::default()),
+            (
+                1,
+                "me".into(),
+                diskmate_scan::Usage {
+                    files: 3,
+                    logical: 300,
+                    allocated: 12_288,
+                },
+            ),
+        ];
+        let tree =
+            DirTree::from_nodes(Path::new(r"C:\"), diskmate_scan::Usage::default(), nodes).unwrap();
+        let trees = HashMap::from([('C', tree)]);
+        let me = Path::new(r"C:\").join("Users").join("me");
+        assert_eq!(
+            look_up(&trees, &me),
+            Some(Usage {
+                logical: 300,
+                allocated: 12_288
+            })
+        );
+        assert_eq!(look_up(&trees, &me.join("file.txt")), None);
+        assert_eq!(look_up(&trees, Path::new(r"D:\Users")), None);
     }
 
     #[test]

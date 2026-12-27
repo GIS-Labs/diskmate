@@ -1015,6 +1015,7 @@ dependencies = [
  "diskmate-actions",
  "diskmate-journal",
  "diskmate-rules",
+ "diskmate-scan",
  "serde",
  "serde_json",
  "tempfile",

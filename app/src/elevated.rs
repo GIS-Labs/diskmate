@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use diskmate_helper::{ClientError, Helper, Request, Response};
+use diskmate_scan::{CancelToken, Progress, ScanOptions, ScanOutput};
 
 use crate::exec::Elevator;
 
@@ -76,6 +77,16 @@ pub fn is_running() -> bool {
 /// shows a UAC prompt, so it suits background work such as the scan.
 pub fn request_if_running(request: &Request) -> Option<Result<Response, ClientError>> {
     current().map(|helper| helper.request(request))
+}
+
+/// Reads the MFT of the drive at `options.root` through the helper if one
+/// is running; `None` otherwise. Never shows a UAC prompt.
+pub fn scan_volume_if_running(
+    options: &ScanOptions,
+    cancel: &CancelToken,
+    on_progress: impl FnMut(&Progress),
+) -> Option<Result<ScanOutput, ClientError>> {
+    current().map(|helper| helper.scan_volume(options, cancel, on_progress))
 }
 
 /// The helper shared by the whole app.

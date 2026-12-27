@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 #[cfg(not(windows))]
 use crate::protocol::{Request, Response};
+#[cfg(not(windows))]
+use diskmate_scan::{CancelToken, Progress, ScanOptions, ScanOutput};
 
 /// Why the helper could not be used.
 #[derive(Debug, thiserror::Error)]
@@ -29,6 +31,12 @@ pub enum ClientError {
     Mismatch(String),
     #[error("talking to the helper failed: {0}")]
     Io(#[from] io::Error),
+    /// A volume scan failed or was refused; see [`crate::scan`].
+    #[error(transparent)]
+    Scan(#[from] crate::scan::ScanFailure),
+    /// The caller cancelled.
+    #[error("cancelled")]
+    Cancelled,
 }
 
 #[cfg(windows)]
@@ -70,7 +78,10 @@ mod imp {
 
     use super::ClientError;
     use crate::caller::{helper_path, is_helper_next_to, pipe_name};
+    use diskmate_scan::{CancelToken, Progress, ScanOptions, ScanOutput};
+
     use crate::protocol::{read_message, write_message, Request, Response, PROTOCOL_VERSION};
+    use crate::scan::{self, Step};
     use crate::win::{self, Launched, PipeClient};
 
     /// How long the helper may take to open its pipe after the user
@@ -154,7 +165,41 @@ mod imp {
         /// Sends one request and waits for the answer, for as long as the
         /// action takes.
         pub fn request(&self, request: &Request) -> Result<Response, ClientError> {
-            let mut pipe = match PipeClient::connect_waiting(&self.pipe, BUSY_TIMEOUT) {
+            let mut pipe = self.connect()?;
+            write_message(&mut pipe, request)?;
+            Ok(read_message(&mut pipe)?)
+        }
+
+        /// Asks the helper to read the master file table of the drive
+        /// whose root is `options.root` and returns the directory tree.
+        /// Blocks until the scan finishes; `on_progress` is called for each
+        /// progress message. Cancelling closes the pipe, which stops the
+        /// helper's scan.
+        pub fn scan_volume(
+            &self,
+            options: &ScanOptions,
+            cancel: &CancelToken,
+            mut on_progress: impl FnMut(&Progress),
+        ) -> Result<ScanOutput, ClientError> {
+            let mut pipe = self.connect()?;
+            write_message(&mut pipe, &scan::request(options))?;
+            let mut receiver = scan::Receiver::new(&options.root);
+            loop {
+                if cancel.is_cancelled() {
+                    return Err(ClientError::Cancelled);
+                }
+                match receiver.accept(read_message(&mut pipe)?)? {
+                    Step::Progress(progress) => on_progress(&progress),
+                    Step::More => {}
+                    Step::Done(output) => return Ok(output),
+                }
+            }
+        }
+
+        /// Opens a connection and checks that our helper is on the other
+        /// end.
+        fn connect(&self) -> Result<PipeClient, ClientError> {
+            let pipe = match PipeClient::connect_waiting(&self.pipe, BUSY_TIMEOUT) {
                 Ok(pipe) => pipe,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     return Err(ClientError::NotRunning)
@@ -168,8 +213,7 @@ mod imp {
             if server != self.process.pid || !image_ok {
                 return Err(ClientError::WrongServer);
             }
-            write_message(&mut pipe, request)?;
-            Ok(read_message(&mut pipe)?)
+            Ok(pipe)
         }
     }
 }
@@ -193,6 +237,15 @@ impl Helper {
     }
 
     pub fn request(&self, _request: &Request) -> Result<Response, ClientError> {
+        Err(ClientError::Unsupported)
+    }
+
+    pub fn scan_volume(
+        &self,
+        _options: &ScanOptions,
+        _cancel: &CancelToken,
+        _on_progress: impl FnMut(&Progress),
+    ) -> Result<ScanOutput, ClientError> {
         Err(ClientError::Unsupported)
     }
 }

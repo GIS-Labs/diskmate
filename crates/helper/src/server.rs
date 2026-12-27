@@ -75,6 +75,17 @@ pub fn run(pipe: &str, user: &str) -> io::Result<()> {
         let Ok(request) = read_message::<Request>(&mut conn) else {
             continue;
         };
+        if let Request::ScanVolume {
+            root,
+            exclude_dirs,
+            progress_ms,
+        } = &request
+        {
+            let _ = crate::scan::serve(root, exclude_dirs, *progress_ms, |message| {
+                write_message(&mut conn, message)
+            });
+            continue;
+        }
         let response = handle(&policy, &SystemEnvironment, request);
         let _ = write_message(&mut conn, &response);
     }

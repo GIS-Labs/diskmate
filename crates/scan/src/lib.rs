@@ -9,11 +9,19 @@
 //! - Directories that cannot be read (for example "Access denied") are
 //!   recorded in [`ScanOutput::skipped`] and the scan carries on.
 //! - Progress is reported through a callback; a [`CancelToken`] stops the scan.
-//! - Hard links are counted once per link, as Explorer does.
+//! - A file with several hard links counts once, in the deepest directory
+//!   that contains all its links, and only when all its links lie inside
+//!   the scanned tree. Every directory's total is therefore the space that
+//!   deleting it would free. (Explorer counts each link.)
+//!
+//! [`mft`] reads the same tree straight from the NTFS master file table,
+//! much faster, when the process has administrator rights.
 
+pub mod mft;
 mod size;
 mod tree;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,8 +30,18 @@ use std::time::{Duration, Instant};
 
 use jwalk::{ClientState, Parallelism, WalkDirGeneric};
 
-use size::Sizer;
-pub use tree::{DirNode, DirTree, NodeId, Usage};
+use size::{FileId, Sizer};
+pub use tree::{DirNode, DirTree, InvalidTree, NodeId, Usage};
+
+/// File attributes for which the length says little about the space used:
+/// compressed and sparse files, and cloud placeholders (OneDrive) whose data
+/// may not be on the disk at all. For these the on-disk size is what the
+/// file system reports as stored.
+pub(crate) const NOT_FULLY_ALLOCATED: u32 = 0x800 // FILE_ATTRIBUTE_COMPRESSED
+    | 0x200 // FILE_ATTRIBUTE_SPARSE_FILE
+    | 0x1000 // FILE_ATTRIBUTE_OFFLINE
+    | 0x40000 // FILE_ATTRIBUTE_RECALL_ON_OPEN
+    | 0x400000; // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
 
 /// What to scan and how.
 #[derive(Debug, Clone)]
@@ -148,7 +166,19 @@ impl std::error::Error for ScanError {
 #[derive(Debug, Default)]
 struct EntryInfo {
     usage: Usage,
+    /// Set for files with more than one hard link.
+    linked: Option<(FileId, u32)>,
     error: Option<String>,
+}
+
+/// A file with several hard links, while the scan has not seen all of them.
+#[derive(Debug)]
+struct Linked {
+    usage: Usage,
+    links: u32,
+    seen: u32,
+    /// Deepest directory holding every link seen so far.
+    dir: NodeId,
 }
 
 #[derive(Debug, Default)]
@@ -213,14 +243,16 @@ pub fn scan(
                     continue;
                 }
                 let path = dir.join(&entry.file_name);
-                match std::fs::symlink_metadata(&path) {
-                    Ok(metadata) => {
-                        let (logical, allocated) = sizer.sizes(&path, &metadata);
+                match sizer.file_info(&path) {
+                    Ok(info) => {
                         entry.client_state.usage = Usage {
                             files: 1,
-                            logical,
-                            allocated,
+                            logical: info.logical,
+                            allocated: info.allocated,
                         };
+                        if info.links > 1 {
+                            entry.client_state.linked = info.id.map(|id| (id, info.links));
+                        }
                     }
                     Err(err) => entry.client_state.error = Some(err.to_string()),
                 }
@@ -239,6 +271,7 @@ pub fn scan(
     let mut stack: Vec<NodeId> = Vec::new();
     let mut current = tree.root();
     let mut last_report = Instant::now();
+    let mut linked: HashMap<FileId, Linked> = HashMap::new();
 
     for result in walker {
         if cancel.is_cancelled() {
@@ -307,11 +340,37 @@ pub fn scan(
                 reason: reason.clone(),
             });
         } else {
-            let usage = &entry.client_state.usage;
-            tree.add_file(parent, usage);
-            progress.files += usage.files;
-            progress.logical += usage.logical;
-            progress.allocated += usage.allocated;
+            let usage = entry.client_state.usage;
+            let first_sight = match entry.client_state.linked {
+                None => {
+                    tree.add_file(parent, &usage);
+                    true
+                }
+                Some((id, links)) => match linked.get_mut(&id) {
+                    Some(seen) => {
+                        seen.seen += 1;
+                        seen.dir = tree.common_ancestor(seen.dir, parent);
+                        false
+                    }
+                    None => {
+                        linked.insert(
+                            id,
+                            Linked {
+                                usage,
+                                links,
+                                seen: 1,
+                                dir: parent,
+                            },
+                        );
+                        true
+                    }
+                },
+            };
+            if first_sight {
+                progress.files += usage.files;
+                progress.logical += usage.logical;
+                progress.allocated += usage.allocated;
+            }
         }
 
         if last_report.elapsed() >= options.progress_interval {
@@ -323,6 +382,17 @@ pub fn scan(
 
     if cancel.is_cancelled() {
         return Err(ScanError::Cancelled);
+    }
+    // A file with links outside the tree (or in directories that were
+    // excluded or unreadable) is not freed by deleting the tree.
+    for file in linked.into_values() {
+        if file.seen >= file.links {
+            tree.add_file(file.dir, &file.usage);
+        } else {
+            progress.files -= file.usage.files;
+            progress.logical -= file.usage.logical;
+            progress.allocated -= file.usage.allocated;
+        }
     }
     progress.current_dir = tree.path(current);
     on_progress(&progress);
@@ -336,19 +406,19 @@ pub fn scan(
 }
 
 /// Excluded directories, compared ignoring ASCII case on Windows.
-#[derive(Debug)]
-struct Excludes(Vec<String>);
+#[derive(Debug, Clone)]
+pub(crate) struct Excludes(Vec<String>);
 
 impl Excludes {
-    fn new(dirs: &[PathBuf]) -> Self {
+    pub(crate) fn new(dirs: &[PathBuf]) -> Self {
         Excludes(dirs.iter().map(|dir| normalize(dir)).collect())
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    fn contains(&self, dir: &Path) -> bool {
+    pub(crate) fn contains(&self, dir: &Path) -> bool {
         let dir = normalize(dir);
         self.0.contains(&dir)
     }
