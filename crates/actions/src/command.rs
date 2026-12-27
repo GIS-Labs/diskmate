@@ -54,6 +54,20 @@ pub fn run_command(line: &str, timeout: Duration) -> Result<CommandOutput> {
     Ok(output)
 }
 
+/// Starts a program directly, without a shell, collects its output and exit
+/// code, and kills it after `timeout`. Give `cmd` a full path: unlike
+/// [`run_command`], nothing is looked up in the current directory.
+///
+/// Fails with [`ActionError::NeedsAdmin`] when the program needs
+/// administrator rights (Windows error 740).
+pub fn run_program(cmd: Command, timeout: Duration) -> Result<CommandOutput> {
+    let output = run(cmd, None, "program", timeout)?;
+    if output.status == CommandStatus::Exited(ERROR_ELEVATION_REQUIRED) {
+        return Err(ActionError::NeedsAdmin);
+    }
+    Ok(output)
+}
+
 #[cfg(windows)]
 fn shell(line: &str) -> Command {
     use std::os::windows::process::CommandExt;

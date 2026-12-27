@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use diskmate_journal::{Action, Entry, Status, Undo};
 use diskmate_rules::Lang;
 
-use crate::findings::format_bytes;
+use crate::findings::{format_bytes, shown_path};
 
 /// How many entries the history page lists.
 pub const LIMIT: usize = 100;
@@ -81,10 +81,10 @@ fn row(e: &Entry, names: &HashMap<String, String>, now: u64, lang: Lang) -> Row 
     };
     let paths = match e.paths.as_slice() {
         [] => String::new(),
-        [one] => one.display().to_string(),
+        [one] => shown_path(one),
         [first, rest @ ..] => match lang {
-            Lang::Zh => format!("{} 等 {} 项", first.display(), rest.len() + 1),
-            Lang::En => format!("{} and {} more", first.display(), rest.len()),
+            Lang::Zh => format!("{} 等 {} 项", shown_path(first), rest.len() + 1),
+            Lang::En => format!("{} and {} more", shown_path(first), rest.len()),
         },
     };
     let interrupted = e.interrupted();
@@ -111,8 +111,8 @@ fn row(e: &Entry, names: &HashMap<String, String>, now: u64, lang: Lang) -> Row 
     }
     if let Some(leftover) = &e.details.leftover {
         detail.push(match lang {
-            Lang::Zh => format!("留下的文件夹可以手动删除：{}", leftover.display()),
-            Lang::En => format!("Leftover folder you can delete: {}", leftover.display()),
+            Lang::Zh => format!("留下的文件夹可以手动删除：{}", shown_path(leftover)),
+            Lang::En => format!("Leftover folder you can delete: {}", shown_path(leftover)),
         });
     }
     if let Some(error) = &e.undo_error {

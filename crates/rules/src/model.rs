@@ -40,6 +40,22 @@ pub enum Action {
     CompactVdisk,
 }
 
+/// How much of a rule's size its action can free, as far as diskmate can
+/// tell before running it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Estimate {
+    /// The size of the matched paths: deleting or moving them frees it all.
+    #[default]
+    Size,
+    /// Only known after the action has run, e.g. how much compacting a
+    /// virtual disk gives back. Never counted as reclaimable.
+    AfterAction,
+    /// The Windows component store (WinSxS): most of its size is hard links
+    /// shared with the system, so only DISM's component store analysis can
+    /// tell what cleaning frees. Not counted until that analysis has run.
+    ComponentStore,
+}
+
 /// Text in both supported languages.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,6 +115,8 @@ pub struct Rule {
     /// Conditions on single files (`min_size`, `older_than_days`). When set,
     /// the rule lists only the files below its paths that pass.
     pub filter: Filter,
+    /// How the space the action frees is estimated.
+    pub estimate: Estimate,
     pub name: LocalizedText,
     pub explain: LocalizedText,
     /// Where the rule came from (file path), for error messages.

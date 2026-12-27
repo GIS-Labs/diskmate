@@ -18,7 +18,9 @@ use diskmate_journal::Journal;
 use diskmate_rules::SystemEnvironment;
 
 use crate::exec::{self, t, Task};
-use crate::findings::{first_sentence, format_bytes, ActionKind, Finding, Group};
+use crate::findings::{
+    first_sentence, format_bytes, shown_path, total_reclaimable, ActionKind, Finding, Group,
+};
 use crate::scan_job::{self, Update};
 use crate::{history, AppWindow, Card, ExecRow, HistoryRow, PathRow};
 
@@ -73,7 +75,7 @@ fn free_space() -> Option<u64> {
 /// Wires up the callbacks of `window`.
 pub fn install(window: &AppWindow, options: Options) {
     let default_destination = exec::default_migration_root(&system_root())
-        .map(|p| p.display().to_string())
+        .map(|p| shown_path(&p))
         .unwrap_or_default();
     let state: Shared = Arc::new(Mutex::new(State {
         lang: options.lang,
@@ -163,9 +165,9 @@ pub fn install(window: &AppWindow, options: Options) {
             .findings
             .iter()
             .filter(|f| f.group == Group::Safe && f.selected)
-            .map(Finding::chosen_size)
+            .filter_map(Finding::chosen_size)
             .sum();
-        ask_confirmation(&w, &mut st, tasks, size);
+        ask_confirmation(&w, &mut st, tasks, Some(size));
     });
 
     let weak = window.as_weak();
@@ -225,9 +227,14 @@ fn finding_at(st: &State, group: i32, index: i32) -> Option<usize> {
 }
 
 fn card(finding: &Finding, lang: Lang) -> Card {
+    // Where the space taken and the space freed differ, the card says so
+    // instead of summing up the explanation.
+    let summary = finding
+        .note(lang)
+        .unwrap_or_else(|| first_sentence(finding.rule.explain.get(lang)).to_string());
     Card {
         name: finding.rule.name.get(lang).into(),
-        summary: first_sentence(finding.rule.explain.get(lang)).into(),
+        summary: summary.into(),
         size: format_bytes(finding.total).into(),
         selectable: finding.group == Group::Safe && finding.actionable,
         selected: finding.selected,
@@ -237,7 +244,7 @@ fn card(finding: &Finding, lang: Lang) -> Card {
 
 fn path_row(path: &crate::findings::FoundPath) -> PathRow {
     PathRow {
-        path: path.path.display().to_string().into(),
+        path: shown_path(&path.path).into(),
         size: path.size.map(format_bytes).unwrap_or_default().into(),
         checked: path.checked,
         blocked: path.blocked,
@@ -265,12 +272,12 @@ fn refresh_cards(w: &AppWindow, st: &State) {
 }
 
 fn update_totals(w: &AppWindow, st: &State) {
-    let reclaimable: u64 = st.findings.iter().map(Finding::reclaimable).sum();
+    let reclaimable = total_reclaimable(&st.findings);
     let safe = st
         .findings
         .iter()
         .filter(|f| f.group == Group::Safe && f.selected);
-    let chosen: u64 = safe.clone().map(Finding::chosen_size).sum();
+    let chosen: u64 = safe.clone().filter_map(Finding::chosen_size).sum();
     w.set_reclaimable(format_bytes(reclaimable).into());
     w.set_safe_chosen(format_bytes(chosen).into());
     w.set_safe_runnable(safe.into_iter().any(Finding::runnable));
@@ -290,7 +297,11 @@ fn open_drawer(w: &AppWindow, state: &Shared, group: i32, index: i32) {
         .unwrap_or_else(|| st.default_destination.clone());
     let f = &st.findings[i];
     w.set_drawer_name(f.rule.name.get(lang).into());
-    w.set_drawer_explain(f.rule.explain.get(lang).into());
+    let explain = match f.note(lang) {
+        Some(note) => format!("{}\n\n{note}", f.rule.explain.get(lang)),
+        None => f.rule.explain.get(lang).to_string(),
+    };
+    w.set_drawer_explain(explain.into());
     w.set_drawer_size(format_bytes(f.total).into());
     w.set_drawer_action(f.kind.index());
     w.set_drawer_command(match &f.rule.action {
@@ -306,25 +317,33 @@ fn open_drawer(w: &AppWindow, state: &Shared, group: i32, index: i32) {
 }
 
 fn update_drawer_selection(w: &AppWindow, f: &Finding) {
-    w.set_drawer_chosen(format_bytes(f.chosen_size()).into());
+    // Only shown for actions on single paths, whose size is always known.
+    w.set_drawer_chosen(format_bytes(f.chosen_size().unwrap_or(0)).into());
     w.set_drawer_runnable(f.runnable());
 }
 
-fn ask_confirmation(w: &AppWindow, st: &mut State, tasks: Vec<Task>, size: u64) {
+/// `size` is the space expected to be freed, `None` when it is only known
+/// afterwards.
+fn ask_confirmation(w: &AppWindow, st: &mut State, tasks: Vec<Task>, size: Option<u64>) {
     if tasks.is_empty() || st.busy {
         return;
     }
     let lang = st.lang;
-    let mut lines = vec![match lang {
-        Lang::Zh => format!(
+    let mut lines = vec![match (lang, size) {
+        (Lang::Zh, Some(size)) => format!(
             "将处理 {} 项，预计释放 {}。",
             tasks.len(),
             format_bytes(size)
         ),
-        Lang::En => format!(
+        (Lang::Zh, None) => format!("将处理 {} 项，能释放多少要执行后才知道。", tasks.len()),
+        (Lang::En, Some(size)) => format!(
             "{} item(s) will be processed, freeing about {}.",
             tasks.len(),
             format_bytes(size)
+        ),
+        (Lang::En, None) => format!(
+            "{} item(s) will be processed; how much is freed is only known afterwards.",
+            tasks.len()
         ),
     }];
     if tasks.iter().any(|t| t.action == Action::Delete) {
@@ -344,7 +363,7 @@ fn ask_confirmation(w: &AppWindow, st: &mut State, tasks: Vec<Task>, size: u64) 
                 let dest = task
                     .destination
                     .as_ref()
-                    .map(|d| d.display().to_string())
+                    .map(|d| shown_path(d))
                     .unwrap_or_default();
                 lines.push(match lang {
                     Lang::Zh => format!("选中的文件夹会迁移到 {dest}，原位置留下目录链接。"),
@@ -377,6 +396,7 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
     let cancel = CancelToken::new();
     st.cancel = Some(cancel.clone());
     let excludes = st.exclude_dirs.clone();
+    let lang = st.lang;
     drop(st);
 
     w.set_drawer_open(false);
@@ -395,9 +415,11 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
         let mut last = Instant::now() - Duration::from_secs(1);
         let progress_weak = weak.clone();
         let outcome = scan_job::run(&excludes, &cancel, |update| {
-            // At most ~12 updates a second reach the UI thread.
-            let finished = matches!(update, Update::Measuring { fraction, .. } if fraction >= 1.0);
-            if !finished && last.elapsed() < Duration::from_millis(80) {
+            // At most ~12 updates a second reach the UI thread; the last
+            // measurement and the start of the analysis always do.
+            let must_show = matches!(update, Update::Measuring { fraction, .. } if fraction >= 1.0)
+                || update == Update::AnalyzingComponentStore;
+            if !must_show && last.elapsed() < Duration::from_millis(80) {
                 return;
             }
             last = Instant::now();
@@ -411,7 +433,18 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
                     w.set_resolving(false);
                     w.set_scan_progress(fraction);
                     w.set_scan_found(format_bytes(found).into());
-                    w.set_scan_current(current.display().to_string().into());
+                    w.set_scan_current(shown_path(&current).into());
+                }
+                Update::AnalyzingComponentStore => {
+                    w.set_resolving(false);
+                    w.set_scan_current(
+                        t(
+                            lang,
+                            "正在用 DISM 分析系统组件存储能释放多少空间，可能要几分钟…",
+                            "Asking DISM how much the component store can free; this can take a few minutes…",
+                        )
+                        .into(),
+                    );
                 }
             });
         });
