@@ -55,7 +55,9 @@ only.
 **Portable zip** (`diskmate-<version>-windows-x64.zip`)
 
 1. Unzip it anywhere and double-click `diskmate.exe`. Nothing is installed;
-   the rules are built into the exe, so no other files are needed.
+   the rules are built into the program. Keep `diskmate-helper.exe` next to
+   `diskmate.exe`: diskmate starts it for items that need administrator
+   rights.
 2. To remove diskmate, delete the folder, and `%LOCALAPPDATA%\diskmate` if
    you want its config, logs and journal gone too.
 

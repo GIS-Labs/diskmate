@@ -31,7 +31,7 @@ v0.1 还不能做：
 
 **便携版**（`diskmate-<版本>-windows-x64.zip`）
 
-1. 解压到任意位置，双击 `diskmate.exe` 即可。不需要安装；规则已编译进程序，不需要其他文件。
+1. 解压到任意位置，双击 `diskmate.exe` 即可。不需要安装；规则已编译进程序。`diskmate-helper.exe` 要和 `diskmate.exe` 放在一起：需要管理员权限的项由 diskmate 启动它来处理。
 2. 卸载：删除解压出来的文件夹即可；如果也不想保留配置、日志和操作日志，再删除 `%LOCALAPPDATA%\diskmate`。
 
 安装程序和程序都还没有代码签名。第一次运行时 Windows SmartScreen 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。

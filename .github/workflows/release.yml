@@ -57,10 +57,12 @@ jobs:
           "setup=diskmate-$tag-setup.exe" >> $env:GITHUB_OUTPUT
 
       - name: Build
-        run: cargo build --release --locked -p diskmate
+        run: cargo build --release --locked -p diskmate -p diskmate-helper
 
-      # Rules and translations are compiled into diskmate.exe (see
-      # app/build.rs), so the exe needs no files next to it.
+      # Rules and translations are compiled into the exe files (see
+      # crates/rules/build.rs and app/build.rs). diskmate.exe needs only
+      # diskmate-helper.exe next to it, for items that need administrator
+      # rights.
       - name: Package
         shell: pwsh
         env:
@@ -68,7 +70,7 @@ jobs:
         run: |
           $stage = "dist\$env:NAME"
           New-Item -ItemType Directory -Force $stage | Out-Null
-          Copy-Item target\release\diskmate.exe, README.md, README.zh-CN.md, LICENSE-MIT, LICENSE-APACHE $stage
+          Copy-Item target\release\diskmate.exe, target\release\diskmate-helper.exe, README.md, README.zh-CN.md, LICENSE-MIT, LICENSE-APACHE $stage
           Compress-Archive -Path $stage -DestinationPath "dist\$env:NAME.zip"
           $hash = (Get-FileHash "dist\$env:NAME.zip" -Algorithm SHA256).Hash.ToLower()
           # Same format as `sha256sum`, so `sha256sum -c` can check it.
@@ -116,6 +118,7 @@ jobs:
           $p = Start-Process "dist\$env:SETUP" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$log`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content $log; throw "setup exited with code $($p.ExitCode)" }
           if (-not (Test-Path "$app\diskmate.exe")) { Get-Content $log; throw "diskmate.exe is not in $app" }
+          if (-not (Test-Path "$app\diskmate-helper.exe")) { throw "diskmate-helper.exe is not in $app" }
           if (-not (Test-Path $menu)) { throw "no Start menu shortcut at $menu" }
           $entry = Get-ItemProperty $key
           if ($entry.DisplayVersion -ne $env:VERSION) { throw "Apps and features shows version $($entry.DisplayVersion)" }
@@ -134,6 +137,7 @@ jobs:
           $deadline = (Get-Date).AddSeconds(60)
           while ((Test-Path "$app\diskmate.exe") -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
           if (Test-Path "$app\diskmate.exe") { throw "uninstall left diskmate.exe behind" }
+          if (Test-Path "$app\diskmate-helper.exe") { throw "uninstall left diskmate-helper.exe behind" }
           if (Test-Path $menu) { throw "uninstall left the Start menu shortcut behind" }
           if (Test-Path $key) { throw "uninstall left the Apps and features entry behind" }
           "Uninstalled: program, shortcut and Apps and features entry are gone."

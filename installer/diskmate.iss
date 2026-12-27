@@ -1,7 +1,7 @@
 ﻿; Inno Setup script for diskmate-v<version>-setup.exe.
 ;
 ; Built by .github/workflows/release.yml. To build it locally after
-; `cargo build --release -p diskmate`, run from the repository root:
+; `cargo build --release -p diskmate -p diskmate-helper`, run from the repository root:
 ;
 ;   ISCC.exe /DVersion=0.1.0 /Odist installer\diskmate.iss
 ;
@@ -69,10 +69,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#BinDir}\diskmate.exe"; DestDir: "{app}"; Flags: ignoreversion
-; The elevated helper from M6. Packaged once the build produces it.
-#if FileExists(AddBackslash(BinDir) + "diskmate-helper.exe")
+; The elevated helper; diskmate starts it from its own folder.
 Source: "{#BinDir}\diskmate-helper.exe"; DestDir: "{app}"; Flags: ignoreversion
-#endif
 Source: "{#RepoDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoDir}\README.zh-CN.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoDir}\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
