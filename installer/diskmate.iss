@@ -3,7 +3,7 @@
 ; Built by .github/workflows/release.yml. To build it locally after
 ; `cargo build --release -p diskmate -p diskmate-helper`, run from the repository root:
 ;
-;   ISCC.exe /DVersion=0.1.0 /Odist installer\diskmate.iss
+;   ISCC.exe /DVersion=0.2.0-preview.1 /Odist installer\diskmate.iss
 ;
 ; /DBinDir=<absolute path> picks another folder for the built exe files.
 ;
@@ -15,6 +15,12 @@
 
 #ifndef Version
   #error Pass the version with /DVersion=X.Y.Z
+#endif
+; VersionInfoVersion takes numbers only: 0.2.0-preview.1 becomes 0.2.0.0.
+#if Pos("-", Version) > 0
+  #define NumericVersion Copy(Version, 1, Pos("-", Version) - 1) + ".0"
+#else
+  #define NumericVersion Version + ".0"
 #endif
 ; SourcePath is the folder of this script.
 #define RepoDir AddBackslash(SourcePath) + ".."
@@ -33,7 +39,7 @@ AppPublisher=GIS-Labs
 AppPublisherURL=https://github.com/GIS-Labs/diskmate
 AppSupportURL=https://github.com/GIS-Labs/diskmate/issues
 AppUpdatesURL=https://github.com/GIS-Labs/diskmate/releases
-VersionInfoVersion={#Version}
+VersionInfoVersion={#NumericVersion}
 ; Install for all users; {autopf} is C:\Program Files here.
 PrivilegesRequired=admin
 DefaultDirName={autopf}\diskmate

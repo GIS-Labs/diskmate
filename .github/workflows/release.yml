@@ -32,6 +32,7 @@ jobs:
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       name: ${{ steps.version.outputs.name }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
 
@@ -51,7 +52,12 @@ jobs:
           } else {
             $tag = "v$crate"
           }
+          # A version with a pre-release part (0.2.0-preview.1) is published
+          # as a pre-release and never becomes the Latest release.
+          $prerelease = if ($crate -match '-') { 'true' } else { 'false' }
+          "Version $crate, tag $tag, prerelease $prerelease"
           "tag=$tag" >> $env:GITHUB_OUTPUT
+          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
           "version=$crate" >> $env:GITHUB_OUTPUT
           "name=diskmate-$tag-windows-x64" >> $env:GITHUB_OUTPUT
           "setup=diskmate-$tag-setup.exe" >> $env:GITHUB_OUTPUT
@@ -174,10 +180,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
           NAME: ${{ needs.build.outputs.name }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           cd dist
           SETUP="diskmate-$TAG-setup.exe"
           sha256sum -c "$NAME.zip.sha256"
           sha256sum -c "$SETUP.sha256"
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes \
+          FLAGS=()
+          if [ "$PRERELEASE" = true ]; then
+            FLAGS=(--prerelease --latest=false)
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes "${FLAGS[@]}" \
             "$NAME.zip" "$NAME.zip.sha256" "$SETUP" "$SETUP.sha256"

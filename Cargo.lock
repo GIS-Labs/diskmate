@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate"
-version = "0.1.0"
+version = "0.2.0-preview.1"
 dependencies = [
  "anyhow",
  "dirs",
@@ -999,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-actions"
-version = "0.1.0"
+version = "0.2.0-preview.1"
 dependencies = [
  "diskmate-rules",
  "junction",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-helper"
-version = "0.1.0"
+version = "0.2.0-preview.1"
 dependencies = [
  "diskmate-actions",
  "diskmate-journal",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-journal"
-version = "0.1.0"
+version = "0.2.0-preview.1"
 dependencies = [
  "diskmate-actions",
  "serde",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-rules"
-version = "0.1.0"
+version = "0.2.0-preview.1"
 dependencies = [
  "glob",
  "serde",
@@ -1050,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-scan"
-version = "0.1.0"
+version = "0.2.0-preview.1"
 dependencies = [
  "jwalk",
  "tempfile",
