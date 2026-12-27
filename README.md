@@ -205,6 +205,9 @@ Config options:
 ```toml
 # "auto" follows the system language; "zh" or "en" forces one.
 language = "auto"
+# "system" follows the Windows light/dark setting; "dark" or "light" forces one.
+# Also set from the appearance button in the title bar.
+theme = "system"
 # Directories the scanner skips.
 exclude_dirs = ['D:\data']
 ```

@@ -9,10 +9,12 @@ mod findings;
 mod history;
 mod logging;
 mod paths;
+mod preview;
 mod scan_job;
 mod ui;
+mod window;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use diskmate_rules::Lang;
@@ -24,16 +26,20 @@ slint::include_modules!();
 const EXIT_AFTER_MS_ENV: &str = "DISKMATE_EXIT_AFTER_MS";
 
 fn main() -> Result<()> {
+    let started = Instant::now();
     let _log_guard = logging::init(&paths::logs_dir()?)?;
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "diskmate starting");
 
-    let config = config::Config::load_or_create(&paths::config_file()?)?;
+    let config_path = paths::config_file()?;
+    let config = config::Config::load_or_create(&config_path)?;
     tracing::info!(
         language = ?config.language,
+        theme = ?config.theme,
         exclude_dirs = config.exclude_dirs.len(),
         "loaded config"
     );
 
+    window::select_backend()?;
     let window = AppWindow::new().context("cannot create the main window")?;
     let lang = ui_language(config.language);
     // Must come after the window exists. "en" selects the source strings.
@@ -54,10 +60,21 @@ fn main() -> Result<()> {
             journal_dir: paths::journal_dir()?,
         },
     );
+    window::install(&window, config.clone(), config_path);
+    preview::apply(&window);
+
+    preview::measure(&window, started);
 
     if let Some(delay) = exit_after() {
         tracing::info!(?delay, "window will close automatically");
-        slint::Timer::single_shot(delay, || {
+        let weak = window.as_weak();
+        slint::Timer::single_shot(delay, move || {
+            if let (Some(w), Ok(path)) = (weak.upgrade(), std::env::var(preview::SNAPSHOT_ENV)) {
+                match preview::snapshot(&w, std::path::Path::new(&path)) {
+                    Ok(()) => tracing::info!(%path, "snapshot saved"),
+                    Err(err) => tracing::error!(error = %format!("{err:#}"), "no snapshot"),
+                }
+            }
             if let Err(err) = slint::quit_event_loop() {
                 tracing::error!(%err, "cannot quit the event loop");
             }
