@@ -3,6 +3,7 @@
 
 mod component_store;
 mod config;
+mod elevated;
 mod exec;
 mod findings;
 mod history;

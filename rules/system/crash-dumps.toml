@@ -3,6 +3,7 @@ id = "crash-dumps"
 group = "system"
 risk = "safe"
 action = { type = "delete" }
+admin = true
 delete = "permanent"
 paths = [
     "%LOCALAPPDATA%/CrashDumps/*",

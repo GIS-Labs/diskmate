@@ -19,8 +19,10 @@
 //! deletion and a migration; the journal crate uses them for undo.
 //!
 //! Actions that need administrator rights fail with
-//! [`ActionError::NeedsAdmin`]; the app then asks the user to restart it as
-//! administrator. There is no elevated helper process in v0.1.
+//! [`ActionError::NeedsAdmin`] when run without them. The app runs the
+//! actions of rules marked `admin = true` through the elevated helper
+//! (`diskmate-helper` crate) instead, or offers to restart as
+//! administrator.
 
 mod command;
 mod delete;
@@ -44,7 +46,7 @@ pub use migrate::{MigratePlan, MigrateReport, MigrateRequest};
 pub use preview::{PathPreview, Preview, Size};
 pub use process::running_processes;
 pub use restore::{restore_recycled, undo_migration, RestoreReport, UndoMigrateReport};
-pub use sys::{available_space, is_elevated, system_dir};
+pub use sys::{available_space, is_elevated, system_dir, system_program};
 pub use vdisk::{CompactPlan, CompactReport, VdiskKind};
 
 /// Result type of this crate.

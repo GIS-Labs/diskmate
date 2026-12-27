@@ -125,6 +125,8 @@ struct RawRule {
     estimate: Option<String>,
     #[serde(default)]
     delete: Option<String>,
+    #[serde(default)]
+    admin: bool,
     name: LocalizedText,
     explain: LocalizedText,
 }
@@ -254,6 +256,18 @@ impl RawRule {
             return Err("`delete` only applies to action type \"delete\"".into());
         }
 
+        if self.admin
+            && !matches!(
+                action,
+                Action::Delete | Action::Command { .. } | Action::CompactVdisk
+            )
+        {
+            return Err(
+                "`admin` only applies to action type \"delete\", \"command\" or \"compact-vdisk\""
+                    .into(),
+            );
+        }
+
         for (field, text) in [("name", &self.name), ("explain", &self.explain)] {
             if text.zh.trim().is_empty() || text.en.trim().is_empty() {
                 return Err(format!("`{field}` needs non-empty `zh` and `en` text"));
@@ -270,6 +284,7 @@ impl RawRule {
             filter,
             estimate,
             deletion,
+            admin: self.admin,
             name: self.name,
             explain: self.explain,
             origin: origin.to_string(),
@@ -515,6 +530,41 @@ paths = [\"C:/x\"]",
         )
         .unwrap();
         assert_eq!(plain.deletion, Deletion::Recycle);
+    }
+
+    #[test]
+    fn parses_the_admin_flag() {
+        for (action, value, expected) in [
+            ("{ type = \"delete\" }", "", false),
+            ("{ type = \"delete\" }", "admin = true", true),
+            ("{ type = \"command\", run = \"x\" }", "admin = true", true),
+            ("{ type = \"compact-vdisk\" }", "admin = true", true),
+        ] {
+            let text = rule_with(&format!(
+                "risk = \"confirm\"
+action = {action}
+paths = [\"C:/x\"]
+{value}"
+            ));
+            assert_eq!(
+                parse_rule(&text, "t").unwrap().admin,
+                expected,
+                "{action} {value}"
+            );
+        }
+        // Nothing to run, or a migration (which never needs it): refused.
+        for action in ["", "action = { type = \"migrate\" }"] {
+            let text = rule_with(&format!(
+                "risk = \"migrate\"
+{action}
+paths = [\"C:/x\"]
+admin = true"
+            ));
+            assert!(
+                invalid_message(&text).contains("`admin` only applies"),
+                "{action}"
+            );
+        }
     }
 
     #[test]

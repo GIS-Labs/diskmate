@@ -3,6 +3,7 @@ id = "hibernation-file"
 group = "system"
 risk = "confirm"
 action = { type = "command", run = "powercfg /hibernate off", timeout_secs = 60 }
+admin = true
 paths = ["%SYSTEMDRIVE%/hiberfil.sys"]
 
 [rule.name]
