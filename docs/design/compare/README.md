@@ -1,10 +1,12 @@
-# 风格方案对比（第二轮）
+# 风格方案对比（第二轮，记录）
+
+> 2026-12-27 选定**方案 C：Fluent 2 深色优先**，完整设计稿见 `docs/design/README.md`。本目录只作记录，不再更新。
 
 第一版设计稿（`docs/design/README.md` 和 `diskmate-ui.html`）没有通过：太像后台管理系统，分类没有颜色区分，重点数字不突出。这一轮先出 6 个风格方案，对比同样的画面，选定一个后再重做全部页面。
 
 ## 文件
 
-- `../styles.html`：6 个方案的设计稿，浏览器直接打开。顶部工具条切方案、页面和深浅色。
+- `styles.html`：6 个方案的设计稿，浏览器直接打开。顶部工具条切方案、页面和深浅色。
   - 地址参数：`scheme=A..F`、`page=home|results`、`theme=light|dark`、`shot=1` 隐藏工具条。
 - `<方案>-home-light.png`、`<方案>-results-light.png`、`<方案>-results-dark.png`：每个方案 3 张，1280 × 800。
 - `compare-home-light.png`、`compare-results-light.png`、`compare-results-dark.png`：同一画面 6 个方案排成 3 × 2。
