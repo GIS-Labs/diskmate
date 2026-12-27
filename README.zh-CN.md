@@ -132,7 +132,15 @@ language = "auto"
 theme = "system"
 # 扫描时跳过的目录。
 exclude_dirs = ['D:\data']
+# diskmate 运行时在通知区域（托盘）显示图标。
+tray = true
+# 关闭窗口时隐藏到托盘，而不是退出。
+close_to_tray = false
+# C 盘剩余空间低于多少 GB 时弹通知；0 表示不提醒。需要托盘图标，每 10 分钟检查一次。
+low_space_gb = 20
 ```
+
+开机启动默认关闭。打开后，`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `diskmate` 值会运行 `diskmate.exe --tray`，只显示托盘图标。diskmate 已在运行时再次打开，会把已有的窗口调到前面。
 
 ## 许可协议
 

@@ -12,7 +12,6 @@
 //! no access to.
 
 use std::cell::Cell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -20,7 +19,7 @@ use anyhow::Result;
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::ComponentHandle;
 
-use crate::config::{self, Config};
+use crate::config::{self, Store};
 use crate::{AppWindow, Theme};
 
 /// Two presses on the title bar within this time maximize or restore.
@@ -43,10 +42,10 @@ pub fn select_backend() -> Result<()> {
         .map_err(|err| anyhow::anyhow!("cannot start the UI backend: {err}"))
 }
 
-/// Wires up the title bar and the appearance menu. `config` is saved to
-/// `config_path` when the theme changes.
-pub fn install(window: &AppWindow, config: Config, config_path: PathBuf) {
-    window.global::<Theme>().set_mode(config.theme.index());
+/// Wires up the title bar and the appearance menu; the theme is saved in
+/// `store`. Closing the window is up to [`crate::background`].
+pub fn install(window: &AppWindow, store: Rc<Store>) {
+    window.global::<Theme>().set_mode(store.get().theme.index());
 
     let weak = window.as_weak();
     let last_press: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
@@ -103,20 +102,10 @@ pub fn install(window: &AppWindow, config: Config, config_path: PathBuf) {
         }
     });
 
-    window.on_close_window(|| {
-        if let Err(err) = slint::quit_event_loop() {
-            tracing::error!(%err, "cannot quit the event loop");
-        }
-    });
-
-    let config = Rc::new(std::cell::RefCell::new(config));
     window.on_theme_picked(move |index| {
-        let mut config = config.borrow_mut();
-        config.theme = config::Theme::from_index(index);
-        tracing::info!(theme = ?config.theme, "theme changed");
-        if let Err(err) = config.save(&config_path) {
-            tracing::warn!(error = %format!("{err:#}"), "cannot save the theme");
-        }
+        let theme = config::Theme::from_index(index);
+        tracing::info!(?theme, "theme changed");
+        store.update(|c| c.theme = theme);
     });
 
     // Window state and the system theme come from winit's events.

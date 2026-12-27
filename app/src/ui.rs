@@ -73,7 +73,7 @@ pub struct Options {
 }
 
 /// The drive Windows is installed on, e.g. `C:\`.
-fn system_root() -> PathBuf {
+pub fn system_root() -> PathBuf {
     let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
     PathBuf::from(format!("{}\\", drive.trim_end_matches(['\\', '/'])))
 }
@@ -304,6 +304,11 @@ fn update_rows<T: Clone + PartialEq + 'static>(model: &ModelRc<T>, rows: Vec<T>)
             model.set_row_data(i, row);
         }
     }
+}
+
+/// Reads the system drive's free space again for the home page.
+pub fn refresh_disk(w: &AppWindow) {
+    show_disk(w);
 }
 
 /// Free and used space of the system drive, for the home page.
