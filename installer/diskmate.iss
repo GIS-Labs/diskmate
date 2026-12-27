@@ -19,12 +19,6 @@
   #define BinDir RepoDir + "\target\release"
 #endif
 
-; Inno Setup ships Simplified Chinese only in some versions; use it when the
-; compiler has it, otherwise the installer is English only.
-#if FileExists(AddBackslash(CompilerPath) + "Languages\ChineseSimplified.isl")
-  #define HaveChinese
-#endif
-
 [Setup]
 ; Never change AppId: Windows uses it to find an existing installation for
 ; upgrades and for "Apps and features".
@@ -61,15 +55,14 @@ RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
-#ifdef HaveChinese
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
-#endif
+; Inno Setup 6 ships no Simplified Chinese; languages/ChineseSimplified.isl is
+; the translation from jrsoftware/issrc (tag is-6_7_1,
+; Files/Languages/Unofficial/ChineseSimplified.isl).
+Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
 
 [CustomMessages]
 english.DeleteUserData=Also delete diskmate's config, logs and operation journal?%n%n%1%n%nChoose No to keep them, for example if you plan to install diskmate again.
-#ifdef HaveChinese
 chinesesimplified.DeleteUserData=是否同时删除 diskmate 的配置、日志和操作记录？%n%n%1%n%n如果以后还要重新安装 diskmate，可以选“否”保留。
-#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
