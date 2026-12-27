@@ -6,8 +6,8 @@ diskmate is an open-source cleanup tool for the Windows C: drive. For every
 item that takes up space it tells you what it is and whether it is safe to
 remove, and it can clean up safely, move data to another drive, and undo.
 
-> Status: v0.1. There is no installer yet: download the portable zip from
-> Releases or build it from source (see below).
+> Status: v0.1. Download the portable zip from Releases or build it from
+> source (see below). An installer comes with the next release.
 
 ## What v0.1 does
 
@@ -37,21 +37,36 @@ Not in v0.1 yet:
 
 ## Download and use
 
-1. Download `diskmate-<version>-windows-x64.zip` from
-   [Releases](https://github.com/GIS-Labs/diskmate/releases). The `.sha256`
-   file next to it holds the zip's SHA256 checksum.
-2. Unzip it anywhere and double-click `diskmate.exe`. Nothing is installed;
+Each release on [Releases](https://github.com/GIS-Labs/diskmate/releases)
+has two downloads. Next to each file is a `.sha256` file with its SHA256
+checksum. The installer is published from v0.2 on; v0.1 has the portable zip
+only.
+
+**Installer** (`diskmate-<version>-setup.exe`)
+
+1. Run the installer. It installs for your user account only, into
+   `%LOCALAPPDATA%\Programs\diskmate`, and needs no administrator rights.
+   It adds diskmate to the Start menu and, if you tick the box, to the
+   desktop.
+2. To remove diskmate, uninstall it from Settings > Apps > Installed apps
+   ("Apps and features"). The uninstaller asks whether to delete
+   `%LOCALAPPDATA%\diskmate` (config, logs and journal) as well.
+
+**Portable zip** (`diskmate-<version>-windows-x64.zip`)
+
+1. Unzip it anywhere and double-click `diskmate.exe`. Nothing is installed;
    the rules are built into the exe, so no other files are needed.
-3. The exe is not code-signed. On first run Windows SmartScreen may say
-   "Windows protected your PC": click **More info**, then **Run anyway**.
+2. To remove diskmate, delete the folder, and `%LOCALAPPDATA%\diskmate` if
+   you want its config, logs and journal gone too.
+
+Neither the installer nor the exe is code-signed yet. On first run Windows
+SmartScreen may say "Windows protected your PC": click **More info**, then
+**Run anyway**.
 
 Some items need administrator rights; see
 [Administrator rights](#administrator-rights). For those, right-click
-`diskmate.exe` and choose "Run as administrator", or use "Restart as
-administrator" when an action fails.
-
-To remove diskmate, delete the folder, and `%LOCALAPPDATA%\diskmate` if you
-want its config, logs and journal gone too.
+`diskmate.exe` (or its Start menu entry) and choose "Run as administrator",
+or use "Restart as administrator" when an action fails.
 
 ## Requirements
 
@@ -147,7 +162,8 @@ diskmate/
 │  ├─ actions/   delete, migrate, run commands, compact virtual disks
 │  └─ journal/   operation journal and undo
 ├─ rules/        *.toml rule files (built into the program)
-├─ docs/         rules.md: rule file format
+├─ docs/         rules.md: rule file format; signing.md: code signing plan
+├─ installer/    Inno Setup script for the installer
 └─ app/          Slint UI and the diskmate program
 ```
 
