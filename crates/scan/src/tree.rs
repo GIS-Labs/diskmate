@@ -17,7 +17,8 @@ impl NodeId {
 /// Space used by a set of files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
-    /// Number of files (directories are not counted).
+    /// Number of files (directories are not counted). A file with several
+    /// hard links counts once.
     pub files: u64,
     /// Sum of file lengths ("Size" in Explorer).
     pub logical: u64,
@@ -33,6 +34,26 @@ impl Usage {
         self.allocated += other.allocated;
     }
 }
+
+/// A node list that is not in depth-first pre-order: node `node` names
+/// parent `parent`, which does not come before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidTree {
+    pub node: usize,
+    pub parent: usize,
+}
+
+impl std::fmt::Display for InvalidTree {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "node {} names parent {}, which does not come before it",
+            self.node, self.parent
+        )
+    }
+}
+
+impl std::error::Error for InvalidTree {}
 
 /// One directory in the tree.
 #[derive(Debug, Clone)]
@@ -86,6 +107,61 @@ impl DirTree {
 
     pub(crate) fn add_file(&mut self, dir: NodeId, usage: &Usage) {
         self.nodes[dir.0].own.add(usage);
+    }
+
+    /// Builds a tree from its nodes in depth-first pre-order, for example
+    /// one received from the elevated helper. `nodes` excludes the root,
+    /// which is node 0; each entry is `(parent index, name, own usage)` and
+    /// every parent must come before its children. Totals are aggregated.
+    pub fn from_nodes(
+        root: &Path,
+        root_own: Usage,
+        nodes: impl IntoIterator<Item = (usize, OsString, Usage)>,
+    ) -> Result<DirTree, InvalidTree> {
+        let mut tree = DirTree::new(root);
+        tree.nodes[0].own = root_own;
+        for (parent, name, own) in nodes {
+            if parent >= tree.nodes.len() {
+                return Err(InvalidTree {
+                    node: tree.nodes.len(),
+                    parent,
+                });
+            }
+            let id = tree.add_dir(NodeId(parent), name);
+            tree.nodes[id.0].own = own;
+        }
+        tree.aggregate();
+        Ok(tree)
+    }
+
+    /// Number of ancestors of `id` (0 for the root).
+    fn depth(&self, mut id: NodeId) -> usize {
+        let mut depth = 0;
+        while let Some(parent) = self.nodes[id.0].parent {
+            id = parent;
+            depth += 1;
+        }
+        depth
+    }
+
+    /// The deepest directory that contains both `a` and `b`.
+    pub(crate) fn common_ancestor(&self, mut a: NodeId, mut b: NodeId) -> NodeId {
+        let (mut da, mut db) = (self.depth(a), self.depth(b));
+        while da > db {
+            a = self.nodes[a.0].parent.unwrap_or(a);
+            da -= 1;
+        }
+        while db > da {
+            b = self.nodes[b.0].parent.unwrap_or(b);
+            db -= 1;
+        }
+        while a != b {
+            match (self.nodes[a.0].parent, self.nodes[b.0].parent) {
+                (Some(pa), Some(pb)) => (a, b) = (pa, pb),
+                _ => return self.root(),
+            }
+        }
+        a
     }
 
     /// Fills in [`DirNode::total`] for every node.
@@ -182,5 +258,54 @@ fn names_equal(a: &OsStr, b: &OsStr) -> bool {
         a.eq_ignore_ascii_case(b)
     } else {
         a == b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn usage(logical: u64) -> Usage {
+        Usage {
+            files: 1,
+            logical,
+            allocated: logical,
+        }
+    }
+
+    #[test]
+    fn builds_from_nodes_and_aggregates() {
+        let nodes = vec![
+            (0, OsString::from("a"), usage(10)),
+            (1, OsString::from("b"), usage(5)),
+            (0, OsString::from("c"), usage(1)),
+        ];
+        let tree = DirTree::from_nodes(Path::new("R"), usage(100), nodes).unwrap();
+        assert_eq!(tree.len(), 4);
+        assert_eq!(tree.node(tree.root()).total.logical, 116);
+        let a = tree.find(&Path::new("R").join("a")).unwrap();
+        assert_eq!(tree.node(a).total.logical, 15);
+        assert_eq!(tree.node(a).total.files, 2);
+    }
+
+    #[test]
+    fn refuses_nodes_out_of_order() {
+        let nodes = vec![(2, OsString::from("a"), Usage::default())];
+        let err = DirTree::from_nodes(Path::new("R"), Usage::default(), nodes).unwrap_err();
+        assert_eq!(err, InvalidTree { node: 1, parent: 2 });
+    }
+
+    #[test]
+    fn finds_the_common_ancestor() {
+        let mut tree = DirTree::new(Path::new("R"));
+        let a = tree.add_dir(tree.root(), "a".into());
+        let ab = tree.add_dir(a, "b".into());
+        let abc = tree.add_dir(ab, "c".into());
+        let ad = tree.add_dir(a, "d".into());
+        let e = tree.add_dir(tree.root(), "e".into());
+        assert_eq!(tree.common_ancestor(abc, ad), a);
+        assert_eq!(tree.common_ancestor(abc, ab), ab);
+        assert_eq!(tree.common_ancestor(abc, abc), abc);
+        assert_eq!(tree.common_ancestor(ad, e), tree.root());
     }
 }

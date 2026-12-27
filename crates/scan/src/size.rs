@@ -1,7 +1,33 @@
-//! Logical and on-disk size of a file.
+//! Logical and on-disk size of a file, and its hard links.
 
-use std::fs::Metadata;
+use std::io;
 use std::path::Path;
+
+/// Identifies a file on its volume, whichever of its hard links it is
+/// reached through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct FileId {
+    pub(crate) volume: u64,
+    pub(crate) index: u64,
+}
+
+/// What the scan needs to know about a regular file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileInfo {
+    pub(crate) logical: u64,
+    pub(crate) allocated: u64,
+    /// Number of hard links (names) the file has on its volume.
+    pub(crate) links: u32,
+    /// `None` when it could not be read; the file then counts as having a
+    /// single link.
+    pub(crate) id: Option<FileId>,
+}
+
+/// Rounds `bytes` up to whole clusters.
+pub(crate) fn round_up(bytes: u64, cluster_size: u64) -> u64 {
+    let cluster_size = cluster_size.max(1);
+    bytes.div_ceil(cluster_size) * cluster_size
+}
 
 /// Computes file sizes for one volume.
 #[derive(Debug, Clone, Copy)]
@@ -19,10 +45,9 @@ impl Sizer {
         }
     }
 
-    /// Returns `(logical, allocated)` sizes of a regular file.
-    pub(crate) fn sizes(&self, path: &Path, metadata: &Metadata) -> (u64, u64) {
-        let logical = metadata.len();
-        (logical, platform::allocated(self, path, metadata, logical))
+    /// Sizes and hard links of the regular file at `path`.
+    pub(crate) fn file_info(&self, path: &Path) -> io::Result<FileInfo> {
+        platform::file_info(self, path)
     }
 }
 
@@ -31,28 +56,23 @@ mod platform {
     #![allow(unsafe_code)]
 
     use std::ffi::OsStr;
-    use std::fs::Metadata;
+    use std::fs::OpenOptions;
+    use std::io;
     use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::fs::MetadataExt;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
     use std::path::Path;
 
-    use windows_sys::Win32::Foundation::{GetLastError, NO_ERROR};
+    use windows_sys::Win32::Foundation::{GetLastError, HANDLE, NO_ERROR};
     use windows_sys::Win32::Storage::FileSystem::{
-        GetCompressedFileSizeW, GetDiskFreeSpaceW, GetVolumePathNameW, FILE_ATTRIBUTE_COMPRESSED,
-        FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-        FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_SPARSE_FILE, INVALID_FILE_SIZE,
+        FileCompressionInfo, GetCompressedFileSizeW, GetDiskFreeSpaceW, GetFileInformationByHandle,
+        GetFileInformationByHandleEx, GetVolumePathNameW, BY_HANDLE_FILE_INFORMATION,
+        FILE_COMPRESSION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        INVALID_FILE_SIZE,
     };
 
-    use super::Sizer;
-
-    /// Attributes for which the length says little about the space used:
-    /// compressed and sparse files, and cloud placeholders (OneDrive) whose
-    /// data may not be on the disk at all.
-    const NOT_FULLY_ALLOCATED: u32 = FILE_ATTRIBUTE_COMPRESSED
-        | FILE_ATTRIBUTE_SPARSE_FILE
-        | FILE_ATTRIBUTE_OFFLINE
-        | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    use super::{round_up, FileId, FileInfo, Sizer};
+    use crate::NOT_FULLY_ALLOCATED;
 
     fn wide(s: &OsStr) -> Vec<u16> {
         s.encode_wide().chain(std::iter::once(0)).collect()
@@ -82,13 +102,74 @@ mod platform {
         (ok != 0).then(|| u64::from(sectors_per_cluster) * u64::from(bytes_per_sector))
     }
 
-    pub(super) fn allocated(sizer: &Sizer, path: &Path, metadata: &Metadata, logical: u64) -> u64 {
-        let bytes = if metadata.file_attributes() & NOT_FULLY_ALLOCATED != 0 {
-            compressed_size(path).unwrap_or(logical)
-        } else {
-            logical
+    pub(super) fn file_info(sizer: &Sizer, path: &Path) -> io::Result<FileInfo> {
+        let (attributes, logical, links, id, queried) = match by_handle(path) {
+            Ok((info, queried)) => (
+                info.dwFileAttributes,
+                (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow),
+                info.nNumberOfLinks.max(1),
+                Some(FileId {
+                    volume: u64::from(info.dwVolumeSerialNumber),
+                    index: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+                }),
+                queried,
+            ),
+            // Files that cannot be opened even for their attributes, such
+            // as pagefile.sys: the standard library falls back to the
+            // directory entry.
+            Err(_) => {
+                let metadata = std::fs::symlink_metadata(path)?;
+                (metadata.file_attributes(), metadata.len(), 1, None, None)
+            }
         };
-        bytes.div_ceil(sizer.cluster_size) * sizer.cluster_size
+        // Files Windows compressed (`compact /exe`, CompactOS) look like
+        // ordinary files from outside; only the stored size shows it.
+        let stored = match queried {
+            Some(stored) => stored.min(logical),
+            None if attributes & NOT_FULLY_ALLOCATED != 0 => {
+                compressed_size(path).unwrap_or(logical)
+            }
+            None => logical,
+        };
+        Ok(FileInfo {
+            logical,
+            allocated: round_up(stored, sizer.cluster_size),
+            links,
+            id,
+        })
+    }
+
+    /// Opens the file itself (not a link's target) without asking for any
+    /// access and reads its attributes, size, link count and file index,
+    /// and the bytes it stores (as `GetCompressedFileSize` reports them:
+    /// less than the length for compressed and sparse files) if available.
+    fn by_handle(path: &Path) -> io::Result<(BY_HANDLE_FILE_INFORMATION, Option<u64>)> {
+        let file = OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        // SAFETY: an all-zero BY_HANDLE_FILE_INFORMATION is valid.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: the handle is open for the duration of the call and
+        // `info` is a live local.
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info) };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut compression = FILE_COMPRESSION_INFO::default();
+        // SAFETY: as above; the buffer is a live local of the size passed.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle() as HANDLE,
+                FileCompressionInfo,
+                (&mut compression as *mut FILE_COMPRESSION_INFO).cast(),
+                std::mem::size_of::<FILE_COMPRESSION_INFO>() as u32,
+            )
+        };
+        let stored = (ok != 0)
+            .then(|| u64::try_from(compression.CompressedFileSize).ok())
+            .flatten();
+        Ok((info, stored))
     }
 
     /// Bytes actually stored for a compressed, sparse or placeholder file.
@@ -107,17 +188,40 @@ mod platform {
 
 #[cfg(unix)]
 mod platform {
-    use std::fs::Metadata;
+    use std::io;
     use std::os::unix::fs::MetadataExt;
     use std::path::Path;
 
-    use super::Sizer;
+    use super::{FileId, FileInfo, Sizer};
 
     pub(super) fn cluster_size(_root: &Path) -> Option<u64> {
         None
     }
 
-    pub(super) fn allocated(_: &Sizer, _: &Path, metadata: &Metadata, _: u64) -> u64 {
-        metadata.blocks() * 512
+    pub(super) fn file_info(_: &Sizer, path: &Path) -> io::Result<FileInfo> {
+        let metadata = std::fs::symlink_metadata(path)?;
+        Ok(FileInfo {
+            logical: metadata.len(),
+            allocated: metadata.blocks() * 512,
+            links: u32::try_from(metadata.nlink()).unwrap_or(u32::MAX).max(1),
+            id: Some(FileId {
+                volume: metadata.dev(),
+                index: metadata.ino(),
+            }),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounds_up_to_clusters() {
+        assert_eq!(round_up(0, 4096), 0);
+        assert_eq!(round_up(1, 4096), 4096);
+        assert_eq!(round_up(4096, 4096), 4096);
+        assert_eq!(round_up(4097, 4096), 8192);
+        assert_eq!(round_up(7, 0), 7);
     }
 }

@@ -2,7 +2,8 @@
 //!
 //! Every message is one JSON document preceded by its length (4 bytes,
 //! little-endian). Each pipe connection carries exactly one request and its
-//! response. Messages larger than [`MAX_MESSAGE`] are refused, so a broken
+//! response; a [`Request::ScanVolume`] is answered by a sequence of
+//! messages (see [`crate::scan`]). Messages larger than [`MAX_MESSAGE`] are refused, so a broken
 //! or hostile peer cannot make the other side allocate without bound.
 
 use std::io::{self, Read, Write};
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape. diskmate and the helper ship
 /// together, so they only ever talk to the same version.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Largest message either side accepts, in bytes.
 pub const MAX_MESSAGE: usize = 16 << 20;
@@ -34,6 +35,17 @@ pub enum Request {
     /// Run DISM's component store analysis
     /// (`Dism /Online /English /Cleanup-Image /AnalyzeComponentStore`).
     AnalyzeComponentStore,
+    /// Read the master file table of the NTFS volume whose root is `root`
+    /// (`C:\`) and send back its directory tree with sizes, leaving out
+    /// `exclude_dirs`. Read-only. Answered by [`Response::ScanProgress`]
+    /// messages, the tree in [`Response::ScanNodes`] pieces and a final
+    /// [`Response::ScanFinished`]; or by `Refused` / `Failed`.
+    ScanVolume {
+        root: PathBuf,
+        exclude_dirs: Vec<PathBuf>,
+        /// Minimum time between two progress messages.
+        progress_ms: u64,
+    },
 }
 
 /// The helper's answer.
@@ -51,7 +63,32 @@ pub enum Response {
     Refused { reason: String },
     /// The action was allowed but could not run.
     Failed { kind: FailureKind, message: String },
+    /// A volume scan is under way.
+    ScanProgress {
+        files: u64,
+        dirs: u64,
+        logical: u64,
+        allocated: u64,
+    },
+    /// The next directories of the scanned tree, in depth-first pre-order,
+    /// numbered on from the root (node 0) across all pieces.
+    ScanNodes { nodes: Vec<WireNode> },
+    /// The scan is complete; `root` holds the files directly in the root.
+    ScanFinished {
+        root: WireUsage,
+        skipped: Vec<(PathBuf, String)>,
+        elapsed_ms: u64,
+    },
 }
+
+/// One directory of a scanned tree: parent node, name, and the files
+/// directly inside it. Sent as a JSON array to keep messages small.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireNode(pub u32, pub String, pub WireUsage);
+
+/// Files, logical bytes and on-disk bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireUsage(pub u64, pub u64, pub u64);
 
 /// What an action the helper ran did. diskmate writes it to its journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +178,11 @@ mod tests {
                 paths: vec![PathBuf::from(r"C:\Windows\Temp\a")],
             },
             Request::AnalyzeComponentStore,
+            Request::ScanVolume {
+                root: PathBuf::from(r"C:\"),
+                exclude_dirs: vec![PathBuf::from(r"C:\Big")],
+                progress_ms: 100,
+            },
         ];
         for request in requests {
             let mut buf = Vec::new();

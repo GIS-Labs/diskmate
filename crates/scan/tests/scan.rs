@@ -112,6 +112,47 @@ fn excluded_directories_are_left_out() {
     assert_eq!((all.files, all.logical), (4, 7100));
 }
 
+/// root/
+///   a/
+///     x.bin  4000  (linked as a/b/x2.bin and outside/x3.bin)
+///     b/
+///       x2.bin
+///       y.bin   300  (linked as a/y2.bin)
+///     y2.bin
+///   outside/
+///     x3.bin
+#[test]
+fn hard_links_count_once_where_deleting_frees_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(&root.join("a/x.bin"), 4000);
+    write(&root.join("a/b/y.bin"), 300);
+    fs::hard_link(root.join("a/x.bin"), root.join("a/b/x2.bin")).unwrap();
+    fs::hard_link(root.join("a/b/y.bin"), root.join("a/y2.bin")).unwrap();
+    fs::create_dir_all(root.join("outside")).unwrap();
+    fs::hard_link(root.join("a/x.bin"), root.join("outside/x3.bin")).unwrap();
+
+    let output = scan(&ScanOptions::new(root), &CancelToken::new(), |_| {}).unwrap();
+    let all = output.tree.node(output.tree.root()).total;
+    assert_eq!((all.files, all.logical), (2, 4300), "each file once");
+    // x has links in a and outside: it sits in the root.
+    assert_eq!(output.tree.node(output.tree.root()).own.logical, 4000);
+    // y has links in a and a/b: it sits in a.
+    assert_eq!(total(&output, &root.join("a")).logical, 300);
+    assert_eq!(total(&output, &root.join("a/b")), Usage::default());
+
+    // Scanning only a: x has a link outside, so deleting a would not free
+    // it and it is not counted.
+    let output = scan(
+        &ScanOptions::new(root.join("a")),
+        &CancelToken::new(),
+        |_| {},
+    )
+    .unwrap();
+    let a = output.tree.node(output.tree.root()).total;
+    assert_eq!((a.files, a.logical), (1, 300));
+}
+
 #[test]
 fn reports_progress_and_finishes_with_totals() {
     let dir = tempfile::tempdir().unwrap();
@@ -282,4 +323,28 @@ fn unreadable_directory_is_skipped() {
     assert_eq!(output.skipped[0].path, locked);
     let all = output.tree.node(output.tree.root()).total;
     assert_eq!((all.files, all.logical), (1, 10));
+}
+
+/// Files compressed by `compact /exe` look like ordinary files from outside;
+/// only their stored size shows the compression.
+#[cfg(windows)]
+#[test]
+fn files_windows_compressed_count_with_their_stored_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("text.txt");
+    fs::write(&file, "diskmate compression test line\n".repeat(100_000)).unwrap();
+    let status = std::process::Command::new("compact.exe")
+        .args(["/c", "/exe:xpress4k"])
+        .arg(&file)
+        .stdout(std::process::Stdio::null())
+        .status();
+    if !status.is_ok_and(|s| s.success()) {
+        eprintln!("compact /exe is not available here; skipping");
+        return;
+    }
+
+    let output = scan(&ScanOptions::new(dir.path()), &CancelToken::new(), |_| {}).unwrap();
+    let all = output.tree.node(output.tree.root()).total;
+    assert_eq!(all.logical, 3_100_000);
+    assert!(all.allocated < all.logical / 4, "{all:?}");
 }

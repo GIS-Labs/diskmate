@@ -1,6 +1,6 @@
 [package]
 name = "diskmate-scan"
-description = "Scan engine: walks directories and aggregates sizes."
+description = "Scan engine: walks directories or reads the NTFS MFT, and aggregates sizes."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,7 +11,12 @@ publish.workspace = true
 jwalk.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+] }
 
 [dev-dependencies]
 tempfile.workspace = true

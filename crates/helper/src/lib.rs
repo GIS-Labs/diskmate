@@ -20,7 +20,9 @@
 //! # What keeps it safe
 //!
 //! - **Whitelist.** A request names a rule id and paths, nothing else; there
-//!   is no request that carries a command line or a program. The helper
+//!   is no request that carries a command line or a program. The one other
+//!   request is read-only: reading the master file table of a drive for a
+//!   fast scan ([`scan`]), which names only the drive root. The helper
 //!   uses its own compiled-in copy of the rules, runs only rules marked
 //!   `admin = true` with action `delete`, `command` or `compact-vdisk`,
 //!   only on paths that rule matches on this machine, and refuses any path
@@ -74,6 +76,7 @@ pub mod caller;
 pub mod client;
 pub mod policy;
 pub mod protocol;
+pub mod scan;
 pub mod serve;
 #[cfg(windows)]
 pub mod server;
@@ -83,6 +86,7 @@ pub mod win;
 pub use client::{install_is_admin_only, ClientError, Helper};
 pub use policy::{Approved, Policy, Refusal};
 pub use protocol::{FailureKind, ProgramOutput, Request, Response, RunResult, PROTOCOL_VERSION};
+pub use scan::ScanFailure;
 
 /// Command-line arguments of `diskmate-helper.exe`:
 /// `--pipe <name> --user <SID>`.

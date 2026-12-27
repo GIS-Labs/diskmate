@@ -68,6 +68,10 @@ pub fn handle(policy: &Policy, env: &dyn Environment, request: Request) -> Respo
             Ok(output) => Response::Analysis(program_output(&output)),
             Err(err) => failed(&err),
         },
+        // Answered by several messages: see `crate::scan::serve`.
+        Request::ScanVolume { .. } => Response::Refused {
+            reason: "a volume scan cannot be answered with a single message".into(),
+        },
     }
 }
 
