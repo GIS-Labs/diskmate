@@ -14,7 +14,7 @@ use diskmate_rules::{Action, Estimate, Resolved, Risk, SystemEnvironment, Usage}
 use diskmate_scan::{scan, CancelToken, ScanError, ScanOptions};
 
 use crate::component_store;
-use crate::findings::{self, Finding, Reclaim};
+use crate::findings::{self, Category, Finding, Reclaim};
 
 pub use diskmate_rules::bundled_rules;
 
@@ -29,6 +29,12 @@ pub enum Update {
         fraction: f32,
         /// Space the actionable rules can free, found so far.
         found: u64,
+        /// `found`, split by category (indexed by [`Category::index`]).
+        found_by_category: [u64; Category::COUNT],
+        /// Category being measured. Paths are measured one category after
+        /// the other, in [`Category::ALL`] order, so the categories before it
+        /// are done and the ones after it have not started.
+        category: Category,
         /// Directory being measured.
         current: PathBuf,
     },
@@ -63,25 +69,34 @@ pub fn run(
         return None;
     }
 
-    // Each path once, remembering whether it counts as reclaimable.
-    let mut paths: Vec<(PathBuf, bool)> = Vec::new();
+    // Each path once, remembering whether it counts as reclaimable and the
+    // category of the first rule that matched it.
+    let mut paths: Vec<Target> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
     for rule in resolved.rules() {
         // Only sizes that the action frees in full count as found.
         let counts = rule.rule.risk != Risk::Forbidden
             && rule.rule.action != Action::None
             && rule.rule.estimate == Estimate::Size;
+        let category = Category::of(&rule.rule.group);
         for path in &rule.paths {
             let reclaimable = counts && resolved.forbidden_by(path).is_none();
             match seen.get(&key(path)) {
-                Some(&i) => paths[i].1 |= reclaimable,
+                Some(&i) => paths[i].reclaimable |= reclaimable,
                 None => {
                     seen.insert(key(path), paths.len());
-                    paths.push((path.clone(), reclaimable));
+                    paths.push(Target {
+                        path: path.clone(),
+                        reclaimable,
+                        category,
+                    });
                 }
             }
         }
     }
+    // One category after the other, so the scan page can show them finish
+    // in turn. The sort is stable: within a category the rule order stays.
+    paths.sort_by_key(|t| t.category.index());
 
     let sizes = measure(&paths, exclude_dirs, cancel, &mut on_update)?;
     let lookup = |path: &Path| sizes.get(&key(path)).copied();
@@ -121,8 +136,17 @@ pub fn run(
     })
 }
 
+/// A path to measure.
+#[derive(Debug, Clone)]
+struct Target {
+    path: PathBuf,
+    /// Its size counts as found space.
+    reclaimable: bool,
+    category: Category,
+}
+
 fn measure(
-    paths: &[(PathBuf, bool)],
+    paths: &[Target],
     exclude_dirs: &[PathBuf],
     cancel: &CancelToken,
     on_update: &mut impl FnMut(Update),
@@ -130,8 +154,11 @@ fn measure(
     let excluded: Vec<String> = exclude_dirs.iter().map(|d| key(d)).collect();
     let mut sizes = HashMap::new();
     let mut found = 0u64;
+    let mut by_category = [0u64; Category::COUNT];
     let total = paths.len().max(1) as f32;
-    for (i, (path, reclaimable)) in paths.iter().enumerate() {
+    for (i, target) in paths.iter().enumerate() {
+        let path = &target.path;
+        let category = target.category;
         if cancel.is_cancelled() {
             return None;
         }
@@ -139,6 +166,8 @@ fn measure(
         on_update(Update::Measuring {
             fraction,
             found,
+            found_by_category: by_category,
+            category,
             current: path.clone(),
         });
         let k = key(path);
@@ -149,6 +178,8 @@ fn measure(
             on_update(Update::Measuring {
                 fraction,
                 found,
+                found_by_category: by_category,
+                category,
                 current: current.to_path_buf(),
             })
         }) {
@@ -159,14 +190,18 @@ fn measure(
                 continue;
             }
         };
-        if *reclaimable {
+        if target.reclaimable {
             found = found.saturating_add(usage.allocated);
+            let slot = &mut by_category[category.index()];
+            *slot = slot.saturating_add(usage.allocated);
         }
         sizes.insert(k, usage);
     }
     on_update(Update::Measuring {
         fraction: 1.0,
         found,
+        found_by_category: by_category,
+        category: Category::ALL[Category::COUNT - 1],
         current: PathBuf::new(),
     });
     Some(sizes)
@@ -249,11 +284,16 @@ mod tests {
         std::fs::create_dir_all(&skip).unwrap();
         std::fs::write(skip.join("y"), vec![0u8; 50]).unwrap();
 
+        let target = |path: PathBuf, reclaimable: bool| Target {
+            path,
+            reclaimable,
+            category: Category::Dev,
+        };
         let paths = vec![
-            (dir.path().join("d"), true),
-            (dir.path().join("f"), false),
-            (dir.path().join("missing"), true),
-            (skip.clone(), true),
+            target(dir.path().join("d"), true),
+            target(dir.path().join("f"), false),
+            target(dir.path().join("missing"), true),
+            target(skip.clone(), true),
         ];
         let mut updates = Vec::new();
         let sizes = measure(&paths, &[skip], &CancelToken::new(), &mut |u| {
@@ -266,11 +306,15 @@ mod tests {
         assert_eq!(sizes.len(), 2, "missing and excluded paths have no size");
         match updates.last().unwrap() {
             Update::Measuring {
-                fraction, found, ..
+                fraction,
+                found,
+                found_by_category,
+                ..
             } => {
                 assert_eq!(*fraction, 1.0);
                 // Only the reclaimable directory counts; at least its bytes.
                 assert!(*found >= 3000);
+                assert_eq!(found_by_category[Category::Dev.index()], *found);
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -281,7 +325,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cancel = CancelToken::new();
         cancel.cancel();
-        let paths = vec![(dir.path().to_path_buf(), true)];
+        let paths = vec![Target {
+            path: dir.path().to_path_buf(),
+            reclaimable: true,
+            category: Category::System,
+        }];
         assert!(measure(&paths, &[], &cancel, &mut |_| {}).is_none());
     }
 }

@@ -1,0 +1,360 @@
+// History, About, the confirmation dialog and the appearance menu: the
+// existing layouts in the colours, type and cards of the new design.
+
+import { ListView, AboutSlint } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Button, Surface, Tag } from "widgets.slint";
+
+export struct HistoryRow {
+    id: string,
+    when: string,
+    name: string,
+    // 1 recycle bin, 2 permanent delete, 3 command, 4 migrate, 5 compact
+    action: int,
+    paths: string,
+    size: string,
+    // 0 running, 1 done, 2 failed, 3 interrupted
+    status: int,
+    detail: string,
+    can-undo: bool,
+    undone: bool,
+}
+
+component PageTitle inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 4px;
+    Text {
+        text: root.title;
+        font-size: Theme.title;
+        font-weight: 600;
+        color: Theme.text;
+    }
+    if root.subtitle != "": Text {
+        text: root.subtitle;
+        font-size: Theme.body;
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+}
+
+export component HistoryPage inherits Rectangle {
+    in property <[HistoryRow]> rows;
+    in property <bool> busy;
+    in property <string> message;
+    callback undo(string);
+    callback refresh();
+    callback back();
+    HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            width: min(root.width, 1080px);
+            padding: Theme.page-padding;
+            padding-top: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 10px;
+                PageTitle {
+                    horizontal-stretch: 1;
+                    title: @tr("History");
+                    subtitle: @tr("Items moved to the Recycle Bin and migrated folders can be undone. Items deleted directly, commands and compacted disks cannot.");
+                }
+                VerticalLayout {
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Button {
+                            text: @tr("Refresh");
+                            icon: Icons.rescan;
+                            enabled: !root.busy;
+                            clicked => { root.refresh(); }
+                        }
+                        Button {
+                            text: @tr("Back");
+                            primary: true;
+                            enabled: !root.busy;
+                            clicked => { root.back(); }
+                        }
+                    }
+                }
+            }
+            if root.message != "": Text {
+                text: root.message;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if root.rows.length == 0: Text {
+                text: @tr("Nothing has been done yet.");
+                color: Theme.text-2;
+            }
+            ListView {
+                vertical-stretch: 1;
+                for row in root.rows: VerticalLayout {
+                    padding-right: 12px;
+                    padding-bottom: 8px;
+                    Surface {
+                        HorizontalLayout {
+                            padding: 14px;
+                            padding-left: 18px;
+                            spacing: 14px;
+                            Text {
+                                text: row.when;
+                                font-size: Theme.caption;
+                                color: Theme.text-3;
+                                min-width: 90px;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    font-size: Theme.body;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    overflow: elide;
+                                    text: (row.name != "" ? row.name + " · " : "")
+                                        + (row.action == 1 ? @tr("Moved to the Recycle Bin")
+                                        : row.action == 2 ? @tr("Deleted permanently")
+                                        : row.action == 3 ? @tr("Ran a command")
+                                        : row.action == 4 ? @tr("Migrated")
+                                        : @tr("Compacted a virtual disk"));
+                                }
+                                Text {
+                                    text: row.paths;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.caption;
+                                    color: Theme.text-2;
+                                    overflow: elide;
+                                }
+                                if row.detail != "": Text {
+                                    text: row.detail;
+                                    color: row.status == 1 ? Theme.text-2 : Theme.critical;
+                                    font-size: Theme.caption;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: row.size;
+                                    font-size: Theme.body;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    horizontal-alignment: right;
+                                    min-width: 70px;
+                                }
+                                Text {
+                                    horizontal-alignment: right;
+                                    font-size: Theme.caption;
+                                    color: row.undone ? Theme.text-2 : row.status == 1 ? Theme.success : row.status == 0 ? Theme.text-2 : Theme.critical;
+                                    text: row.undone ? @tr("Undone")
+                                        : row.status == 0 ? @tr("Running")
+                                        : row.status == 1 ? @tr("Done")
+                                        : row.status == 2 ? @tr("Failed")
+                                        : @tr("Interrupted");
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                min-width: 80px;
+                                if row.can-undo: Button {
+                                    text: @tr("Undo");
+                                    enabled: !root.busy;
+                                    clicked => { root.undo(row.id); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AboutPage inherits Rectangle {
+    in property <string> version;
+    callback back();
+    callback open-logs();
+    HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            width: min(root.width, 720px);
+            padding: Theme.page-padding;
+            padding-top: 16px;
+            spacing: 16px;
+            alignment: start;
+            Surface {
+                border-radius: 12px;
+                VerticalLayout {
+                    padding: 28px;
+                    spacing: 14px;
+                    PageTitle {
+                        title: "diskmate " + root.version;
+                        subtitle: @tr("An open-source tool that explains what is using space on your Windows C: drive and helps you clean it up safely.");
+                    }
+                    Text {
+                        text: @tr("Licensed under MIT or Apache-2.0. Source code: https://github.com/GIS-Labs/diskmate");
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: @tr("Icons: Fluent UI System Icons by Microsoft (MIT).");
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: @tr("diskmate is built with Slint, a toolkit for native user interfaces.");
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        AboutSlint {
+                            max-width: 300px;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        Button {
+                            text: @tr("Open log folder");
+                            icon: Icons.folder;
+                            clicked => { root.open-logs(); }
+                        }
+                        Button {
+                            text: @tr("Back");
+                            primary: true;
+                            clicked => { root.back(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ConfirmDialog inherits Rectangle {
+    in property <string> message;
+    callback accepted();
+    callback rejected();
+    background: Theme.scrim;
+    TouchArea { }
+    Rectangle {
+        width: min(480px, parent.width - 40px);
+        height: self.preferred-height;
+        background: Theme.card;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow;
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            Text {
+                text: @tr("Start cleaning?");
+                font-size: Theme.drawer-title;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Text {
+                text: root.message;
+                font-size: Theme.body;
+                wrap: word-wrap;
+                color: Theme.text-2;
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+                Button {
+                    text: @tr("Cancel");
+                    clicked => { root.rejected(); }
+                }
+                Button {
+                    text: @tr("Start");
+                    primary: true;
+                    clicked => { root.accepted(); }
+                }
+            }
+        }
+    }
+}
+
+// The appearance menu under the title bar button.
+export component ThemeMenu inherits Rectangle {
+    in property <int> mode;
+    callback picked(int);
+    callback dismissed();
+    property <bool> shown;
+    init => { root.shown = true; }
+    // Clicks outside the menu close it.
+    TouchArea {
+        clicked => { root.dismissed(); }
+    }
+    Rectangle {
+        x: parent.width - self.width - 112px;
+        y: Theme.titlebar-height - 4px + (root.shown ? 0 : -4px);
+        animate y { duration: 120ms; easing: ease-out; }
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: 120ms; }
+        width: 248px;
+        height: menu.preferred-height;
+        background: Theme.flyout;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow;
+        TouchArea { }
+        menu := VerticalLayout {
+            padding: 4px;
+            HorizontalLayout {
+                padding-left: 12px;
+                Text {
+                    text: @tr("Appearance");
+                    font-size: Theme.caption;
+                    color: Theme.text-3;
+                    height: 28px;
+                    vertical-alignment: center;
+                }
+            }
+            for label[i] in [@tr("Follow Windows"), @tr("Dark"), @tr("Light")]: Rectangle {
+                height: 36px;
+                border-radius: 4px;
+                background: item-touch.has-hover ? Theme.hover : transparent;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    Text {
+                        text: label;
+                        font-size: Theme.body;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: Icons.check;
+                            colorize: Theme.accent;
+                            width: 16px;
+                            height: 16px;
+                            opacity: root.mode == i ? 1 : 0;
+                        }
+                    }
+                }
+                item-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.picked(i); }
+                }
+            }
+        }
+    }
+}

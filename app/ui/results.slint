@@ -1,0 +1,837 @@
+// Results page and the details drawer.
+
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Ring, Segment, CheckMark, Button, Tag, IconTile, Bar, Surface, Notice, Figure } from "widgets.slint";
+import { Names } from "scan.slint";
+
+// One row of the results list.
+export struct Card {
+    // Index of the finding on the Rust side.
+    id: int,
+    // Group heading shown above the row: -1 none, 0 safe, 1 needs
+    // confirming, 2 better moved.
+    header: int,
+    name: string,
+    category: int,
+    // See Icons.item.
+    icon: int,
+    // How it is handled: 0 not automatically, 1 deleted directly,
+    // 2 Recycle Bin, 3 system command, 4 virtual disk compacted, 5 moved.
+    how: int,
+    // Has a check box (everything but migrations and info-only items).
+    checkable: bool,
+    checked: bool,
+    // Needs confirming and was confirmed in the drawer.
+    confirmed: bool,
+    // Needs administrator rights diskmate does not have yet.
+    admin: bool,
+    // The figure on the right: space it frees, or space it takes when
+    // that is not known.
+    size: string,
+    // What the figure is: 0 can be freed, 1 can be freed (less than it
+    // takes, see `used`), 2 takes; known after compacting, 3 takes; needs
+    // admin to estimate, 4 takes; known after running, 5 can be moved.
+    size-kind: int,
+    used: string,
+    // Bar length, already scaled (0 to 1).
+    bar: float,
+}
+
+// One entry of the category legend.
+export struct LegendItem {
+    category: int,
+    value: string,
+    // `value` is space that can be moved, not freed.
+    migrate: bool,
+}
+
+export struct PathRow {
+    path: string,
+    age: string,
+    size: string,
+    checked: bool,
+    blocked: bool,
+}
+
+export global HowText {
+    public pure function label(how: int) -> string {
+        if how == 1 { return @tr("Deleted directly, regenerated when needed"); }
+        if how == 2 { return @tr("Moved to the Recycle Bin, can be restored"); }
+        if how == 3 { return @tr("Runs a system command"); }
+        if how == 4 { return @tr("Compacts the virtual disk, data stays"); }
+        if how == 5 { return @tr("Moved to another drive, a link stays"); }
+        return @tr("Explained only, not cleaned automatically");
+    }
+}
+
+component GroupHeader inherits HorizontalLayout {
+    in property <int> group;
+    spacing: 8px;
+    padding-top: 12px;
+    padding-bottom: 8px;
+    padding-left: 4px;
+    Text {
+        text: root.group == 0 ? @tr("Safe to clean") : root.group == 1 ? @tr("Needs your decision") : @tr("Better moved to another drive");
+        font-size: Theme.group;
+        font-weight: 600;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    Text {
+        text: root.group == 0 ? @tr("Caches and temporary files, rebuilt when needed")
+            : root.group == 1 ? @tr("Read the details first, then tick")
+            : @tr("Your own data; move it to another drive, a link keeps the old path working");
+        font-size: Theme.caption;
+        color: Theme.text-2;
+        vertical-alignment: center;
+        overflow: elide;
+        horizontal-stretch: 1;
+    }
+}
+
+component ResultRow inherits Rectangle {
+    in property <Card> card;
+    in property <bool> narrow;
+    callback open();
+    callback toggle();
+    height: 62px;
+    surface := Surface {
+        hoverable: true;
+        hovered: touch.has-hover;
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.open(); }
+        }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 14px;
+            spacing: 14px;
+            VerticalLayout {
+                alignment: center;
+                width: 18px;
+                if root.card.checkable: CheckMark {
+                    checked: root.card.checked;
+                    clicked => { root.toggle(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconTile {
+                    category: root.card.category;
+                    icon: Icons.item(root.card.icon);
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: root.card.name;
+                        font-size: Theme.body;
+                        font-weight: 600;
+                        color: Theme.text;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-stretch: 0;
+                    }
+                    if root.card.admin: Tag { text: @tr("Needs admin"); }
+                    if root.card.confirmed: Tag {
+                        text: @tr("Confirmed");
+                        fg: Theme.accent;
+                        fill: Theme.selected;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: Icons.how(root.card.how);
+                            colorize: Theme.text-3;
+                            width: 12px;
+                            height: 12px;
+                        }
+                    }
+                    Text {
+                        text: HowText.label(root.card.how);
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Bar {
+                    width: root.narrow ? 96px : 160px;
+                    value: root.card.bar;
+                    tint: Theme.category(root.card.category);
+                    dim: root.card.size-kind >= 2;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                width: root.narrow ? 120px : 132px;
+                spacing: 0px;
+                Text {
+                    text: root.card.size;
+                    font-size: Theme.body;
+                    font-weight: 600;
+                    color: Theme.text;
+                    horizontal-alignment: right;
+                }
+                Text {
+                    text: root.card.size-kind == 0 ? @tr("can be freed")
+                        : root.card.size-kind == 1 ? @tr("uses {}", root.card.used)
+                        : root.card.size-kind == 2 ? @tr("uses · known after compacting")
+                        : root.card.size-kind == 3 ? @tr("uses · admin needed to estimate")
+                        : root.card.size-kind == 5 ? @tr("can be moved")
+                        : @tr("uses · known afterwards");
+                    font-size: Theme.caption-small;
+                    color: Theme.text-3;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: Icons.chevron;
+                    colorize: Theme.text-3;
+                    width: 14px;
+                    height: 14px;
+                }
+            }
+        }
+    }
+}
+
+component LegendEntry inherits Rectangle {
+    in property <LegendItem> item;
+    in property <bool> selected;
+    callback clicked();
+    height: 32px;
+    border-radius: 6px;
+    background: root.selected ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+    border-width: root.selected ? 1px : 0;
+    border-color: Theme.accent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: Theme.category(root.item.category);
+                drop-shadow-blur: Theme.dark ? 8px : 0;
+                drop-shadow-color: Theme.category(root.item.category).with-alpha(0.6);
+            }
+        }
+        Text {
+            text: Names.category(root.item.category);
+            font-size: Theme.body;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.item.migrate ? @tr("move {}", root.item.value) : root.item.value;
+            font-size: Theme.caption;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component SplitLine inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> value;
+    spacing: 6px;
+    VerticalLayout {
+        alignment: center;
+        Image {
+            source: root.icon;
+            colorize: Theme.text-3;
+            width: 12px;
+            height: 12px;
+        }
+    }
+    Text {
+        text: root.label;
+        font-size: Theme.caption;
+        color: Theme.text-2;
+        horizontal-stretch: 1;
+    }
+    Text {
+        text: root.value;
+        font-size: Theme.caption;
+        color: Theme.text-2;
+    }
+}
+
+export component ResultsPage inherits Rectangle {
+    in property <string> chosen-number;
+    in property <string> chosen-unit;
+    in property <string> chosen;
+    in property <int> chosen-count;
+    in property <string> direct;
+    in property <string> recycled;
+    in property <string> unknown-names;
+    in property <bool> runnable;
+    in property <[Card]> cards;
+    in property <bool> any-results;
+    in property <[Segment]> segments;
+    in property <[LegendItem]> legend;
+    in property <int> filter: -1;
+    in property <string> notice;
+    callback open-card(int);
+    callback toggle-card(int);
+    callback set-filter(int);
+    callback clean();
+    callback rescan();
+
+    property <bool> narrow: root.width < Theme.wide-breakpoint;
+    property <length> content-width: min(root.width, Theme.content-max);
+
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: root.content-width;
+
+            // Two columns: summary on the left, list on the right.
+            if !root.narrow: HorizontalLayout {
+                padding: Theme.page-padding;
+                padding-top: 8px;
+                spacing: 20px;
+                VerticalLayout {
+                    width: 360px;
+                    spacing: 16px;
+                    alignment: start;
+                    Surface {
+                        border-radius: 12px;
+                        VerticalLayout {
+                            padding: 24px;
+                            spacing: 16px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Ring {
+                                    size: 220px;
+                                    thickness: 16px;
+                                    segments: root.segments;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: @tr("Selected to free");
+                                            font-size: Theme.caption;
+                                            color: Theme.text-2;
+                                            horizontal-alignment: center;
+                                        }
+                                        Figure {
+                                            number: root.chosen-number;
+                                            unit: root.chosen-unit;
+                                        }
+                                        Text {
+                                            text: @tr("{} items", root.chosen-count);
+                                            font-size: Theme.caption;
+                                            color: Theme.text-3;
+                                            horizontal-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                            GridLayout {
+                                spacing-horizontal: 8px;
+                                spacing-vertical: 2px;
+                                for item[i] in root.legend: LegendEntry {
+                                    row: i / 2;
+                                    col: mod(i, 2);
+                                    item: item;
+                                    selected: root.filter == item.category;
+                                    clicked => { root.set-filter(item.category); }
+                                }
+                            }
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.stroke;
+                            }
+                            VerticalLayout {
+                                spacing: 6px;
+                                SplitLine {
+                                    icon: Icons.delete;
+                                    label: @tr("Freed directly");
+                                    value: root.direct;
+                                }
+                                SplitLine {
+                                    icon: Icons.recycle;
+                                    label: @tr("To the Recycle Bin, can be restored");
+                                    value: root.recycled;
+                                }
+                                if root.unknown-names != "": Text {
+                                    text: @tr("What {} can free is only known afterwards; not counted", root.unknown-names);
+                                    font-size: Theme.caption;
+                                    color: Theme.text-3;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Button {
+                            text: @tr("Scan again");
+                            clicked => { root.rescan(); }
+                        }
+                        Button {
+                            horizontal-stretch: 1;
+                            text: @tr("Clean selected {}", root.chosen);
+                            primary: true;
+                            glow: true;
+                            enabled: root.runnable;
+                            clicked => { root.clean(); }
+                        }
+                    }
+                    if root.notice != "": Text {
+                        text: root.notice;
+                        font-size: Theme.caption;
+                        color: Theme.caution;
+                        wrap: word-wrap;
+                    }
+                }
+                list := VerticalLayout {
+                    horizontal-stretch: 1;
+                    if !root.any-results: Text {
+                        text: @tr("Nothing to clean was found.");
+                        color: Theme.text-2;
+                        horizontal-alignment: center;
+                    }
+                    ListView {
+                        vertical-stretch: 1;
+                        for card in root.cards: VerticalLayout {
+                            padding-right: 12px;
+                            padding-bottom: 8px;
+                            if card.header >= 0: GroupHeader { group: card.header; }
+                            ResultRow {
+                                card: card;
+                                narrow: false;
+                                open => { root.open-card(card.id); }
+                                toggle => { root.toggle-card(card.id); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // One column: the summary shrinks to one row above the list.
+            if root.narrow: VerticalLayout {
+                padding: Theme.page-padding;
+                padding-top: 8px;
+                spacing: 12px;
+                Surface {
+                    border-radius: 12px;
+                    HorizontalLayout {
+                        padding: 16px;
+                        spacing: 16px;
+                        Ring {
+                            size: 120px;
+                            thickness: 10px;
+                            segments: root.segments;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: @tr("Selected to free");
+                                font-size: Theme.caption;
+                                color: Theme.text-2;
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                Figure {
+                                    number: root.chosen-number;
+                                    unit: root.chosen-unit;
+                                    size: 36px;
+                                }
+                            }
+                            SplitLine {
+                                icon: Icons.delete;
+                                label: @tr("Freed directly");
+                                value: root.direct;
+                            }
+                            SplitLine {
+                                icon: Icons.recycle;
+                                label: @tr("To the Recycle Bin, can be restored");
+                                value: root.recycled;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            Button {
+                                text: @tr("Clean selected {}", root.chosen);
+                                primary: true;
+                                glow: true;
+                                enabled: root.runnable;
+                                clicked => { root.clean(); }
+                            }
+                            Button {
+                                text: @tr("Scan again");
+                                clicked => { root.rescan(); }
+                            }
+                        }
+                    }
+                }
+                if root.notice != "": Text {
+                    text: root.notice;
+                    font-size: Theme.caption;
+                    color: Theme.caution;
+                    wrap: word-wrap;
+                }
+                if !root.any-results: Text {
+                    text: @tr("Nothing to clean was found.");
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for card in root.cards: VerticalLayout {
+                        padding-right: 12px;
+                        padding-bottom: 8px;
+                        if card.header >= 0: GroupHeader { group: card.header; }
+                        ResultRow {
+                            card: card;
+                            narrow: true;
+                            open => { root.open-card(card.id); }
+                            toggle => { root.toggle-card(card.id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component StatBox inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> highlight;
+    border-radius: 10px;
+    background: Theme.dark ? #FFFFFF08 : #00000005;
+    border-width: 1px;
+    border-color: root.highlight ? Theme.accent.with-alpha(0.6) : Theme.stroke;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 2px;
+        Text {
+            text: root.label;
+            font-size: Theme.caption;
+            color: Theme.text-2;
+        }
+        Text {
+            text: root.value;
+            font-family: Theme.font-number;
+            font-size: Theme.stat;
+            font-weight: 600;
+            color: root.highlight ? Theme.accent : Theme.text;
+        }
+    }
+}
+
+export component Drawer inherits Rectangle {
+    in property <string> name;
+    in property <int> category;
+    in property <int> icon;
+    // Group: 0 safe, 1 needs confirming, 2 better moved.
+    in property <int> group;
+    in property <int> how;
+    in property <string> used;
+    in property <string> chosen;
+    in property <string> explain;
+    in property <string> command;
+    in property <bool> per-path;
+    in property <bool> actionable;
+    in property <bool> runnable;
+    in property <int> checked-count;
+    in property <[PathRow]> paths;
+    in-out property <string> destination;
+    callback close();
+    callback path-toggled(int, bool);
+    callback accepted();
+
+    property <bool> shown;
+    init => {
+        root.shown = true;
+        keys.focus();
+    }
+
+    background: root.shown ? Theme.scrim : transparent;
+    animate background { duration: 150ms; }
+    TouchArea {
+        clicked => { root.close(); }
+    }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    panel := Rectangle {
+        width: min(520px, parent.width);
+        x: root.shown ? parent.width - self.width : parent.width;
+        animate x { duration: 200ms; easing: ease-out; }
+        height: parent.height;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow;
+        // Swallow clicks so they do not close the drawer.
+        TouchArea { }
+        VerticalLayout {
+            VerticalLayout {
+                padding: 24px;
+                padding-bottom: 12px;
+                spacing: 16px;
+                vertical-stretch: 1;
+                HorizontalLayout {
+                    spacing: 14px;
+                    IconTile {
+                        category: root.category;
+                        icon: Icons.item(root.icon);
+                        size: 40px;
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: root.name;
+                            font-size: Theme.drawer-title;
+                            font-weight: 600;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            Tag {
+                                text: root.group == 0 ? @tr("Safe to clean") : root.group == 1 ? @tr("Needs confirming") : @tr("Better moved");
+                                fg: root.group == 1 ? Theme.caution : root.group == 0 ? Theme.success : Theme.accent;
+                                fill: root.group == 1 ? Theme.caution-bg : Theme.hover;
+                            }
+                            Tag { text: Names.category(root.category); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 6px;
+                            background: close-touch.has-hover ? Theme.hover : transparent;
+                            Image {
+                                source: Icons.dismiss;
+                                colorize: Theme.text-2;
+                                width: 16px;
+                                height: 16px;
+                            }
+                            close-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.close(); }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    StatBox {
+                        label: @tr("Uses");
+                        value: root.used;
+                    }
+                    StatBox {
+                        label: root.how == 5 ? @tr("Moved when ticked") : @tr("Freed when ticked");
+                        value: root.chosen;
+                        highlight: true;
+                    }
+                }
+                Text {
+                    text: root.explain;
+                    font-size: Theme.body;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                Notice {
+                    caution: root.how == 2;
+                    icon: Icons.how(root.how);
+                    title: HowText.label(root.how);
+                    detail: root.how == 1 ? @tr("Not moved to the Recycle Bin: the space is freed at once; this cannot be undone.")
+                        : root.how == 2 ? @tr("Ticked files can be restored from the Recycle Bin or from History.")
+                        : root.how == 3 ? root.command
+                        : root.how == 4 ? @tr("Needs administrator rights. Quit Docker Desktop or run wsl --shutdown first.")
+                        : root.how == 5 ? @tr("The ticked folders move to the folder below; a link in the old place keeps programs working.")
+                        : "";
+                }
+                if root.how == 5 && root.actionable: HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: @tr("Move to");
+                        font-size: Theme.body;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        height: 34px;
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: Theme.window-bg;
+                        border-width: 1px;
+                        border-color: input.has-focus ? Theme.accent : Theme.stroke-strong;
+                        input := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            text <=> root.destination;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.caption;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            single-line: true;
+                        }
+                        if input.text == "": Text {
+                            x: 10px;
+                            text: @tr("For example D:\\diskmate-migrated");
+                            font-size: Theme.caption;
+                            color: Theme.text-3;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    Text {
+                        text: root.per-path ? @tr("Files (ticked {} / {})", root.checked-count, root.paths.length) : @tr("Paths ({})", root.paths.length);
+                        font-size: Theme.body;
+                        font-weight: 600;
+                        color: Theme.text;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: @tr("Largest first");
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        vertical-alignment: center;
+                    }
+                }
+                Surface {
+                    vertical-stretch: 1;
+                    min-height: 120px;
+                    ListView {
+                        for row[i] in root.paths: Rectangle {
+                            height: 36px;
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 18px;
+                                spacing: 12px;
+                                if root.per-path && root.actionable: VerticalLayout {
+                                    alignment: center;
+                                    CheckMark {
+                                        checked: row.checked;
+                                        enabled: !row.blocked;
+                                        clicked => { root.path-toggled(i, !row.checked); }
+                                    }
+                                }
+                                Text {
+                                    text: row.path;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.caption;
+                                    font-weight: 600;
+                                    color: row.blocked ? Theme.text-3 : Theme.text;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                if row.blocked: VerticalLayout {
+                                    alignment: center;
+                                    Tag {
+                                        text: @tr("Protected");
+                                        fg: Theme.critical;
+                                    }
+                                }
+                                Text {
+                                    text: row.age;
+                                    font-size: Theme.caption;
+                                    color: Theme.text-3;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                    min-width: 64px;
+                                }
+                                Text {
+                                    text: row.size;
+                                    font-size: Theme.caption;
+                                    color: Theme.text-2;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                    min-width: 64px;
+                                }
+                            }
+                            if i > 0: Rectangle {
+                                y: 0;
+                                height: 1px;
+                                background: Theme.stroke;
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.stroke;
+            }
+            HorizontalLayout {
+                padding: 16px;
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 10px;
+                Text {
+                    text: !root.actionable ? @tr("Nothing is done automatically for this item.")
+                        : root.how == 5 ? @tr("Moving starts right away, after you confirm.")
+                        : @tr("Back in the list, everything ticked is cleaned together.");
+                    font-size: Theme.caption;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                }
+                Button {
+                    text: root.actionable ? @tr("Cancel") : @tr("Close");
+                    clicked => { root.close(); }
+                }
+                if root.actionable: Button {
+                    primary: true;
+                    enabled: root.runnable;
+                    text: root.how == 5 ? @tr("Move")
+                        : root.group == 0 ? @tr("Save ticks")
+                        : root.per-path ? @tr("Add to cleaning ({} items)", root.checked-count)
+                        : @tr("Add to cleaning");
+                    clicked => { root.accepted(); }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,384 @@
+// Small building blocks drawn by hand so that their colours match the
+// design exactly: ring chart, check box, buttons, tags, bars, icon tiles.
+
+import { Theme, Icons } from "theme.slint";
+
+// One coloured part of a ring chart, as fractions of the full circle.
+export struct Segment {
+    start: float,
+    length: float,
+    // Category index (see Theme.category); -1 for the plain "used" part
+    // on the home page.
+    category: int,
+}
+
+// An arc of a circle drawn as a stroked path, starting at 12 o'clock and
+// going clockwise. `box` is the path's size, `radius` the arc's radius,
+// both in logical pixels; the arc is centred in the box.
+component Arc inherits Path {
+    in property <float> box;
+    in property <float> radius;
+    in property <float> from;
+    in property <float> span;
+    property <float> c: box / 2;
+    property <angle> a0: from * 360deg;
+    // A full circle cannot be one arc: stop just short of it.
+    property <angle> a1: (from + min(span, 0.9995)) * 360deg;
+    width: box * 1px;
+    height: box * 1px;
+    viewbox-width: box;
+    viewbox-height: box;
+    fill: transparent;
+    stroke-line-cap: round;
+    commands: "M " + (c + radius * sin(a0)) + " " + (c - radius * cos(a0))
+        + " A " + radius + " " + radius + " 0 " + (span > 0.5 ? "1" : "0") + " 1 "
+        + (c + radius * sin(a1)) + " " + (c - radius * cos(a1));
+}
+
+component RingSegment {
+    in property <length> size;
+    in property <length> thickness;
+    in property <float> target-start;
+    in property <float> target-length;
+    in property <color> color;
+    in property <bool> glow;
+    in property <float> gap;
+    // Changes between two progress updates are eased, not jumped.
+    property <float> start: target-start;
+    property <float> length: target-length;
+    animate start, length { duration: 150ms; easing: ease-out; }
+    property <length> pad: 8px;
+    property <float> box: (size + 2 * pad) / 1px;
+    property <float> radius: (size - thickness) / 2px;
+    property <float> from: start + gap / 2;
+    property <float> span: max(length - gap, 0.0001);
+    if root.length > 0.0005 && root.glow: Arc {
+        x: -root.pad;
+        y: -root.pad;
+        box: root.box;
+        radius: root.radius;
+        from: root.from;
+        span: root.span;
+        stroke: root.color.with-alpha(0.16);
+        stroke-width: root.thickness + 10px;
+    }
+    if root.length > 0.0005 && root.glow: Arc {
+        x: -root.pad;
+        y: -root.pad;
+        box: root.box;
+        radius: root.radius;
+        from: root.from;
+        span: root.span;
+        stroke: root.color.with-alpha(0.28);
+        stroke-width: root.thickness + 4px;
+    }
+    if root.length > 0.0005: Arc {
+        x: -root.pad;
+        y: -root.pad;
+        box: root.box;
+        radius: root.radius;
+        from: root.from;
+        span: root.span;
+        stroke: root.color;
+        stroke-width: root.thickness;
+    }
+}
+
+// Ring chart: a track with coloured segments. `reveal` (0 to 1) scales all
+// segments, for the growing ring on the finish page.
+export component Ring inherits Rectangle {
+    in property <length> size: 280px;
+    in property <length> thickness: 12px;
+    in property <[Segment]> segments;
+    in property <bool> glow: Theme.dark;
+    in property <float> reveal: 1;
+    in property <bool> gaps: true;
+    width: size;
+    height: size;
+    // Segment ends are rounded: leave 4 px between them.
+    property <float> gap: gaps ? (4px + thickness) / (3.14159 * (size - thickness)) : 0;
+    Rectangle {
+        border-radius: self.width / 2;
+        border-width: root.thickness;
+        border-color: Theme.track;
+    }
+    for segment in root.segments: RingSegment {
+        x: 0;
+        y: 0;
+        size: root.size;
+        thickness: root.thickness;
+        target-start: segment.start * root.reveal;
+        target-length: segment.length * root.reveal;
+        color: segment.category < 0 ? Theme.text-3 : Theme.category(segment.category);
+        glow: root.glow && segment.category >= 0;
+        gap: root.gap;
+    }
+    @children
+}
+
+// Small turning arc, shown only while something runs.
+export component Spinner inherits Rectangle {
+    in property <color> tint: Theme.accent;
+    in property <length> size: 14px;
+    width: size;
+    height: size;
+    property <float> turn: mod(animation-tick() / 900ms, 1);
+    Arc {
+        box: root.size / 1px;
+        radius: root.size / 2px - 1.5;
+        from: root.turn;
+        span: 0.7;
+        stroke: root.tint;
+        stroke-width: 1.6px;
+    }
+}
+
+export component CheckMark inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: root.checked ? Theme.accent : touch.has-hover && root.enabled ? Theme.hover : transparent;
+    border-width: root.checked ? 0 : 1px;
+    border-color: Theme.stroke-strong;
+    opacity: root.enabled ? 1 : 0.45;
+    animate background { duration: 100ms; }
+    if root.checked: Image {
+        source: Icons.check;
+        colorize: Theme.on-accent;
+        width: 14px;
+        height: 14px;
+    }
+    touch := TouchArea {
+        // A bigger target than the box itself.
+        x: -10px;
+        y: -10px;
+        width: parent.width + 20px;
+        height: parent.height + 20px;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Standard button (34 high); `primary` uses the accent colour.
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <bool> glow;
+    callback clicked();
+    height: 34px;
+    min-width: 72px;
+    border-radius: 6px;
+    background: !root.enabled ? Theme.track
+        : root.primary ? (touch.has-hover ? Theme.accent-hover : Theme.accent)
+        : touch.pressed ? Theme.pressed : touch.has-hover ? Theme.card-hover : Theme.card;
+    border-width: root.primary ? 0 : 1px;
+    border-color: Theme.stroke-strong;
+    drop-shadow-blur: root.glow && root.primary && root.enabled && Theme.dark ? 20px : 0;
+    drop-shadow-color: #60CDFF59;
+    animate background { duration: 100ms; }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        alignment: center;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                colorize: label.color;
+                width: 16px;
+                height: 16px;
+            }
+        }
+        label := Text {
+            text: root.text;
+            font-size: Theme.body;
+            font-weight: 600;
+            vertical-alignment: center;
+            color: !root.enabled ? Theme.text-3 : root.primary ? Theme.on-accent : Theme.text;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Large pill-shaped main button (home page).
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 44px;
+    min-width: 136px;
+    border-radius: self.height / 2;
+    background: touch.has-hover ? Theme.accent-hover : Theme.accent;
+    drop-shadow-blur: Theme.dark ? 20px : 0;
+    drop-shadow-color: #60CDFF59;
+    animate background { duration: 100ms; }
+    HorizontalLayout {
+        padding-left: 36px;
+        padding-right: 36px;
+        Text {
+            text: root.text;
+            font-size: Theme.body;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            color: Theme.on-accent;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Small label such as "Needs admin".
+export component Tag inherits Rectangle {
+    in property <string> text;
+    in property <color> fg: Theme.text-2;
+    in property <color> fill: Theme.hover;
+    height: 20px;
+    border-radius: 4px;
+    background: root.fill;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        Text {
+            text: root.text;
+            font-size: Theme.caption;
+            color: root.fg;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Coloured square with an item's icon.
+export component IconTile inherits Rectangle {
+    in property <int> category;
+    in property <image> icon;
+    in property <length> size: 36px;
+    width: size;
+    height: size;
+    border-radius: 8px;
+    background: Theme.tile(root.category);
+    border-width: Theme.dark ? 1px : 0;
+    border-color: Theme.category(root.category).with-alpha(0.35);
+    Image {
+        source: root.icon;
+        colorize: Theme.category(root.category);
+        width: root.size * 0.5;
+        height: root.size * 0.5;
+    }
+}
+
+// Proportional bar; `value` is already scaled (0 to 1).
+export component Bar inherits Rectangle {
+    in property <float> value;
+    in property <color> tint;
+    in property <bool> dim;
+    height: 4px;
+    border-radius: 2px;
+    background: Theme.track;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.value, 0.06, 1);
+        border-radius: 2px;
+        background: root.dim ? root.tint.with-alpha(0.32) : root.tint;
+        drop-shadow-blur: Theme.dark && !root.dim ? 8px : 0;
+        drop-shadow-color: root.tint.with-alpha(0.55);
+    }
+}
+
+// Card surface: rounded rectangle with a 1 px border.
+export component Surface inherits Rectangle {
+    in property <bool> hoverable;
+    in property <bool> hovered;
+    background: root.hoverable && root.hovered ? Theme.card-hover : Theme.card;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    animate background { duration: 100ms; }
+}
+
+// Notice strip with an icon (Recycle Bin hint, handling note).
+export component Notice inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <image> icon;
+    in property <bool> caution;
+    in property <color> icon-color: root.caution ? Theme.caution : Theme.text-2;
+    background: root.caution ? Theme.caution-bg : Theme.hover;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    HorizontalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+            Image {
+                source: root.icon;
+                colorize: root.icon-color;
+                width: 18px;
+                height: 18px;
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: root.title;
+                font-size: Theme.body;
+                font-weight: 600;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: Theme.caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// Large figure with a smaller unit: "12.4 GB".
+export component Figure inherits HorizontalLayout {
+    in property <string> number;
+    in property <string> unit;
+    in property <length> size: Theme.hero;
+    in property <length> unit-size: 18px;
+    in property <color> color: Theme.text;
+    alignment: center;
+    spacing: 4px;
+    Text {
+        text: root.number;
+        font-family: Theme.font-number;
+        font-size: root.size;
+        font-weight: 600;
+        color: root.color;
+        vertical-alignment: bottom;
+    }
+    VerticalLayout {
+        alignment: end;
+        // Sit on the number's baseline rather than its descender.
+        padding-bottom: root.size * 0.14;
+        Text {
+            text: root.unit;
+            font-family: Theme.font-number;
+            font-size: root.unit-size;
+            font-weight: 600;
+            color: Theme.text-2;
+        }
+    }
+}

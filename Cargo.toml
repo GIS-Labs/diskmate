@@ -28,6 +28,7 @@ dirs = "6"
 glob = "0.3"
 junction = "2"
 jwalk = "0.9"
+png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slint = "1"

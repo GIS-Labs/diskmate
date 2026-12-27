@@ -53,7 +53,9 @@ pub fn ago(now_ms: u64, then_ms: u64, lang: Lang) -> String {
         }
         60..=3599 => (secs / 60, "分钟", "minute"),
         3600..=86_399 => (secs / 3600, "小时", "hour"),
-        _ => (secs / 86_400, "天", "day"),
+        86_400..=2_591_999 => (secs / 86_400, "天", "day"),
+        2_592_000..=31_535_999 => (secs / 2_592_000, "个月", "month"),
+        _ => (secs / 31_536_000, "年", "year"),
     };
     match lang {
         Lang::Zh => format!("{n} {zh}前"),
@@ -172,6 +174,8 @@ mod tests {
         assert_eq!(ago(10 * min, 9 * min, Lang::En), "1 minute ago");
         assert_eq!(ago(200 * min, 20 * min, Lang::En), "3 hours ago");
         assert_eq!(ago(5 * 1440 * min, 0, Lang::Zh), "5 天前");
+        assert_eq!(ago(250 * 1440 * min, 0, Lang::Zh), "8 个月前");
+        assert_eq!(ago(400 * 1440 * min, 0, Lang::En), "1 year ago");
         assert_eq!(ago(0, 10, Lang::En), "just now");
     }
 

@@ -1,0 +1,139 @@
+// Colours, type and sizes from docs/design/README.md (design C: Fluent 2,
+// dark first). Every colour has a dark and a light value; `Theme.dark`
+// picks one.
+
+export global Theme {
+    // 0 follow the system, 1 dark, 2 light (config.toml `theme`).
+    in-out property <int> mode: 0;
+    // The Windows setting, kept up to date by the Rust side.
+    in-out property <bool> system-dark: true;
+    out property <bool> dark: mode == 1 || (mode == 0 && system-dark);
+
+    out property <color> window-bg: dark ? #16171B : #F3F4F7;
+    out property <color> card: dark ? #1E2026 : #FFFFFF;
+    out property <color> card-hover: dark ? #24262D : #FAFBFC;
+    out property <color> stroke: dark ? #FFFFFF14 : #0000001A;
+    out property <color> stroke-strong: dark ? #FFFFFF24 : #00000029;
+    out property <color> text: dark ? #F5F7FA : #14171C;
+    out property <color> text-2: dark ? #AEB4BF : #565D69;
+    out property <color> text-3: dark ? #7A808C : #8A909B;
+    out property <color> accent: dark ? #60CDFF : #005FB8;
+    out property <color> accent-hover: dark ? #7AD6FF : #1A6FC2;
+    out property <color> on-accent: dark ? #04131C : #FFFFFF;
+    out property <color> track: dark ? #FFFFFF12 : #0000000F;
+    out property <color> hover: dark ? #FFFFFF0D : #00000008;
+    out property <color> pressed: dark ? #FFFFFF08 : #00000005;
+    out property <color> selected: dark ? #60CDFF1A : #005FB814;
+    out property <color> scrim: dark ? #00000080 : #0000004D;
+    out property <color> flyout: dark ? #23252B : #FFFFFF;
+    out property <color> success: dark ? #6CCB5F : #0F7B0F;
+    out property <color> caution: dark ? #FCE100 : #9D5D00;
+    out property <color> caution-bg: dark ? #433A14 : #FFF4CE;
+    out property <color> critical: dark ? #FF99A4 : #C42B1C;
+    out property <color> shadow: dark ? #00000073 : #00000024;
+    out property <color> close-hover: #C42B1C;
+
+    // Category colours: system, browser, dev, personal, chat.
+    public pure function category(index: int) -> color {
+        if index == 0 { return dark ? #5AB8FF : #0F6CBD; }
+        if index == 1 { return dark ? #2EE6D6 : #038387; }
+        if index == 2 { return dark ? #C29BFF : #8764B8; }
+        if index == 3 { return dark ? #FF9F5A : #CA5010; }
+        if index == 4 { return dark ? #9BE15D : #498205; }
+        return text-3;
+    }
+
+    // Icon tile background for a category.
+    public pure function tile(index: int) -> color {
+        return category(index).with-alpha(dark ? 0.14 : 0.11);
+    }
+
+    out property <string> font-number: "Segoe UI Variable Display";
+    out property <string> font-mono: "Cascadia Mono";
+
+    out property <length> caption: 12px;
+    out property <length> caption-small: 11px;
+    out property <length> body: 14px;
+    out property <length> group: 15px;
+    out property <length> drawer-title: 18px;
+    out property <length> stat: 22px;
+    out property <length> title: 24px;
+    out property <length> hero: 44px;
+    out property <length> hero-large: 56px;
+
+    out property <length> titlebar-height: 48px;
+    out property <length> page-padding: 24px;
+    out property <length> wide-breakpoint: 1100px;
+    out property <length> content-max: 1480px;
+}
+
+// Fluent UI System Icons (MIT, see icons/README.md), 20 px regular.
+export global Icons {
+    out property <image> system: @image-url("icons/system.svg");
+    out property <image> browser: @image-url("icons/browser.svg");
+    out property <image> dev: @image-url("icons/dev.svg");
+    out property <image> personal: @image-url("icons/personal.svg");
+    out property <image> chat: @image-url("icons/chat.svg");
+    out property <image> box: @image-url("icons/box.svg");
+    out property <image> picture: @image-url("icons/image.svg");
+    out property <image> bug: @image-url("icons/bug.svg");
+    out property <image> clock: @image-url("icons/clock.svg");
+    out property <image> download: @image-url("icons/download.svg");
+    out property <image> layer: @image-url("icons/layer.svg");
+    out property <image> hard-drive: @image-url("icons/hard-drive.svg");
+    out property <image> moon: @image-url("icons/moon.svg");
+    out property <image> recycle: @image-url("icons/recycle.svg");
+    out property <image> folder: @image-url("icons/folder.svg");
+    out property <image> delete: @image-url("icons/delete.svg");
+    out property <image> console: @image-url("icons/console.svg");
+    out property <image> compact: @image-url("icons/compact.svg");
+    out property <image> migrate: @image-url("icons/migrate.svg");
+    out property <image> broom: @image-url("icons/broom.svg");
+    out property <image> history: @image-url("icons/history.svg");
+    out property <image> info: @image-url("icons/info.svg");
+    out property <image> theme: @image-url("icons/theme.svg");
+    out property <image> check: @image-url("icons/check.svg");
+    out property <image> dismiss: @image-url("icons/dismiss.svg");
+    out property <image> chevron: @image-url("icons/chevron.svg");
+    out property <image> minimize: @image-url("icons/minimize.svg");
+    out property <image> maximize: @image-url("icons/maximize.svg");
+    out property <image> restore: @image-url("icons/restore.svg");
+    out property <image> shield: @image-url("icons/shield.svg");
+    out property <image> warning: @image-url("icons/warning.svg");
+    out property <image> error: @image-url("icons/error.svg");
+    out property <image> rescan: @image-url("icons/rescan.svg");
+
+    // Icon of a category (same order as Theme.category).
+    public pure function category(index: int) -> image {
+        if index == 1 { return browser; }
+        if index == 2 { return dev; }
+        if index == 3 { return personal; }
+        if index == 4 { return chat; }
+        return system;
+    }
+
+    // Icon of an item; the numbers are set by `item_icon` in ui.rs.
+    public pure function item(kind: int) -> image {
+        if kind <= 4 { return category(kind); }
+        if kind == 5 { return box; }
+        if kind == 6 { return picture; }
+        if kind == 7 { return bug; }
+        if kind == 8 { return clock; }
+        if kind == 9 { return download; }
+        if kind == 10 { return layer; }
+        if kind == 11 { return hard-drive; }
+        if kind == 12 { return moon; }
+        if kind == 13 { return recycle; }
+        return folder;
+    }
+
+    // Icon of a way of handling an item; see `Card.how`.
+    public pure function how(kind: int) -> image {
+        if kind == 1 { return delete; }
+        if kind == 2 { return recycle; }
+        if kind == 3 { return console; }
+        if kind == 4 { return compact; }
+        if kind == 5 { return migrate; }
+        return info;
+    }
+}
