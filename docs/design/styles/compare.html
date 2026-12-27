@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>diskmate 风格方案对比图</title>
+<!-- 3 x 2 grid of the scheme screenshots; ?page=home-light | results-light | results-dark -->
+<style>
+body { margin: 0; background: #E9E9EC; font: 15px/20px "Segoe UI", "Microsoft YaHei UI", sans-serif; color: #1B1B1B; }
+.grid { display: grid; grid-template-columns: repeat(3, 640px); gap: 28px 24px; padding: 24px; }
+figure { margin: 0; }
+figcaption { font-weight: 600; margin: 0 0 8px 2px; }
+figcaption span { font-weight: 400; color: #666; margin-left: 8px; font-size: 13px; }
+img { display: block; width: 640px; height: 400px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+h1 { margin: 0; padding: 20px 24px 0; font-size: 20px; }
+</style></head><body>
+<h1 id="h"></h1><div class="grid" id="g"></div>
+<script>
+const page = new URLSearchParams(location.search).get('page') || 'results-light';
+const names = { A: ['A 克制 Fluent', 'Fluent 2'], B: ['B 数据突出 Fluent', 'Fluent 2'], C: ['C 深色优先 Fluent', 'Fluent 2'], D: ['D Material 3', 'Material Design 3'], E: ['E 极简深色专业', 'Linear / Vercel 风'], F: ['F Cupertino', 'macOS 风，仅作参考'] };
+document.getElementById('h').textContent = 'diskmate 风格方案对比 · ' + { 'home-light': '首页（浅色）', 'results-light': '结果页（浅色）', 'results-dark': '结果页（深色）' }[page];
+document.getElementById('g').innerHTML = Object.entries(names).map(([k, [a, b]]) => `<figure><figcaption>${a}<span>${b}</span></figcaption><img src="${k}-${page}.png"></figure>`).join('');
+</script></body></html>
