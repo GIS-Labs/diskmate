@@ -6,7 +6,8 @@ diskmate is an open-source cleanup tool for the Windows C: drive. For every
 item that takes up space it tells you what it is and whether it is safe to
 remove, and it can clean up safely, move data to another drive, and undo.
 
-> Status: v0.1. There is no installer yet; build it from source (see below).
+> Status: v0.1. There is no installer yet: download the portable zip from
+> Releases or build it from source (see below).
 
 ## What v0.1 does
 
@@ -33,7 +34,27 @@ Not in v0.1 yet:
 - A treemap (colored blocks) view of the drive.
 - An installer.
 
+## Download and use
+
+1. Download `diskmate-<version>-windows-x64.zip` from
+   [Releases](https://github.com/GIS-Labs/diskmate/releases). The `.sha256`
+   file next to it holds the zip's SHA256 checksum.
+2. Unzip it anywhere and double-click `diskmate.exe`. Nothing is installed;
+   the rules are built into the exe, so no other files are needed.
+3. The exe is not code-signed. On first run Windows SmartScreen may say
+   "Windows protected your PC": click **More info**, then **Run anyway**.
+
+Some items need administrator rights; see
+[Administrator rights](#administrator-rights). For those, right-click
+`diskmate.exe` and choose "Run as administrator", or use "Restart as
+administrator" when an action fails.
+
+To remove diskmate, delete the folder, and `%LOCALAPPDATA%\diskmate` if you
+want its config, logs and journal gone too.
+
 ## Requirements
+
+To build from source you need:
 
 - Windows 10 1809 or later
 - Rust stable, installed via [rustup](https://rustup.rs/) with the MSVC

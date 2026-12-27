@@ -1,0 +1,107 @@
+name: Release
+
+# Pushing a `v*` tag builds diskmate.exe, packs a portable zip with its
+# SHA256 file and publishes both as a GitHub Release named after the tag.
+#
+# A pull request that changes this file runs the build job only, as a dry run:
+# the zip is uploaded as a workflow artifact and no release is created.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+
+# Read-only by default; only the release job, which runs on tags, can write.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build and package
+    runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      name: ${{ steps.version.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Work out the version
+        id: version
+        shell: pwsh
+        run: |
+          $meta = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $crate = ($meta.packages | Where-Object name -eq 'diskmate').version
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -ne "v$crate") {
+              throw "Tag $tag does not match the crate version $crate (expected v$crate)"
+            }
+          } else {
+            $tag = "v$crate"
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "name=diskmate-$tag-windows-x64" >> $env:GITHUB_OUTPUT
+
+      - name: Build
+        run: cargo build --release --locked -p diskmate
+
+      # Rules and translations are compiled into diskmate.exe (see
+      # app/build.rs), so the exe needs no files next to it.
+      - name: Package
+        shell: pwsh
+        env:
+          NAME: ${{ steps.version.outputs.name }}
+        run: |
+          $stage = "dist\$env:NAME"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item target\release\diskmate.exe, README.md, README.zh-CN.md, LICENSE-MIT, LICENSE-APACHE $stage
+          Compress-Archive -Path $stage -DestinationPath "dist\$env:NAME.zip"
+          $hash = (Get-FileHash "dist\$env:NAME.zip" -Algorithm SHA256).Hash.ToLower()
+          # Same format as `sha256sum`, so `sha256sum -c` can check it.
+          [IO.File]::WriteAllText("$PWD\dist\$env:NAME.zip.sha256", "$hash  $env:NAME.zip`n")
+          Get-ChildItem -Recurse dist | Select-Object FullName, Length
+          Get-Content "dist\$env:NAME.zip.sha256"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.name }}
+          if-no-files-found: error
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+
+  # The only job with write access. It runs no build tools and no code from
+  # the repository: it downloads the packaged files and publishes them.
+  release:
+    name: Publish release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.name }}
+          path: dist
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          NAME: ${{ needs.build.outputs.name }}
+        run: |
+          cd dist
+          sha256sum -c "$NAME.zip.sha256"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes "$NAME.zip" "$NAME.zip.sha256"

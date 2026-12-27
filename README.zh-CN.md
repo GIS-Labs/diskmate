@@ -4,7 +4,7 @@
 
 diskmate 是开源的 Windows C 盘清理工具：说明每项占用是什么、能不能删，支持安全清理、迁移到其他盘和撤销。
 
-> 状态：v0.1。暂时没有安装包，需要从源码构建（见下文）。
+> 状态：v0.1。暂时没有安装包：可以从 Releases 下载便携版 zip，或从源码构建（见下文）。
 
 ## v0.1 能做什么
 
@@ -20,7 +20,19 @@ v0.1 还不能做：
 - C 盘占用的色块图（treemap）。
 - 安装包。
 
+## 下载和使用
+
+1. 从 [Releases](https://github.com/GIS-Labs/diskmate/releases) 下载 `diskmate-<版本>-windows-x64.zip`。同名的 `.sha256` 文件是这个 zip 的 SHA256 校验值。
+2. 解压到任意位置，双击 `diskmate.exe` 即可。不需要安装；规则已编译进程序，不需要其他文件。
+3. 程序没有代码签名。第一次运行时 Windows SmartScreen 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。
+
+有几项需要管理员权限，见[管理员权限](#管理员权限)。处理这几项时，右键 `diskmate.exe` 选“以管理员身份运行”，或在操作失败后点“以管理员身份重启”。
+
+卸载：删除解压出来的文件夹即可；如果也不想保留配置、日志和操作日志，再删除 `%LOCALAPPDATA%\diskmate`。
+
 ## 环境要求
+
+从源码构建需要：
 
 - Windows 10 1809 及以上
 - Rust stable（用 [rustup](https://rustup.rs/) 安装，使用 MSVC 工具链，Windows 上默认就是）
