@@ -44,17 +44,6 @@ jobs:
       - name: cargo build
         run: cargo build --locked --workspace
 
-      - name: TEMP GT-183 measure a C snapshot
-        shell: pwsh
-        run: |
-          $dir = "$env:RUNNER_TEMP\snapshots"
-          cargo run --locked --release -p diskmate-growth --example snapshot -- --mft C:\ $dir
-          if ($LASTEXITCODE -ne 0) { throw "first snapshot failed" }
-          New-Item -ItemType File "C:\gt183-grow.bin" -Value ("x" * 1MB) | Out-Null
-          cargo run --locked --release -p diskmate-growth --example snapshot -- --mft C:\ $dir
-          if ($LASTEXITCODE -ne 0) { throw "second snapshot failed" }
-          Get-ChildItem $dir | Format-Table Name, Length
-
       - name: Open the window (smoke test)
         shell: pwsh
         env:
