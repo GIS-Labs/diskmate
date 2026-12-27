@@ -7,7 +7,8 @@
 <!--
   diskmate UI mockup, GT-171, scheme C (dark-first Fluent 2), chosen 2026-12-27.
   Static, no build step, no network. Query parameters:
-    page   = home | scanning | results | drawer | done        (default home)
+    page   = home | scanning | results | drawer | done | treemap  (default home)
+    at     = zhou   treemap page drilled into C:\Users\zhou (default: the whole drive)
     theme  = system | dark | light                          (default system = follows the OS)
     menu   = 1   open the theme menu in the title bar
     notes  = 1   numbered interaction notes (results, drawer)
@@ -69,6 +70,7 @@ body.has-toolbar #app { top: 40px; }
 .tb .name { font-weight: 600; margin: 0 20px 0 10px; }
 .tb .nav { display: flex; gap: 2px; }
 .tb .nav a { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 6px; color: var(--text-2); }
+.crumb:hover { background: var(--hover); }
 .tb .nav a.on { background: var(--hover); color: var(--text); font-weight: 600; }
 .tb .drag { flex: 1; align-self: stretch; }
 .tb .iconbtn { width: 36px; height: 32px; border-radius: 6px; display: grid; place-items: center; color: var(--text-2); margin-right: 4px; }
@@ -233,6 +235,8 @@ const P = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
   monitor: '<rect x="3.5" y="4.5" width="17" height="12" rx="1.5"/><path d="M9 20h6M12 16.5V20"/>',
   play: '<path d="M8 5.5v13l10-6.5z"/>',
+  treemap: '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M9 3.5v17M9 15h11.5"/>',
+  up: '<path d="M12 20V4M5 11l7-7 7 7"/>',
 };
 const ic = (k, s = 20, w = 1.6) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${P[k]}</svg>`;
 const methodHtml = m => `<span class="method">${ic(METHOD[m][0], 12, 2)}${METHOD[m][1]}</span>`;
@@ -258,7 +262,7 @@ function ring(size, stroke, segs, total, { gap = 4, cap = 'round', track = 'var(
 const capsWin = () => `<div class="caps"><span><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></span><span><svg width="10" height="10" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor"/></svg></span><span class="close"><svg width="10" height="10" viewBox="0 0 10 10"><path d="m0 0 10 10M10 0 0 10" stroke="currentColor"/></svg></span></div>`;
 const logo = `<svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="var(--accent)" stroke-width="3" opacity=".3"/><path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/></svg>`;
 function titlebar({ nav = 'clean', busy = false } = {}) {
-  const items = [['clean', 'broom', '清理'], ['history', 'history', '操作记录'], ['about', 'info', '关于']];
+  const items = [['clean', 'broom', '清理'], ['space', 'treemap', '空间分布'], ['history', 'history', '操作记录'], ['about', 'info', '关于']];
   return `<div class="tb">${logo}<span class="name">diskmate</span>
     <div class="nav">${items.map(([k, i, n]) => `<a class="${k === nav ? 'on' : ''}" style="${busy && k === 'history' ? 'opacity:.4' : ''}">${ic(i, 16)}${n}</a>`).join('')}</div>
     <div class="drag"></div>
@@ -418,6 +422,125 @@ function pageDone(p = state.doneP) {
     </div></div>`);
 }
 
+// ======================================================================= space map (treemap, GT-178)
+// Sample C: drive in GB. `cat` colours a folder and everything in it (the
+// category of the cleaning rule that matched it); `rule` is that rule's name.
+// `files` is the files directly in a folder, shown as one block.
+const TREE = { n: 'C:\\', c: [
+  { n: 'Users', c: [
+    { n: 'zhou', c: [
+      { n: 'AppData', c: [
+        { n: 'Local', c: [
+          { n: 'Docker', v: 11.1, cat: 'dev', rule: 'Docker Desktop 虚拟磁盘' },
+          { n: 'Programs', v: 4.5 }, { n: 'npm-cache', v: 3.8, cat: 'dev', rule: 'npm 缓存' },
+          { n: 'Packages', v: 3.2 }, { n: 'JetBrains', v: 2.4 },
+          { n: 'Microsoft', c: [{ n: 'Edge', v: 1.1, cat: 'browser', rule: 'Edge 缓存' }, { n: 'OneDrive', v: 0.9 }, { n: 'Windows', v: 0.5 }] },
+          { n: 'Google', v: 0.687, cat: 'browser', rule: 'Chrome 缓存' }, { n: 'Temp', v: 0.6, cat: 'system', rule: '用户临时文件' },
+          { n: 'pip', v: 0.248, cat: 'dev', rule: 'pip 缓存' }, { n: 'CrashDumps', v: 0.146, cat: 'system', rule: '崩溃转储' },
+          { n: 'D3DSCache', v: 0.05 }, { n: 'IconCache', v: 0.03 }, { n: 'Comms', v: 0.02 }] },
+        { n: 'Roaming', c: [{ n: 'Tencent', v: 2.1 }, { n: 'Code', v: 1.6 }, { n: 'Microsoft', v: 0.8 }, { n: 'npm', v: 0.4 }] }] },
+      { n: 'Documents', c: [{ n: 'WeChat Files', v: 8.4, cat: 'chat', rule: '微信聊天文件' }, { n: '项目', v: 3.1 }, { n: 'Tencent Files', v: 1.2, cat: 'chat', rule: 'QQ 聊天文件' }, { files: 1, v: 1.3, count: 214 }] },
+      { n: 'Downloads', cat: 'personal', rule: '下载文件夹里的大文件', c: [{ n: 'ubuntu-24.04-desktop-amd64.iso', v: 5.8, file: 1 }, { n: '项目资料-2025.zip', v: 1.4, file: 1 }, { files: 1, v: 1.9, count: 386 }] },
+      { n: 'Pictures', v: 3.0 }, { n: '.gradle', v: 2.2, cat: 'dev', rule: 'Gradle 缓存' }, { n: 'Videos', v: 2.2 },
+      { n: 'Desktop', v: 1.4 }, { n: '.m2', v: 1.1, cat: 'dev', rule: 'Maven 本地仓库' }] },
+    { n: 'Public', v: 0.3 }] },
+  { n: 'Windows', c: [
+    { n: 'WinSxS', v: 17.3, cat: 'system', rule: '系统组件存储（WinSxS）' }, { n: 'System32', v: 9.8 }, { n: 'Installer', v: 4.2 },
+    { n: 'SysWOW64', v: 2.6 }, { n: 'SoftwareDistribution', v: 1.6, cat: 'system', rule: 'Windows 更新缓存' },
+    { files: 1, v: 1.1, count: 97 }, { n: 'Fonts', v: 0.6 }, { n: 'Temp', v: 0.4, cat: 'system', rule: 'Windows 临时文件' },
+    { n: 'Logs', v: 0.12 }, { n: 'Prefetch', v: 0.08 }] },
+  { n: 'Program Files', c: [{ n: 'Adobe', v: 5.2 }, { n: 'Microsoft Office', v: 3.8 }, { n: 'JetBrains', v: 3.4 }, { n: 'Docker', v: 2.6 }, { n: 'WindowsApps', v: 2.4 }, { n: 'NVIDIA Corporation', v: 2.1 }, { n: 'Common Files', v: 1.0 }] },
+  { n: 'ProgramData', c: [{ n: 'Microsoft', v: 3.1 }, { n: 'Package Cache', v: 1.9 }, { n: 'Docker', v: 1.6 }, { n: 'NVIDIA', v: 0.8 }] },
+  { n: 'pagefile.sys', v: 8.0, file: 1 },
+  { n: 'Program Files (x86)', v: 6.5 },
+  { n: 'hiberfil.sys', v: 6.4, file: 1, cat: 'system', rule: '休眠文件' },
+  { n: '$Recycle.Bin', v: 1.2, cat: 'system', rule: '回收站' },
+] };
+const tmSize = n => n.v ?? (n.v = sum(n.c, tmSize));
+tmSize(TREE);
+// Squarified layout (Bruls et al.): fills `r` with `items` (largest first),
+// one row at a time along the shorter side.
+function squarify(items, r) {
+  const out = []; let { x, y, w, h } = r; const rest = items.slice();
+  const scale = w * h / sum(rest, i => i.v);
+  const worst = (row, side) => { const s = sum(row, i => i.v) * scale; const mx = row[0].v * scale, mn = row[row.length - 1].v * scale; return Math.max(side * side * mx / (s * s), s * s / (side * side * mn)); };
+  while (rest.length) {
+    const side = Math.min(w, h); let row = [], best = Infinity;
+    while (rest.length) { const next = [...row, rest[0]], s = worst(next, side); if (row.length && s > best) break; row = next; best = s; rest.shift(); }
+    const thick = sum(row, i => i.v) * scale / side; let off = 0;
+    for (const it of row) { const len = it.v * scale / thick; out.push(w >= h ? { it, x, y: y + off, w: thick, h: len } : { it, x: x + off, y, w: len, h: thick }); off += len; }
+    if (w >= h) { x += thick; w -= thick; } else { y += thick; h -= thick; }
+  }
+  return out;
+}
+// Block colour: the category (or neutral) mixed into the card colour, a
+// little stronger at every level so nesting stays readable.
+function tmFill(cat, depth) {
+  const d = isDark(), k = Math.min(depth, 4) - 1;
+  const pct = cat ? (d ? 24 + 9 * k : 16 + 7 * k) : (d ? 10 + 4 * k : 9 + 4 * k);
+  return `color-mix(in srgb, ${cat ? cc(cat) : 'var(--text-3)'} ${pct}%, var(--card-solid))`;
+}
+const MIN_AREA = 160; // smaller blocks are merged into "其他"
+function tmBlocks(node, r, depth, cat, path, out) {
+  const kids = node.c.map(k => k.files ? { ...k, n: `${k.count} 个文件` } : k).sort((a, b) => b.v - a.v);
+  const scale = r.w * r.h / node.v; const shown = [], small = [];
+  for (const k of kids) (k.v * scale >= MIN_AREA ? shown : small).push(k);
+  if (small.length) shown.push({ n: `其他 ${small.length} 项`, v: sum(small, k => k.v), other: 1 });
+  for (const b of squarify(shown, r)) {
+    const k = b.it, kcat = k.cat || cat, kpath = k.files || k.other ? path : `${path}${path.endsWith('\\') ? '' : '\\'}${k.n}`;
+    const g = depth === 1 ? 2 : 1, box = { x: b.x + g / 2, y: b.y + g / 2, w: b.w - g, h: b.h - g };
+    const header = k.c && box.w >= 72 && box.h >= 48;
+    out.push({ k, depth, cat: k.other ? null : kcat, path: kpath, ...box, header, label: box.w >= 56 && box.h >= (header ? 0 : 30) });
+    if (k.c && box.w >= 24 && box.h >= 24) {
+      const top = header ? 22 : 3;
+      tmBlocks(k, { x: box.x + 3, y: box.y + top, w: box.w - 6, h: box.h - top - 3 }, depth + 1, kcat, kpath, out);
+    }
+  }
+}
+function pageTreemap() {
+  const at = state.at === 'zhou' ? TREE.c[0].c[0] : TREE;
+  const crumbs = state.at === 'zhou' ? ['C:\\', 'Users', 'zhou'] : ['C:\\'];
+  const W = Math.min(innerWidth, 1480) - 48 - 14, H = innerHeight - (state.shot ? 0 : 40) - 48 - 8 - 34 - 12 - 12 - 24 - 20 - 14;
+  const blocks = []; tmBlocks(at, { x: 0, y: 0, w: W, h: H }, 1, at.cat, crumbs.length > 1 ? 'C:\\Users\\zhou' : 'C:\\', blocks);
+  const hoverName = state.at === 'zhou' ? 'WeChat Files' : 'npm-cache';
+  const hov = blocks.find(b => b.k.n === hoverName);
+  const radius = b => b.depth === 1 ? 6 : b.w > 16 && b.h > 16 ? 3 : 1;
+  const tip = hov && `<div style="position:absolute;z-index:4;left:${Math.min(hov.x + hov.w / 2, W - 300)}px;top:${hov.y + hov.h / 2 + 14}px;width:300px;padding:10px 12px;border-radius:8px;background:var(--flyout);border:1px solid var(--stroke);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:4px">
+      <span class="mono cap ell" style="color:var(--text)">${hov.path}</span>
+      <span class="num"><b>${fmt(hov.k.v)}</b> <span class="cap" style="color:var(--text-3)">· ${hov.k.c ? '1.2 万个文件' : '8,214 个文件'}</span></span>
+      <span class="cap" style="display:flex;align-items:center;gap:6px"><i style="width:8px;height:8px;border-radius:4px;background:${cc(hov.cat)}"></i>${hov.k.rule} · 可放心清理</span>
+      <span class="cap" style="color:var(--text-3)">点击进入下一层</span></div>`;
+  const label = b => {
+    if (!b.label) return '';
+    const name = `<b class="ell" style="font-size:12px;line-height:16px;font-weight:600;min-width:0">${b.k.n}</b>`;
+    const size = `<span class="num" style="font-size:12px;line-height:16px;color:var(--text-2);flex:none">${fmt(b.k.v)}</span>`;
+    const link = b.k.rule && b.w >= 150 ? `<span style="margin-left:auto;flex:none;display:flex;align-items:center;gap:2px;font-size:12px;line-height:16px;color:var(--accent)">详情${ic('chev', 12, 2)}</span>` : '';
+    return b.header || !b.k.c ? `<div style="display:flex;gap:6px;align-items:center;padding:${b.header ? '3px 6px' : '5px 7px'};${b.header ? '' : 'flex-wrap:wrap;column-gap:6px;row-gap:0'}">${name}${size}${link}</div>` : '';
+  };
+  const legend = [...CATS.map(c => [cc(c), CATNAME[c]]), ['color-mix(in srgb, var(--text-3) 40%, var(--card-solid))', '未归类']];
+  return win(`<div style="position:absolute;inset:0;padding:8px 24px 20px;display:flex;flex-direction:column;gap:12px;max-width:1480px;margin:0 auto">
+    <div style="display:flex;align-items:center;gap:8px;height:34px">
+      <button class="btn" style="width:34px;padding:0;${crumbs.length === 1 ? 'opacity:.45' : ''}" title="上一级">${ic('up', 16)}</button>
+      ${crumbs.map((c, i) => `${i ? `<span style="color:var(--text-3)">${ic('chev', 12, 2)}</span>` : ''}<span class="${i === crumbs.length - 1 ? '' : 'crumb'}" style="height:30px;padding:0 8px;border-radius:5px;display:flex;align-items:center;${i === crumbs.length - 1 ? 'font-weight:600' : 'color:var(--text-2)'}">${c}</span>`).join('')}
+      <span class="cap num" style="margin-left:8px;color:var(--text-3)">${fmt(at.v)}</span>
+      <div style="flex:1"></div>
+      <span class="cap num" style="color:var(--text-3)">整个 C 盘 165 GB · 41.2 万个文件夹 · 186 万个文件 · 读取用时 6.2 秒</span>
+      <button class="btn">${ic('history', 16)}重新读取</button>
+    </div>
+    <div class="card" style="flex:1;min-height:0;position:relative;padding:6px;background:var(--card-solid)">
+      <div style="position:relative;width:${W}px;height:${H}px">
+        ${blocks.map(b => `<div style="position:absolute;left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px;border-radius:${radius(b)}px;background:${tmFill(b.cat, b.depth)};overflow:hidden">${label(b)}</div>`).join('')}
+        ${hov ? `<div style="position:absolute;left:${hov.x - 1}px;top:${hov.y - 1}px;width:${hov.w + 2}px;height:${hov.h + 2}px;border-radius:4px;box-shadow:inset 0 0 0 2px var(--text);z-index:3"></div>` : ''}
+        ${tip || ''}
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:16px;height:24px">
+      ${legend.map(([c, n]) => `<span class="cap" style="display:flex;align-items:center;gap:6px"><i style="width:10px;height:10px;border-radius:3px;background:${c}"></i>${n}</span>`).join('')}
+      <div style="flex:1"></div>
+      <span class="cap" style="color:var(--text-3)">面积按实际占用。点击色块进入下一层；属于清理规则的色块点「详情」查看和处理</span>
+    </div></div>`, { nav: 'space' });
+}
+
 // ======================================================================= notes
 const NOTES = {
   results: [
@@ -446,8 +569,8 @@ function placeNotes() {
 
 // ======================================================================= state & render
 const q = new URLSearchParams(location.search);
-const state = { page: q.get('page') || 'home', theme: q.get('theme') || 'system', menu: q.get('menu') === '1', notes: q.get('notes') === '1', shot: q.get('shot') === '1', scanP: 0.62, doneP: 1, narrow: false };
-const PAGES = { home: ['首页', pageHome], scanning: ['扫描中', () => pageScanning()], results: ['结果页', () => pageResults()], drawer: ['详情抽屉', () => pageResults(true)], done: ['完成页', () => pageDone()] };
+const state = { page: q.get('page') || 'home', theme: q.get('theme') || 'system', menu: q.get('menu') === '1', at: q.get('at') || '', notes: q.get('notes') === '1', shot: q.get('shot') === '1', scanP: 0.62, doneP: 1, narrow: false };
+const PAGES = { home: ['首页', pageHome], scanning: ['扫描中', () => pageScanning()], results: ['结果页', () => pageResults()], drawer: ['详情抽屉', () => pageResults(true)], done: ['完成页', () => pageDone()], treemap: ['空间分布', () => pageTreemap()] };
 let timer = null;
 function applyTheme() {
   const dark = state.theme === 'dark' || (state.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);

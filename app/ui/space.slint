@@ -1,0 +1,508 @@
+// Space map: a treemap of the whole system drive ("空间分布" in
+// docs/design/README.md). The blocks are one image drawn by the Rust side
+// (app/src/treemap.rs); this file adds the names, the hover outline, the
+// tooltip, the breadcrumbs and the legend.
+
+import { Theme, Icons } from "theme.slint";
+import { Button, PillButton, Spinner, Surface } from "widgets.slint";
+import { Names } from "scan.slint";
+
+// Name of a block, in logical pixels relative to the map.
+export struct MapLabel {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    // The name sits in a strip along the top, above the block's children.
+    header: bool,
+    name: string,
+    size: string,
+    // Rule class with a "Details" link, -1 for none.
+    rule: int,
+}
+
+component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    background: touch.has-hover && root.enabled ? Theme.card-hover : Theme.card;
+    border-width: 1px;
+    border-color: Theme.stroke-strong;
+    opacity: root.enabled ? 1 : 0.45;
+    Image {
+        source: root.icon;
+        colorize: Theme.text;
+        width: 16px;
+        height: 16px;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component CrumbItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> last;
+    callback clicked();
+    height: 30px;
+    border-radius: 5px;
+    background: touch.has-hover && !root.last ? Theme.hover : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            font-size: Theme.body;
+            font-weight: root.last ? 600 : 400;
+            color: root.last ? Theme.text : Theme.text-2;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: !root.last;
+        mouse-cursor: root.last ? default : pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// "Details ›" on a block covered by a rule: opens the rule's details.
+component DetailsLink inherits Rectangle {
+    callback clicked();
+    HorizontalLayout {
+        spacing: 2px;
+        Text {
+            text: @tr("Details");
+            font-size: Theme.caption;
+            color: touch.has-hover ? Theme.accent-hover : Theme.accent;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: Icons.chevron;
+                colorize: Theme.accent;
+                width: 12px;
+                height: 12px;
+            }
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component LegendDot inherits HorizontalLayout {
+    in property <color> tint;
+    in property <string> text;
+    spacing: 6px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 10px;
+            height: 10px;
+            border-radius: 3px;
+            background: root.tint;
+        }
+    }
+    Text {
+        text: root.text;
+        font-size: Theme.caption;
+        color: Theme.text-2;
+        vertical-alignment: center;
+    }
+}
+
+export component SpacePage inherits Rectangle {
+    // 0 nothing read yet, 1 reading, 2 ready, 3 reading failed
+    in property <int> state;
+    // While reading: how far, and the folder being read.
+    in property <string> progress;
+    in property <string> current;
+    // Why reading failed.
+    in property <string> message;
+    // The whole drive: size, folders, files, how long reading took.
+    in property <string> summary;
+    // Size of the folder in focus.
+    in property <string> focus-size;
+    // From the drive down to the folder in focus.
+    in property <[string]> crumbs;
+    in property <image> map;
+    in property <[MapLabel]> labels;
+    // Something else (a scan, a cleaning) is running.
+    in property <bool> busy;
+
+    // The block under the mouse.
+    in property <bool> hover;
+    in property <length> hover-x;
+    in property <length> hover-y;
+    in property <length> hover-w;
+    in property <length> hover-h;
+    // Where the mouse is: the tooltip follows it.
+    in property <length> tip-x;
+    in property <length> tip-y;
+    in property <string> tip-path;
+    in property <string> tip-size;
+    in property <string> tip-rule;
+    in property <int> tip-category: -1;
+    in property <string> tip-hint;
+
+    callback read();
+    callback cancel();
+    callback up();
+    callback crumb(int);
+    callback rule(int);
+    // The map's size, or the theme, changed: it has to be drawn again.
+    callback resized(length, length, bool);
+    callback hovered(length, length);
+    callback left();
+    callback clicked(length, length);
+
+    property <length> content-width: min(root.width, Theme.content-max);
+
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: root.content-width;
+
+            // Nothing read yet, reading, or failed.
+            if root.state != 2: VerticalLayout {
+                alignment: center;
+                padding: Theme.page-padding;
+                spacing: 16px;
+                HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        source: Icons.treemap;
+                        colorize: Theme.accent;
+                        width: 48px;
+                        height: 48px;
+                    }
+                }
+                Text {
+                    text: @tr("See where the space on C: goes");
+                    font-size: Theme.title;
+                    font-weight: 600;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Text {
+                        width: min(560px, root.content-width - 48px);
+                        text: root.state == 3 ? root.message
+                            : @tr("Every folder becomes a block sized by the space it takes, coloured by the cleaning rule that covers it. Only reads, changes nothing.");
+                        font-size: Theme.body;
+                        color: root.state == 3 ? Theme.critical : Theme.text-2;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+                if root.state != 1: HorizontalLayout {
+                    alignment: center;
+                    padding-top: 8px;
+                    PillButton {
+                        text: root.state == 3 ? @tr("Try again") : @tr("Read all of C:");
+                        opacity: root.busy ? 0.45 : 1;
+                        clicked => {
+                            if !root.busy {
+                                root.read();
+                            }
+                        }
+                    }
+                }
+                if root.state != 1: Text {
+                    text: root.busy ? @tr("Available once the scan or the cleaning has finished.")
+                        : @tr("With administrator rights this takes seconds; otherwise every folder is read in turn, which can take a few minutes.");
+                    font-size: Theme.caption;
+                    color: Theme.text-3;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                if root.state == 1: VerticalLayout {
+                    spacing: 10px;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Spinner { }
+                        }
+                        Text {
+                            text: root.progress;
+                            font-size: Theme.body;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Text {
+                            width: min(640px, root.content-width - 48px);
+                            text: root.current;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.caption;
+                            color: Theme.text-3;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Cancel");
+                            clicked => { root.cancel(); }
+                        }
+                    }
+                }
+            }
+
+            if root.state == 2: VerticalLayout {
+                padding: Theme.page-padding;
+                padding-top: 8px;
+                padding-bottom: 20px;
+                spacing: 12px;
+
+                // Up, breadcrumbs, the drive's figures, read again.
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 8px;
+                    IconButton {
+                        icon: Icons.arrow-up;
+                        enabled: root.crumbs.length > 1;
+                        clicked => { root.up(); }
+                    }
+                    HorizontalLayout {
+                        spacing: 0px;
+                        for name[i] in root.crumbs: HorizontalLayout {
+                            if i > 0: VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: Icons.chevron;
+                                    colorize: Theme.text-3;
+                                    width: 12px;
+                                    height: 12px;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                CrumbItem {
+                                    text: name;
+                                    last: i == root.crumbs.length - 1;
+                                    clicked => { root.crumb(i); }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: root.focus-size;
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: root.summary;
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 0;
+                    }
+                    Button {
+                        text: @tr("Read again");
+                        icon: Icons.rescan;
+                        enabled: !root.busy;
+                        clicked => { root.read(); }
+                    }
+                }
+
+                Surface {
+                    vertical-stretch: 1;
+                    border-radius: 12px;
+                    map-area := Rectangle {
+                        x: 6px;
+                        y: 6px;
+                        width: parent.width - 12px;
+                        height: parent.height - 12px;
+                        property <bool> dark: Theme.dark;
+                        init => { root.resized(self.width, self.height, self.dark); }
+                        changed width => { root.resized(self.width, self.height, self.dark); }
+                        changed height => { root.resized(self.width, self.height, self.dark); }
+                        changed dark => { root.resized(self.width, self.height, self.dark); }
+
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.map;
+                            image-fit: fill;
+                            image-rendering: pixelated;
+                        }
+                        touch := TouchArea {
+                            mouse-cursor: root.tip-hint != "" ? pointer : default;
+                            changed mouse-x => { root.hovered(self.mouse-x, self.mouse-y); }
+                            changed mouse-y => { root.hovered(self.mouse-x, self.mouse-y); }
+                            changed has-hover => {
+                                if !self.has-hover {
+                                    root.left();
+                                }
+                            }
+                            clicked => { root.clicked(self.mouse-x, self.mouse-y); }
+                        }
+                        for label in root.labels: Rectangle {
+                            x: label.x;
+                            y: label.y;
+                            width: label.w;
+                            height: label.header ? 22px : label.h;
+                            clip: true;
+                            // One line: name, size and the link.
+                            if label.header || label.h < 36px: HorizontalLayout {
+                                height: 22px;
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                padding-top: label.header ? 0 : 3px;
+                                spacing: 6px;
+                                Text {
+                                    text: label.name;
+                                    font-size: Theme.caption;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: label.size;
+                                    font-size: Theme.caption;
+                                    color: Theme.text-2;
+                                    vertical-alignment: center;
+                                    min-width: self.preferred-width;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                if label.rule >= 0 && label.w >= 150px: DetailsLink {
+                                    clicked => { root.rule(label.rule); }
+                                }
+                            }
+                            // Two lines: name and link, then size.
+                            if !label.header && label.h >= 36px: VerticalLayout {
+                                padding-left: 7px;
+                                padding-right: 7px;
+                                padding-top: 5px;
+                                alignment: start;
+                                HorizontalLayout {
+                                    height: 16px;
+                                    spacing: 6px;
+                                    Text {
+                                        text: label.name;
+                                        font-size: Theme.caption;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                        overflow: elide;
+                                    }
+                                    if label.rule >= 0 && label.w >= 150px: DetailsLink {
+                                        clicked => { root.rule(label.rule); }
+                                    }
+                                }
+                                Text {
+                                    text: label.size;
+                                    font-size: Theme.caption;
+                                    color: Theme.text-2;
+                                }
+                            }
+                        }
+                        if root.hover: Rectangle {
+                            x: root.hover-x - 1px;
+                            y: root.hover-y - 1px;
+                            width: root.hover-w + 2px;
+                            height: root.hover-h + 2px;
+                            border-radius: 4px;
+                            border-width: 2px;
+                            border-color: Theme.text;
+                        }
+                        if root.hover: tip := Rectangle {
+                            property <length> tip-width: 320px;
+                            x: max(0px, min(root.tip-x + 16px, parent.width - self.tip-width - 4px));
+                            y: root.tip-y + 20px + self.height > parent.height
+                                ? max(0px, root.tip-y - self.height - 12px)
+                                : root.tip-y + 20px;
+                            width: self.tip-width;
+                            border-radius: 8px;
+                            background: Theme.flyout;
+                            border-width: 1px;
+                            border-color: Theme.stroke;
+                            drop-shadow-blur: 28px;
+                            drop-shadow-offset-y: 8px;
+                            drop-shadow-color: Theme.shadow;
+                            VerticalLayout {
+                                padding: 12px;
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                spacing: 4px;
+                                Text {
+                                    text: root.tip-path;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.caption;
+                                    color: Theme.text;
+                                    wrap: char-wrap;
+                                }
+                                Text {
+                                    text: root.tip-size;
+                                    font-size: Theme.body;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                }
+                                if root.tip-rule != "": HorizontalLayout {
+                                    spacing: 6px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 8px;
+                                            height: 8px;
+                                            border-radius: 4px;
+                                            background: Theme.category(root.tip-category);
+                                        }
+                                    }
+                                    Text {
+                                        text: root.tip-rule;
+                                        font-size: Theme.caption;
+                                        color: Theme.text-2;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                if root.tip-hint != "": Text {
+                                    text: root.tip-hint;
+                                    font-size: Theme.caption;
+                                    color: Theme.text-3;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Legend and how to use the map.
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 16px;
+                    LegendDot { tint: Theme.category(0); text: Names.category(0); }
+                    LegendDot { tint: Theme.category(1); text: Names.category(1); }
+                    LegendDot { tint: Theme.category(2); text: Names.category(2); }
+                    LegendDot { tint: Theme.category(3); text: Names.category(3); }
+                    LegendDot { tint: Theme.category(4); text: Names.category(4); }
+                    LegendDot { tint: Theme.text-3.mix(Theme.card, 0.4); text: @tr("Not covered by a rule"); }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: @tr("Area follows the space used. Click a block to go in; blocks covered by a cleaning rule have Details to review and clean them.");
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
