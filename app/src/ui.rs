@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use diskmate_rules::{Action, Lang, Resolved};
+use diskmate_rules::{Action, Deletion, Lang, Resolved};
 use diskmate_scan::CancelToken;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
@@ -239,6 +239,7 @@ fn card(finding: &Finding, lang: Lang) -> Card {
         selectable: finding.group == Group::Safe && finding.actionable,
         selected: finding.selected,
         actionable: finding.actionable,
+        deletion: finding.deletion_index(),
     }
 }
 
@@ -304,6 +305,7 @@ fn open_drawer(w: &AppWindow, state: &Shared, group: i32, index: i32) {
     w.set_drawer_explain(explain.into());
     w.set_drawer_size(format_bytes(f.total).into());
     w.set_drawer_action(f.kind.index());
+    w.set_drawer_deletion(f.deletion_index());
     w.set_drawer_command(match &f.rule.action {
         Action::Command { run, .. } => run.as_str().into(),
         _ => SharedString::new(),
@@ -346,11 +348,23 @@ fn ask_confirmation(w: &AppWindow, st: &mut State, tasks: Vec<Task>, size: Optio
             tasks.len()
         ),
     }];
-    if tasks.iter().any(|t| t.action == Action::Delete) {
+    let deletes = |deletion: Deletion| {
+        tasks
+            .iter()
+            .any(|t| t.action == Action::Delete && t.deletion == deletion)
+    };
+    if deletes(Deletion::Permanent) {
         lines.push(t(
             lang,
-            "删除的文件会移到回收站，可以还原。",
-            "Deleted files go to the Recycle Bin and can be restored.",
+            "缓存和临时文件会直接删除，不进回收站，空间立即释放；需要时会自动重新生成。正在使用的文件会跳过。",
+            "Caches and temporary files are deleted directly, not moved to the Recycle Bin, so the space is freed at once; they are regenerated when needed. Files in use are skipped.",
+        ));
+    }
+    if deletes(Deletion::Recycle) {
+        lines.push(t(
+            lang,
+            "其他删除的文件会移到回收站，可以还原。",
+            "Other deleted files go to the Recycle Bin and can be restored.",
         ));
     }
     for task in &tasks {
@@ -505,6 +519,7 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
             status: 0,
             message: SharedString::new(),
             freed: SharedString::new(),
+            recycled: false,
         })
         .collect();
     w.set_drawer_open(false);
@@ -512,6 +527,8 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
     w.set_exec_running(true);
     w.set_exec_progress(0.0);
     w.set_exec_freed(format_bytes(0).into());
+    w.set_exec_recycled(format_bytes(0).into());
+    w.set_exec_skipped(0);
     w.set_exec_free_change(SharedString::new());
     w.set_exec_needs_admin(false);
     w.set_page(2);
@@ -525,7 +542,7 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
             tracing::error!(%err, "cannot open the journal; no action will run");
         }
         let count = tasks.len();
-        let mut freed = 0u64;
+        let mut totals = exec::Totals::default();
         let mut needs_admin = false;
         for (i, task) in tasks.iter().enumerate() {
             let _ = weak.upgrade_in_event_loop(move |w| {
@@ -539,36 +556,38 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
             let outcome = match &journal {
                 Ok(journal) => exec::run(task, journal, resolved.as_ref(), lang),
                 Err(err) => exec::Outcome {
-                    status: exec::Status::Failed,
-                    freed: 0,
                     message: exec::describe_error(err, lang),
-                    needs_admin: false,
+                    ..exec::Outcome::default()
                 },
             };
             tracing::info!(
                 rule = %task.rule_id,
                 status = ?outcome.status,
                 freed = outcome.freed,
+                recycled = outcome.recycled,
+                skipped_in_use = outcome.skipped_in_use,
                 message = %outcome.message,
                 "action finished"
             );
-            freed = freed.saturating_add(outcome.freed);
+            totals.add(&outcome);
             needs_admin |= outcome.needs_admin;
             let progress = (i + 1) as f32 / count as f32;
             let _ = weak.upgrade_in_event_loop(move |w| {
                 let rows = w.get_exec_rows();
                 if let Some(mut row) = rows.row_data(i) {
                     row.status = outcome.status.index();
-                    row.message = outcome.message.into();
-                    row.freed = if outcome.freed > 0 {
-                        format_bytes(outcome.freed).into()
-                    } else {
-                        SharedString::new()
+                    row.freed = match outcome.removed() {
+                        0 => SharedString::new(),
+                        bytes => format_bytes(bytes).into(),
                     };
+                    row.recycled = outcome.recycled > 0;
+                    row.message = outcome.message.into();
                     rows.set_row_data(i, row);
                 }
                 w.set_exec_progress(progress);
-                w.set_exec_freed(format_bytes(freed).into());
+                w.set_exec_freed(format_bytes(totals.freed).into());
+                w.set_exec_recycled(format_bytes(totals.recycled).into());
+                w.set_exec_skipped(i32::try_from(totals.skipped_in_use).unwrap_or(i32::MAX));
             });
         }
         let after = free_space();

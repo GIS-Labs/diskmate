@@ -7,7 +7,7 @@ use serde::Deserialize;
 use crate::detect::RegistryKey;
 use crate::error::RuleError;
 use crate::filter::{parse_size, Filter};
-use crate::model::{Action, Detect, Estimate, LocalizedText, Risk, Rule, RuleSet};
+use crate::model::{Action, Deletion, Detect, Estimate, LocalizedText, Risk, Rule, RuleSet};
 use crate::pattern::PathPattern;
 
 /// Result of loading a directory: the rules that loaded fine, and a list of
@@ -123,6 +123,8 @@ struct RawRule {
     older_than_days: Option<u32>,
     #[serde(default)]
     estimate: Option<String>,
+    #[serde(default)]
+    delete: Option<String>,
     name: LocalizedText,
     explain: LocalizedText,
 }
@@ -239,6 +241,19 @@ impl RawRule {
             );
         }
 
+        let deletion = match self.delete.as_deref() {
+            None | Some("recycle") => Deletion::Recycle,
+            Some("permanent") => Deletion::Permanent,
+            Some(other) => {
+                return Err(format!(
+                    "`delete`: unknown value \"{other}\", expected recycle or permanent"
+                ))
+            }
+        };
+        if self.delete.is_some() && action != Action::Delete {
+            return Err("`delete` only applies to action type \"delete\"".into());
+        }
+
         for (field, text) in [("name", &self.name), ("explain", &self.explain)] {
             if text.zh.trim().is_empty() || text.en.trim().is_empty() {
                 return Err(format!("`{field}` needs non-empty `zh` and `en` text"));
@@ -254,6 +269,7 @@ impl RawRule {
             detect,
             filter,
             estimate,
+            deletion,
             name: self.name,
             explain: self.explain,
             origin: origin.to_string(),
@@ -468,6 +484,37 @@ paths = ["C:/x"]"#,
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn parses_the_deletion() {
+        for (value, expected) in [
+            ("", Deletion::Recycle),
+            ("delete = \"recycle\"", Deletion::Recycle),
+            ("delete = \"permanent\"", Deletion::Permanent),
+        ] {
+            let text = rule_with(&format!(
+                "risk = \"safe\"
+action = {{ type = \"delete\" }}
+paths = [\"C:/x\"]
+{value}"
+            ));
+            assert_eq!(
+                parse_rule(&text, "t").unwrap().deletion,
+                expected,
+                "{value}"
+            );
+        }
+        // Rules without a delete action default to recycle as well.
+        let plain = parse_rule(
+            &rule_with(
+                "risk = \"safe\"
+paths = [\"C:/x\"]",
+            ),
+            "t",
+        )
+        .unwrap();
+        assert_eq!(plain.deletion, Deletion::Recycle);
     }
 
     #[test]

@@ -3,6 +3,7 @@ id = "edge-cache"
 group = "browser"
 risk = "safe"
 action = { type = "delete" }
+delete = "permanent"
 paths = [
     "%LOCALAPPDATA%/Microsoft/Edge/User Data/*/Cache",
     "%LOCALAPPDATA%/Microsoft/Edge/User Data/*/Code Cache",
@@ -15,5 +16,5 @@ zh = "Edge 缓存"
 en = "Edge cache"
 
 [rule.explain]
-zh = "Edge 为加快打开网页保存的图片、脚本等副本，包括每个用户配置。不含收藏夹、密码、历史记录和登录状态。删除后网页第一次打开会稍慢，会自动重新缓存。请先关闭 Edge（包括后台运行的 Edge），否则正在使用的文件会被跳过。默认移到回收站，可以还原。"
-en = "Copies of images, scripts and other page data Edge keeps to load pages faster, for every profile. Favorites, passwords, history and sign-ins are not touched. Pages load a little slower the first time and are cached again. Close Edge first (including Edge running in the background), or files in use are skipped. They go to the Recycle Bin by default and can be restored."
+zh = "Edge 为加快打开网页保存的图片、脚本等副本，包括每个用户配置。不含收藏夹、密码、历史记录和登录状态。删除后网页第一次打开会稍慢，会自动重新缓存。请先关闭 Edge（包括后台运行的 Edge），否则正在使用的文件会被跳过。直接删除，不进回收站，空间立即释放，不能撤销。"
+en = "Copies of images, scripts and other page data Edge keeps to load pages faster, for every profile. Favorites, passwords, history and sign-ins are not touched. Pages load a little slower the first time and are cached again. Close Edge first (including Edge running in the background), or files in use are skipped. They are deleted directly, not moved to the Recycle Bin, so the space is freed at once; this cannot be undone."

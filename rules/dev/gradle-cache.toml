@@ -3,6 +3,7 @@ id = "gradle-cache"
 group = "dev"
 risk = "safe"
 action = { type = "delete" }
+delete = "permanent"
 paths = [
     "%USERPROFILE%/.gradle/caches",
     "%USERPROFILE%/.gradle/wrapper/dists",
@@ -14,5 +15,5 @@ zh = "Gradle 缓存"
 en = "Gradle cache"
 
 [rule.explain]
-zh = "Gradle 下载的依赖、构建缓存和各版本的 Gradle 发行包，Android 开发时尤其大。删除后下次构建会重新下载，第一次会变慢。请先关闭 Android Studio、IntelliJ 等正在构建的程序。默认移到回收站，可以还原。"
-en = "Dependencies, build caches and Gradle distributions downloaded by Gradle; especially large for Android development. The next build downloads them again and is slower the first time. Close Android Studio, IntelliJ and other running builds first. They go to the Recycle Bin by default and can be restored."
+zh = "Gradle 下载的依赖、构建缓存和各版本的 Gradle 发行包，Android 开发时尤其大。删除后下次构建会重新下载，第一次会变慢。请先关闭 Android Studio、IntelliJ 等正在构建的程序。直接删除，不进回收站，空间立即释放，不能撤销。"
+en = "Dependencies, build caches and Gradle distributions downloaded by Gradle; especially large for Android development. The next build downloads them again and is slower the first time. Close Android Studio, IntelliJ and other running builds first. They are deleted directly, not moved to the Recycle Bin, so the space is freed at once; this cannot be undone."
