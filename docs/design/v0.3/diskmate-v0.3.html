@@ -1,0 +1,876 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>diskmate v0.3 交互设计稿（沿用方案 C）</title>
+<!--
+  diskmate v0.3 interaction mockup, GT-182. Visual language is scheme C
+  (docs/design/README.md, docs/design/diskmate-ui.html); this file adds the
+  v0.3 pages. Static, no build step, no network. Query parameters:
+    page   = see PAGES at the bottom (default overview)
+    theme  = system | dark | light          (default system)
+    notes  = 1   numbered interaction notes (clean, clean-after)
+    shot   = 1   hide the design toolbar (used for the PNG screenshots)
+  Explanations and copy are in docs/design/v0.3/README.md; keep both in sync.
+-->
+<style>
+/* ------------------------------------------------------------------ tokens (same values as v0.2) */
+:root, .light {
+  --mica: radial-gradient(1200px 640px at 12% -12%, #DCE8FA 0%, rgba(220,232,250,0) 62%),
+          radial-gradient(900px 520px at 108% 112%, #ECE3F7 0%, rgba(236,227,247,0) 60%), #F3F4F7;
+  --mica-solid: #F3F4F7;
+  --card: #FFFFFFC0; --card-solid: #FFFFFF; --card-hover: #FFFFFFF0;
+  --stroke: #0000001A; --stroke-strong: #00000029;
+  --text: #14171C; --text-2: #565D69; --text-3: #8A909B;
+  --accent: #005FB8; --on-accent: #FFFFFF;
+  --track: #0000000F; --hover: #00000008; --selected: #005FB814;
+  --scrim: #0000004D; --flyout: #FFFFFF; --shadow: 0 8px 28px #00000024;
+  --success: #0F7B0F; --success-bg: #DFF6DD; --caution: #9D5D00; --caution-bg: #FFF4CE; --critical: #C42B1C; --critical-bg: #FDE7E9;
+  --c-system: #0F6CBD; --c-browser: #038387; --c-dev: #8764B8; --c-personal: #CA5010; --c-chat: #498205;
+  --desk: linear-gradient(135deg, #9EC5F0, #D9C8F0);
+}
+.dark {
+  --mica: radial-gradient(1200px 640px at 12% -12%, #1B2A44 0%, rgba(27,42,68,0) 62%),
+          radial-gradient(900px 520px at 108% 112%, #2A1B3D 0%, rgba(42,27,61,0) 60%), #121317;
+  --mica-solid: #16171B;
+  --card: #FFFFFF0B; --card-solid: #1E2026; --card-hover: #FFFFFF12;
+  --stroke: #FFFFFF14; --stroke-strong: #FFFFFF24;
+  --text: #F5F7FA; --text-2: #AEB4BF; --text-3: #7A808C;
+  --accent: #60CDFF; --on-accent: #04131C;
+  --track: #FFFFFF12; --hover: #FFFFFF0D; --selected: #60CDFF1A;
+  --scrim: #00000080; --flyout: #23252B; --shadow: 0 8px 28px #00000073;
+  --success: #6CCB5F; --success-bg: #1E3A1C; --caution: #FCE100; --caution-bg: #433A14; --critical: #FF99A4; --critical-bg: #442726;
+  --c-system: #5AB8FF; --c-browser: #2EE6D6; --c-dev: #C29BFF; --c-personal: #FF9F5A; --c-chat: #9BE15D;
+  --desk: linear-gradient(135deg, #1D2B4A, #3A2350);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 14px/20px "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif; background: #555; -webkit-font-smoothing: antialiased; }
+.disp { font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: "Cascadia Mono", Consolas, monospace; }
+.ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+svg { display: block; flex: none; }
+b { font-weight: 600; }
+
+#toolbar { position: fixed; z-index: 100; left: 0; right: 0; top: 0; min-height: 40px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 12px; background: #0d0d0f; color: #ccc; font-size: 12px; }
+#toolbar button { background: #2a2a2e; color: #ddd; border: 0; border-radius: 4px; padding: 3px 8px; cursor: pointer; font: inherit; }
+#toolbar button.on { background: #0a64c8; color: #fff; }
+#toolbar .sep { width: 1px; height: 18px; background: #444; margin: 0 4px; }
+#app { position: absolute; inset: 0; overflow: hidden; }
+body.has-toolbar #app { top: 76px; }
+
+.win { position: absolute; inset: 0; display: flex; flex-direction: column; color: var(--text); background: var(--mica); overflow: hidden; }
+.body { flex: 1; min-height: 0; display: flex; }
+.content { flex: 1; min-width: 0; position: relative; }
+
+/* ------------------------------------------------------------------ title bar */
+.tb { height: 48px; flex: none; display: flex; align-items: center; gap: 4px; padding-left: 16px; position: relative; z-index: 5; }
+.tb .name { font-weight: 600; margin: 0 14px 0 10px; }
+.tb .crumb { color: var(--text-3); font-size: 12px; }
+.tb .drag { flex: 1; align-self: stretch; }
+.tb .iconbtn { width: 36px; height: 32px; border-radius: 6px; display: grid; place-items: center; color: var(--text-2); margin-right: 4px; }
+.tb .caps { display: flex; align-self: stretch; }
+.tb .caps span { width: 46px; display: grid; place-items: center; color: var(--text); }
+
+/* ------------------------------------------------------------------ navigation rail */
+.rail { width: 76px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 0 12px; }
+.rail a { position: relative; width: 64px; height: 54px; border-radius: 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--text-2); font-size: 11px; line-height: 14px; }
+.rail a.on { background: var(--hover); color: var(--text); font-weight: 600; }
+.rail a.on::before { content: ""; position: absolute; left: 0; top: 19px; width: 3px; height: 16px; border-radius: 2px; background: var(--accent); }
+.rail a.on svg { color: var(--accent); }
+.rail .badge { position: absolute; top: 6px; right: 14px; min-width: 8px; height: 8px; border-radius: 4px; background: var(--caution); }
+.rail .fill { flex: 1; }
+
+/* ------------------------------------------------------------------ controls */
+.card { background: var(--card); border: 1px solid var(--stroke); border-radius: 12px; }
+.btn { height: 34px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--stroke-strong); background: var(--card); color: var(--text); display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: inherit; white-space: nowrap; }
+.btn.sm { height: 28px; padding: 0 12px; font-size: 12px; gap: 6px; }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
+.dark .btn.primary { box-shadow: 0 0 20px #60CDFF59; }
+.btn.subtle { border-color: transparent; background: transparent; color: var(--text-2); }
+.btn.danger { color: var(--critical); }
+.btn[disabled] { opacity: .4; }
+.chk { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; flex: none; border: 1px solid var(--text-3); }
+.chk.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.chk.dis { opacity: .35; }
+.radio { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--text-3); flex: none; display: grid; place-items: center; }
+.radio.on { border: 5px solid var(--accent); }
+.toggle { width: 40px; height: 20px; border-radius: 10px; border: 1px solid var(--text-3); position: relative; flex: none; }
+.toggle::after { content: ""; position: absolute; left: 4px; top: 4px; width: 10px; height: 10px; border-radius: 5px; background: var(--text-2); }
+.toggle.on { background: var(--accent); border-color: var(--accent); }
+.toggle.on::after { left: 23px; top: 3px; width: 12px; height: 12px; border-radius: 6px; background: var(--on-accent); }
+.input { height: 32px; border-radius: 6px; border: 1px solid var(--stroke-strong); border-bottom-color: var(--text-3); background: var(--card); display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--text-3); font-size: 13px; }
+.input.focus { border-bottom: 2px solid var(--accent); color: var(--text); }
+.drop { height: 32px; border-radius: 6px; border: 1px solid var(--stroke); background: var(--card); display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; font-size: 13px; color: var(--text-2); white-space: nowrap; }
+.drop b { color: var(--text); font-weight: 600; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 15px; background: var(--card); border: 1px solid var(--stroke); font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.pill.on { background: var(--selected); border-color: var(--accent); color: var(--text); }
+.tag { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px; font-size: 11px; line-height: 16px; white-space: nowrap; font-weight: 400; }
+.tag.confirm { background: var(--caution-bg); color: var(--caution); }
+.tag.neutral { background: var(--track); color: var(--text-2); }
+.tag.ok { background: var(--success-bg); color: var(--success); }
+.tag.bad { background: var(--critical-bg); color: var(--critical); }
+.tag.new { background: var(--selected); color: var(--accent); }
+.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.tile { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none; }
+.method { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: var(--text-3); white-space: nowrap; }
+.bar { height: 4px; border-radius: 2px; background: var(--track); position: relative; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; }
+.cap { font-size: 12px; line-height: 16px; color: var(--text-2); }
+.c3 { color: var(--text-3); }
+.kbd { display: inline-flex; align-items: center; height: 22px; min-width: 22px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--stroke-strong); border-bottom-width: 2px; font: 12px "Segoe UI", sans-serif; color: var(--text); background: var(--card); justify-content: center; }
+.infobar { display: flex; gap: 10px; padding: 12px 14px; border-radius: 10px; align-items: flex-start; }
+.menu { position: absolute; z-index: 20; width: 248px; padding: 4px; border-radius: 8px; background: var(--flyout); border: 1px solid var(--stroke); box-shadow: var(--shadow); }
+.menu .mi { display: flex; align-items: center; gap: 12px; height: 34px; padding: 0 12px; border-radius: 4px; font-size: 13px; }
+.menu .mi.on { background: var(--hover); }
+.menu .mi .k { margin-left: auto; font-size: 12px; color: var(--text-3); }
+.menu .mi .i { color: var(--text-2); }
+.menu .sep { height: 1px; background: var(--stroke); margin: 4px 0; }
+.menu .hd { padding: 8px 12px 6px; font-size: 12px; color: var(--text-3); }
+
+/* ------------------------------------------------------------------ page scaffolding */
+.page { position: absolute; inset: 0; padding: 4px 24px 20px 8px; display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
+.ph { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+.ph h1 { margin: 0; font: 600 20px/28px "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+.ph .sub { color: var(--text-3); font-size: 12px; }
+.ph .grow { flex: 1; }
+.gh { display: flex; align-items: baseline; gap: 10px; margin: 8px 4px 0; }
+.gh b { font-size: 15px; }
+.row { display: grid; gap: 14px; align-items: center; padding: 10px 14px 10px 16px; border-radius: 10px; }
+.row.hover { background: var(--card-hover); }
+.tbl { border: 1px solid var(--stroke); border-radius: 12px; overflow: hidden; background: var(--card); }
+.tbl .tr { display: grid; gap: 14px; align-items: center; padding: 9px 16px; font-size: 13px; }
+.tbl .tr + .tr { border-top: 1px solid var(--stroke); }
+.tbl .th { font-size: 12px; color: var(--text-3); padding-top: 8px; padding-bottom: 8px; }
+.tbl .tr.hover { background: var(--card-hover); }
+.r { text-align: right; }
+.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 100%; }
+.legend .lg { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 13px; }
+.legend .lg .v { margin-left: auto; font-size: 12px; color: var(--text-2); }
+.paths { border: 1px solid var(--stroke); border-radius: 8px; overflow: hidden; background: var(--hover); }
+.prow { display: grid; grid-template-columns: 18px minmax(0, 1fr) 72px 64px; gap: 12px; align-items: center; padding: 7px 12px; font-size: 12px; }
+.prow + .prow { border-top: 1px solid var(--stroke); }
+.snack { position: absolute; z-index: 30; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 16px; border-radius: 10px; background: var(--flyout); border: 1px solid var(--stroke); box-shadow: var(--shadow); white-space: nowrap; }
+.scrim { position: absolute; inset: 0; background: var(--scrim); z-index: 10; }
+.dialog { position: absolute; z-index: 11; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--card-solid); border: 1px solid var(--stroke); border-radius: 12px; box-shadow: var(--shadow); }
+.steps { display: flex; align-items: center; gap: 8px; }
+.steps .st { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-3); white-space: nowrap; }
+.steps .st i { width: 22px; height: 22px; border-radius: 11px; border: 1px solid var(--stroke-strong); display: grid; place-items: center; font: 600 12px "Segoe UI", sans-serif; font-style: normal; }
+.steps .st.on { color: var(--text); font-weight: 600; }
+.steps .st.on i { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.steps .st.done i { background: var(--selected); color: var(--accent); border-color: transparent; }
+.steps .ln { width: 28px; height: 1px; background: var(--stroke-strong); }
+
+/* ------------------------------------------------------------------ notes */
+.note { position: absolute; z-index: 50; width: 24px; height: 24px; border-radius: 12px; background: #E3008C; color: #fff; font: 700 13px/24px "Segoe UI", sans-serif; text-align: center; box-shadow: 0 0 0 3px #E3008C40; }
+.notes { position: absolute; z-index: 50; right: 16px; bottom: 16px; width: 380px; padding: 14px 16px; border-radius: 10px; background: #2A0F22F2; color: #fff; font-size: 12px; line-height: 18px; box-shadow: 0 8px 28px #00000060; }
+.notes b { color: #FF8AD0; }
+.notes ol { margin: 6px 0 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<div id="toolbar"></div>
+<div id="app"></div>
+<script>
+// ======================================================================= helpers
+const CATS = ['system', 'browser', 'dev', 'personal', 'chat'];
+const CATNAME = { system: '系统', browser: '浏览器', dev: '开发', personal: '个人', chat: '聊天' };
+const num = x => typeof x === 'number';
+const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
+const fmt = gb => gb >= 1 ? gb.toFixed(1) + ' GB' : (gb * 1000 >= 10 ? Math.round(gb * 1000) : (gb * 1000).toFixed(1)) + ' MB';
+const split = gb => { const [v, u] = fmt(gb).split(' '); return { v, u }; };
+const cc = c => `var(--c-${c})`;
+const isDark = () => document.documentElement.dataset.t === 'dark';
+
+const P = {
+  package: '<path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="m4 7 8 4 8-4M12 11v10"/>',
+  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5S14.5 17.9 12 20.5C9.5 17.9 8.5 15.1 8.5 12S9.5 6.1 12 3.5z"/>',
+  image: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/>',
+  bug: '<rect x="7.5" y="8" width="9" height="11" rx="4.5"/><path d="M9.5 8a2.5 2.5 0 0 1 5 0M4 13h3.5M16.5 13H20M5 8.5l2.8 2M19 8.5l-2.8 2M5 18.5l2.8-2M19 18.5l-2.8-2"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  update: '<path d="M12 4v10M8 10l4 4 4-4"/><path d="M5 16v2.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V16"/>',
+  layers: '<path d="m12 4 8.5 4.5L12 13 3.5 8.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5M3.5 16.5 12 21l8.5-4.5"/>',
+  container: '<rect x="3.5" y="6" width="17" height="12" rx="1.5"/><path d="M7.5 9v6M11 9v6M14.5 9v6M18 9v6"/>',
+  moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
+  download: '<path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5"/><path d="M4 15.5v3A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-3"/>',
+  chat: '<path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 3.5V17A1.5 1.5 0 0 1 4 15.5z"/>',
+  system: '<rect x="4" y="4" width="7" height="7" rx="1.2"/><rect x="13" y="4" width="7" height="7" rx="1.2"/><rect x="4" y="13" width="7" height="7" rx="1.2"/><rect x="13" y="13" width="7" height="7" rx="1.2"/>',
+  browser: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5S14.5 17.9 12 20.5C9.5 17.9 8.5 15.1 8.5 12S9.5 6.1 12 3.5z"/>',
+  dev: '<path d="M8.5 7 3.5 12l5 5M15.5 7l5 5-5 5"/>',
+  personal: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
+  trash: '<path d="M5 7h14M10 4h4M6.5 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h6a1.5 1.5 0 0 0 1.5-1.5L17.5 7"/>',
+  bin: '<path d="M4.5 8h15l-1.5 11.5a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M9 4h6M9.5 12.5 12 15l2.5-2.5"/>',
+  terminal: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m7.5 10 2.5 2-2.5 2M12 14.5h4"/>',
+  compress: '<path d="M8 4v5H3M16 4v5h5M8 20v-5H3M16 20v-5h5"/>',
+  move: '<path d="M4 12h14M13 7l5 5-5 5"/>',
+  shield: '<path d="M12 3.5 5 6v5.5c0 4.2 3 7.6 7 9 4-1.4 7-4.8 7-9V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
+  history: '<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/><path d="M12 8v4.5l3 2"/>',
+  info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.1"/>',
+  broom: '<path d="M14 4 9.5 11"/><path d="M7 11.5h6.5l1.5 8.5H5.5z"/><path d="M8.5 15v5M11 15v5"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  chev: '<path d="m9 5 7 7-7 7"/>',
+  chevd: '<path d="m5 9 7 7 7-7"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  warn: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17v.1"/>',
+  error: '<circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/>',
+  theme: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  monitor: '<rect x="3.5" y="4.5" width="17" height="12" rx="1.5"/><path d="M9 20h6M12 16.5V20"/>',
+  home: '<path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/>',
+  trend: '<path d="M3.5 17 9 11.5l4 4 7.5-8"/><path d="M15 7.5h5.5V13"/>',
+  migrate: '<path d="M3.5 8h12M11.5 4l4 4-4 4"/><path d="M20.5 16h-12M12.5 12l-4 4 4 4"/>',
+  apps: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/><path d="M16.5 3.5v8M12.5 7.5h8"/>',
+  drive: '<rect x="3.5" y="7" width="17" height="10" rx="2"/><path d="M7 12h.1M10 12h.1"/><path d="M14 12h3.5"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/>',
+  filter: '<path d="M4 5.5h16l-6 7.5v5l-4 2v-7z"/>',
+  sort: '<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5"/>',
+  folder: '<path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.5l2 2H19A1.5 1.5 0 0 1 20.5 9v9A1.5 1.5 0 0 1 19 19.5H5A1.5 1.5 0 0 1 3.5 18z"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/>',
+  eyeoff: '<path d="M4 4l16 16"/><path d="M9.9 6.2A9.6 9.6 0 0 1 12 6c5 0 8.5 4.5 8.5 6a9.7 9.7 0 0 1-2.6 3.3M14.1 14.3A3 3 0 0 1 9.7 9.9M6.4 7.9C4.6 9.2 3.5 11 3.5 12c0 1.5 3.5 6 8.5 6 1.4 0 2.7-.3 3.8-.9"/>',
+  undo: '<path d="M8 5 4 9l4 4"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H9"/>',
+  desktop: '<rect x="3.5" y="4.5" width="17" height="12" rx="1.5"/><path d="M9 20h6M12 16.5V20"/>',
+  doc: '<path d="M6.5 3.5h7l4 4v12a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z"/><path d="M13.5 3.5v4h4M9 12.5h6M9 16h6"/>',
+  video: '<rect x="3.5" y="6" width="12.5" height="12" rx="2"/><path d="m16 10.5 4.5-2.5v8L16 13.5"/>',
+  music: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+  usb: '<rect x="7" y="9" width="10" height="11.5" rx="2"/><path d="M9 9V3.5h6V9M10.5 6h.1M13.5 6h.1"/>',
+  network: '<rect x="3.5" y="4" width="17" height="9" rx="1.5"/><path d="M12 13v4M6 20h12M12 17v3"/>',
+  grid: '<rect x="3.5" y="3.5" width="9" height="10" rx="1"/><rect x="14" y="3.5" width="6.5" height="5" rx="1"/><rect x="14" y="10" width="6.5" height="10.5" rx="1"/><rect x="3.5" y="15" width="9" height="5.5" rx="1"/>',
+  bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+  keyboard: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.1M10 10h.1M13 10h.1M16 10h.1M8 14h8"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  external: '<path d="M13.5 4.5h6v6M19.5 4.5 11 13M17 14v4.5a1 1 0 0 1-1 1H5.5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1H10"/>',
+  refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/>',
+  more: '<circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/>',
+  power: '<path d="M12 3.5V12M7 6.5a7 7 0 1 0 10 0"/>',
+  globe2: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5S14.5 17.9 12 20.5C9.5 17.9 8.5 15.1 8.5 12S9.5 6.1 12 3.5z"/>',
+  sparkle: '<path d="M12 4v4M12 16v4M4 12h4M16 12h4M6.5 6.5l2.5 2.5M15 15l2.5 2.5M6.5 17.5 9 15M15 9l2.5-2.5"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
+};
+const ic = (k, s = 20, w = 1.6) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${P[k]}</svg>`;
+const chk = (on, dis) => `<span class="chk ${on ? 'on' : ''} ${dis ? 'dis' : ''}">${on ? ic('check', 12, 3) : ''}</span>`;
+const tile = (c, i, s = 36) => `<span class="tile" style="width:${s}px;height:${s}px;color:${c};background:color-mix(in srgb, ${c} ${isDark() ? 14 : 11}%, transparent);${isDark() ? `box-shadow:inset 0 0 0 1px color-mix(in srgb, ${c} 35%, transparent)` : ''}">${ic(i, s > 30 ? 18 : 16)}</span>`;
+const letterTile = (t, c) => `<span class="tile" style="width:32px;height:32px;border-radius:8px;background:${c};color:#fff;font:600 13px 'Segoe UI',sans-serif">${t}</span>`;
+const glow = c => isDark() ? `box-shadow:0 0 8px ${c}` : '';
+const spinner = (c = 'var(--accent)', s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--track)" stroke-width="2"/><path d="M7 1.5A5.5 5.5 0 0 1 12.5 7" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"/></svg>`;
+
+function ring(size, stroke, segs, total, { gap = 4, track = 'var(--track)', glow = isDark() } = {}) {
+  const r = (size - stroke) / 2, C = 2 * Math.PI * r; let off = 0, under = '', over = '';
+  for (const s of segs) {
+    if (s.v <= 0) continue;
+    const len = Math.max(0.5, s.v / total * C - gap - stroke);
+    const o = -(off + stroke / 2);
+    const arc = (w, extra) => `<circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${s.c}" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${o}" ${extra}/>`;
+    if (glow && s.glow !== false) under += arc(stroke + 10, 'opacity=".16"') + arc(stroke + 4, 'opacity=".28"');
+    over += arc(stroke, '');
+    off += s.v / total * C;
+  }
+  return `<svg width="${size}" height="${size}" style="transform:rotate(-90deg);overflow:visible"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${track}" stroke-width="${stroke}"/>${under}${over}</svg>`;
+}
+// Disk usage ring: used in text-3 grey, or caution colour when below the threshold.
+const diskRing = (size, stroke, d) => ring(size, stroke, [{ v: d.total - d.free, c: d.free < SET.threshold ? 'var(--caution)' : 'var(--text-3)', glow: false }], d.total, { gap: 0 });
+
+// ======================================================================= sample data
+const SET = { threshold: 20 };
+const DISKS = [
+  { l: 'C:', name: '系统', total: 237, free: 41.2, fs: 'NTFS', kind: 'fixed', scanned: '今天 09:12' },
+  { l: 'D:', name: '数据', total: 931, free: 612, fs: 'NTFS', kind: 'fixed', scanned: '12 月 20 日' },
+  { l: 'E:', name: '工作', total: 465, free: 88.5, fs: 'NTFS', kind: 'fixed', scanned: null },
+  { l: 'F:', name: 'U 盘', total: 58.6, free: 31.0, fs: 'exFAT', kind: 'removable', scanned: null },
+];
+const C = DISKS[0];
+// Weekly snapshots of C: used space (GB): what GT-183 snapshots give the growth page.
+const TREND = [['10/18', 176.4], ['10/25', 178.0], ['11/1', 179.1], ['11/8', 181.5], ['11/15', 182.2], ['11/22', 184.9], ['11/29', 186.0], ['12/6', 187.6], ['12/20', 189.9], ['12/27', 195.8]];
+const WEEK = +(TREND[9][1] - TREND[8][1]).toFixed(1); // 5.9
+const GROW = [
+  ['C:\\Users\\zhou\\Downloads', 21.3, 23.4, 'migrate'],
+  ['C:\\Users\\zhou\\AppData\\Local\\Docker\\wsl', 9.7, 11.1, 'clean'],
+  ['C:\\Users\\zhou\\AppData\\Local\\ms-playwright', 0, 0.98, null],
+  ['C:\\Users\\zhou\\Documents\\WeChat Files', 7.5, 8.4, 'chat'],
+  ['C:\\Users\\zhou\\AppData\\Local\\npm-cache', 3.18, 3.8, 'clean'],
+  ['C:\\Windows\\SoftwareDistribution\\Download', 0.12, 0.67, 'clean'],
+  ['C:\\Users\\zhou\\AppData\\Local\\Microsoft\\Edge\\User Data', 1.42, 1.73, 'clean'],
+  ['C:\\Users\\zhou\\AppData\\Local\\Temp', 0.31, 0.58, 'clean'],
+  ['C:\\Users\\zhou\\AppData\\Roaming\\Code', 0.86, 1.04, null],
+  ['C:\\ProgramData\\Package Cache', 2.21, 2.36, null],
+];
+const METHOD = { delete: ['trash', '直接删除，可重新生成'], dump: ['trash', '直接删除，只用于排查'], recycle: ['bin', '移到回收站，可找回'], command: ['terminal', '运行系统命令'], compact: ['compress', '压缩虚拟磁盘，数据不变'], migrate: ['move', '迁移到其他盘，留链接'] };
+const methodHtml = m => `<span class="method">${ic(METHOD[m][0], 12, 2)}${METHOD[m][1]}</span>`;
+const ITEMS = [
+  { id: 'npm', g: 'safe', cat: 'dev', ic: 'package', name: 'npm 缓存', occ: 3.8, rec: 3.8, m: 'delete', on: true },
+  { id: 'edge', g: 'safe', cat: 'browser', ic: 'globe', name: 'Edge 缓存', occ: 1.1, rec: 1.1, m: 'delete', on: true },
+  { id: 'chrome', g: 'safe', cat: 'browser', ic: 'globe', name: 'Chrome 缓存', occ: 0.687, rec: 0.687, m: 'delete', on: true },
+  { id: 'pip', g: 'safe', cat: 'dev', ic: 'package', name: 'pip 缓存', occ: 0.248, rec: 0.248, m: 'delete', on: true },
+  { id: 'thumb', g: 'safe', cat: 'system', ic: 'image', name: '缩略图缓存', occ: 0.231, rec: 0.231, m: 'delete', on: true },
+  { id: 'dump', g: 'safe', cat: 'system', ic: 'bug', name: '崩溃转储', occ: 0.146, rec: 0.146, m: 'dump', on: true },
+  { id: 'temp', g: 'safe', cat: 'system', ic: 'clock', name: '用户临时文件', occ: 0.0383, rec: 0.0383, m: 'delete', on: true },
+  { id: 'winsxs', g: 'confirm', cat: 'system', ic: 'layers', name: '系统组件存储（WinSxS）', occ: 17.3, rec: 'admin', m: 'command' },
+  { id: 'docker', g: 'confirm', cat: 'dev', ic: 'container', name: 'Docker Desktop 虚拟磁盘', occ: 11.1, rec: null, m: 'compact' },
+  { id: 'dl', g: 'confirm', cat: 'personal', ic: 'download', name: '下载文件夹里的大文件', occ: 7.5, rec: 6.1, m: 'recycle', on: true, confirmed: true },
+  { id: 'hiber', g: 'confirm', cat: 'system', ic: 'moon', name: '休眠文件', occ: 6.4, rec: 6.4, m: 'command' },
+  { id: 'wechat', g: 'migrate', cat: 'chat', ic: 'chat', name: '微信聊天文件', occ: 8.4, rec: 8.4, m: 'migrate' },
+  { id: 'qq', g: 'migrate', cat: 'chat', ic: 'chat', name: 'QQ 聊天文件', occ: 1.2, rec: 1.2, m: 'migrate' },
+];
+const GROUPS = [['safe', '可放心清理', '缓存和临时文件，需要时会自动重新生成'], ['confirm', '需要确认', '先看说明，展开后再勾选'], ['migrate', '建议迁移', '你自己的数据，移到其他盘后程序照常能用']];
+const MAXOCC = Math.max(...ITEMS.map(x => x.occ));
+const barPct = gb => Math.max(6, Math.sqrt(gb / MAXOCC) * 100);
+const FOLDERS = [
+  ['download', '下载', 'C:\\Users\\zhou\\Downloads', 23.4, 1862, true],
+  ['video', '视频', 'C:\\Users\\zhou\\Videos', 18.7, 214, true],
+  ['doc', '文档', 'C:\\Users\\zhou\\Documents', 12.8, 9431, false],
+  ['image', '图片', 'C:\\Users\\zhou\\Pictures', 6.2, 3120, false],
+  ['desktop', '桌面', 'C:\\Users\\zhou\\Desktop', 4.1, 96, false],
+  ['music', '音乐', 'C:\\Users\\zhou\\Music', 0.9, 188, false],
+];
+
+// ======================================================================= chrome
+const capsWin = () => `<div class="caps"><span><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></span><span><svg width="10" height="10" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor"/></svg></span><span><svg width="10" height="10" viewBox="0 0 10 10"><path d="m0 0 10 10M10 0 0 10" stroke="currentColor"/></svg></span></div>`;
+const logo = (s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="var(--accent)" stroke-width="3" opacity=".3"/><path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/></svg>`;
+const NAV = [['overview', 'home', '概览'], ['clean', 'broom', '清理'], ['growth', 'trend', '增长'], ['migrate', 'migrate', '迁移'], ['software', 'apps', '软件'], ['disks', 'drive', '磁盘']];
+const NAV2 = [['history', 'history', '操作记录'], ['settings', 'gear', '设置']];
+function shell(nav, inner, { busy = false, free = C.free } = {}) {
+  const a = ([k, i, n]) => `<a class="${k === nav ? 'on' : ''}" style="${busy && k !== nav ? 'opacity:.45' : ''}">${ic(i, 20)}${n}${k === 'overview' && C.free < SET.threshold ? '<span class="badge"></span>' : ''}</a>`;
+  return `<div class="win">
+    <div class="tb">${logo()}<span class="name">diskmate</span><span class="crumb">C 盘剩余 ${free} GB</span><div class="drag"></div>
+      <span class="iconbtn" title="外观">${ic('theme', 16)}</span>${capsWin()}</div>
+    <div class="body"><nav class="rail">${NAV.map(a).join('')}<div class="fill"></div>${NAV2.map(a).join('')}</nav>
+      <div class="content">${inner}</div></div></div>`;
+}
+const header = (title, sub, right = '') => `<div class="ph"><h1>${title}</h1>${sub ? `<span class="sub">${sub}</span>` : ''}<span class="grow"></span>${right}</div>`;
+
+// ======================================================================= overview
+function sparkline(w, h, pts, { stroke = 'var(--accent)', fill = true, threshold = null, min, max, labels = false, dots = false } = {}) {
+  const vs = pts.map(p => p[1]); min = min ?? Math.min(...vs); max = max ?? Math.max(...vs);
+  const x = i => i / (pts.length - 1) * w, y = v => h - (v - min) / (max - min) * h;
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p[1]).toFixed(1)}`).join(' ');
+  const th = threshold != null ? `<line x1="0" x2="${w}" y1="${y(threshold)}" y2="${y(threshold)}" stroke="var(--caution)" stroke-dasharray="4 4" stroke-width="1"/>` : '';
+  const area = fill ? `<path d="${d} L${w} ${h} L0 ${h}Z" fill="${stroke}" opacity=".12"/>` : '';
+  const dd = dots ? pts.map((p, i) => `<circle cx="${x(i)}" cy="${y(p[1])}" r="${i === pts.length - 1 ? 4 : 2.5}" fill="${i === pts.length - 1 ? stroke : 'var(--card-solid)'}" stroke="${stroke}" stroke-width="1.5"/>`).join('') : '';
+  const lb = labels ? pts.map((p, i) => `<text x="${x(i)}" y="${h + 18}" text-anchor="middle" font-size="11" fill="var(--text-3)">${p[0]}</text>`).join('') : '';
+  return `<svg width="${w}" height="${h + (labels ? 22 : 0)}" style="overflow:visible">${th}${area}<path d="${d}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linejoin="round" ${isDark() ? `style="filter:drop-shadow(0 0 4px ${stroke})"` : ''}/>${dd}${lb}</svg>`;
+}
+const SUGG = [
+  { c: 'personal', i: 'download', t: '把「下载」迁到 D 盘', d: '1,862 个文件，最近一周涨了 2.1 GB。迁移后文件夹位置跟着改，程序照常能找到。', gb: 23.4, act: '迁移', note: '打开迁移向导，停在预览' },
+  { c: 'dev', i: 'package', t: '清理 7 项缓存', d: 'npm、Edge、Chrome、pip 缓存和临时文件。直接删除，需要时会自动重新生成。', gb: 6.3, act: '一键清理', note: '清理后底部出现清理结果提示条' },
+  { c: 'personal', i: 'bin', t: '下载里的旧安装包和镜像', d: '4 个文件超过半年没打开，例如 ubuntu-24.04-desktop-amd64.iso。移到回收站，可找回。', gb: 6.1, act: '查看并清理', note: '打开清理页并展开这一项' },
+];
+function pageOverview() {
+  const used = C.total - C.free, weeks = Math.ceil((C.free - SET.threshold) / WEEK);
+  return shell('overview', `<div class="page">
+    ${header('概览', `上次扫描：${C.scanned}`, `<button class="btn">${ic('refresh', 16)}重新扫描</button>`)}
+    <div style="display:grid;grid-template-columns:340px minmax(0,1fr);gap:20px;flex:1;min-height:0">
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div class="card" style="padding:22px 24px;display:flex;flex-direction:column;align-items:center;gap:16px">
+          <div style="position:relative">${diskRing(200, 12, C)}
+            <div style="position:absolute;inset:0;display:grid;place-content:center;text-align:center">
+              <div class="cap">C 盘剩余</div>
+              <div class="disp num" style="font-size:44px;line-height:50px;font-weight:600">${C.free}<span style="font-size:18px;margin-left:4px;color:var(--text-2)">GB</span></div>
+              <div class="cap c3">已用 ${used.toFixed(1)} / ${C.total} GB</div></div></div>
+          <div style="width:100%;display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--stroke);padding-top:14px">
+            <div class="cap" style="display:flex;justify-content:space-between"><span>最近一周</span><b class="num" style="color:var(--caution);font-size:13px">+${WEEK} GB</b></div>
+            <div>${sparkline(290, 44, TREND.slice(-6), { stroke: 'var(--accent)' })}</div>
+            <div class="cap c3">按这个速度，约 ${weeks} 周后剩余低于 ${SET.threshold} GB（提醒线）。</div>
+          </div>
+        </div>
+        <div class="card" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px">
+          <div class="cap" style="display:flex;justify-content:space-between"><b style="color:var(--text);font-size:13px">其他磁盘</b><span class="c3">迁移目标看这里</span></div>
+          ${DISKS.slice(1, 3).map(d => `<div style="display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center"><span style="color:var(--text-2)">${ic('drive', 18)}</span>
+            <div><div class="cap" style="display:flex;justify-content:space-between"><span style="color:var(--text)">${d.l} ${d.name}</span></div><div class="bar" style="margin-top:6px"><i style="width:${(1 - d.free / d.total) * 100}%;background:var(--text-3)"></i></div></div>
+            <span class="cap num">剩余 ${d.free} GB</span></div>`).join('')}
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+        <div class="gh" style="margin-top:0"><b>建议</b><span class="cap c3">按能腾出的空间排序，每条一键执行</span></div>
+        ${SUGG.map((s, i) => `<div class="card" style="padding:16px 18px;display:grid;grid-template-columns:36px minmax(0,1fr) 110px auto;gap:16px;align-items:center;border-radius:10px" data-s="${i}">
+          ${tile(cc(s.c), s.i)}
+          <div style="min-width:0"><b style="display:block">${s.t}</b><div class="cap" style="margin-top:2px">${s.d}</div></div>
+          <div class="r"><b class="num disp" style="font-size:20px">${fmt(s.gb).replace(' GB', '')}<span style="font-size:13px;color:var(--text-2)"> GB</span></b><div class="cap c3" style="font-size:11px">${i === 0 ? '可从 C 盘移走' : '可腾出'}</div></div>
+          <button class="btn ${i === 0 ? 'primary' : ''}" style="min-width:104px">${s.act}</button></div>`).join('')}
+        <div class="gh"><b>最近一周涨得最多</b><span class="cap c3">和 12 月 20 日的扫描对比</span><span style="margin-left:auto;color:var(--accent)" class="cap">全部 10 个 ›</span></div>
+        <div class="tbl">${GROW.slice(0, 3).map(g => `<div class="tr" style="grid-template-columns:minmax(0,1fr) 160px 80px"><span class="mono ell" style="font-size:12px">${g[0]}</span><span class="bar"><i style="width:${(g[2] - g[1]) / 2.1 * 100}%;background:var(--caution)"></i></span><b class="num r">+${fmt(g[2] - g[1])}</b></div>`).join('')}</div>
+        <div class="cap c3" style="display:flex;align-items:center;gap:6px;margin:4px 4px 0">${ic('info', 14)}全部清理项、迁移和软件残留在左侧各页里。建议只来自上次扫描，不会自动执行。</div>
+        <div class="card" style="margin-top:auto;padding:14px 18px;display:flex;align-items:center;gap:14px;border-radius:10px">
+          <span style="color:var(--text-2)">${ic('bell', 20)}</span>
+          <div style="flex:1"><b style="font-size:13px">低空间提醒已开启</b><div class="cap">C 盘剩余低于 ${SET.threshold} GB 时，托盘弹 Windows 通知。每 10 分钟只读一次剩余空间，不扫描。</div></div>
+          <button class="btn sm">设置</button></div>
+      </div>
+    </div></div>`);
+}
+
+// ======================================================================= clean
+function cleanRow(x, { expanded = false, hover = false, status = null, dis = false, done = false } = {}) {
+  const c = cc(x.cat), known = num(x.rec);
+  const box = x.g === 'migrate' ? '<span></span>' : done ? `<span style="color:var(--success)">${ic('check', 18, 2.4)}</span>` : chk(x.on, dis);
+  const tag = done ? '<span class="tag ok">已清理</span>' : x.confirmed ? '<span class="tag confirm">已确认</span>' : x.admin ? '<span class="tag neutral">需管理员</span>' : '';
+  const right = x.g === 'migrate' ? [fmt(x.occ), '可迁移'] : known ? [fmt(x.rec), done ? (x.m === 'recycle' ? '在回收站' : '已删除，不能撤销') : x.rec < x.occ ? `占用 ${fmt(x.occ)}` : '可释放'] : [fmt(x.occ), x.rec === null ? '占用 · 压缩后才知道' : '占用 · 需管理员估算'];
+  const tail = done ? (x.m === 'recycle' ? `<button class="btn sm" style="color:var(--accent)">${ic('undo', 14)}恢复</button>` : '<span></span>') : status === 'done' ? `<span style="color:var(--success)">${ic('check', 16, 2.4)}</span>` : status === 'run' ? spinner() : status === 'wait' ? `<span class="c3">${ic('clock', 14)}</span>` : `<span class="c3" style="${expanded ? 'transform:rotate(90deg)' : ''}">${ic('chev', 14)}</span>`;
+  const exp = expanded ? `<div style="grid-column:2/-1;display:flex;flex-direction:column;gap:10px;padding:2px 0 4px">
+      <div class="cap">npm 下载过的包。删掉后下次 <span class="mono">npm install</span> 会重新下载，项目本身不受影响。</div>
+      <div class="paths">${[[true, 'C:\\Users\\zhou\\AppData\\Local\\npm-cache\\_cacache\\content-v2', '3 天前', '3.4 GB'], [true, 'C:\\Users\\zhou\\AppData\\Local\\npm-cache\\_cacache\\index-v5', '3 天前', '286 MB'], [true, 'C:\\Users\\zhou\\AppData\\Local\\npm-cache\\_npx', '2 周前', '104 MB'], [false, 'C:\\Users\\zhou\\AppData\\Local\\npm-cache\\_logs', '3 天前', '12 MB']].map(([on, p, a, s]) => `<div class="prow">${chk(on)}<span class="mono ell">${p}</span><span class="c3 r">${a}</span><span class="num r" style="color:var(--text-2)">${s}</span></div>`).join('')}</div>
+      <div style="display:flex;align-items:center;gap:8px"><span class="cap c3" style="margin-right:auto">已选 3 / 4 个文件夹 · 右键可在资源管理器中打开、复制路径</span><button class="btn sm">在资源管理器中打开</button><button class="btn sm primary">保存勾选</button></div></div>` : '';
+  return `<div class="row card ${hover ? 'hover' : ''}" data-id="${x.id}" style="grid-template-columns:18px 36px minmax(0,1fr) 120px 118px ${done ? '64px' : '16px'};${done ? 'opacity:.8' : ''}">
+    ${box}${tile(c, x.ic)}
+    <div style="min-width:0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><b class="ell">${x.name}</b>${tag}</div>${methodHtml(x.m)}</div>
+    <div class="bar"><i style="width:${barPct(x.occ)}%;background:${done ? 'var(--success)' : c};opacity:${known ? 1 : .32};${known && !done ? glow(c) : ''}"></i></div>
+    <div class="r"><b class="num" style="${known ? '' : 'color:var(--text-2)'}">${right[0]}</b><div class="cap c3" style="font-size:11px">${right[1]}</div></div>
+    ${tail}${exp}</div>`;
+}
+function cleanToolbar(q = '') {
+  return `<div style="display:flex;gap:8px;align-items:center" class="ctb">
+    <div class="input ${q ? 'focus' : ''}" style="width:240px">${ic('search', 16)}<span style="flex:1">${q || '搜索名称或路径'}</span><span class="kbd" style="height:18px;font-size:11px">Ctrl F</span></div>
+    <span class="drop">${ic('sort', 14)}排序 <b>大小</b>${ic('chevd', 12)}</span>
+    <span class="drop">${ic('filter', 14)}分类 <b>全部</b>${ic('chevd', 12)}</span>
+    <span class="drop">风险 <b>全部</b>${ic('chevd', 12)}</span>
+    <span style="flex:1"></span>
+    <span class="cap" style="display:flex;align-items:center;gap:6px;color:var(--accent)">${ic('eyeoff', 14)}已忽略 2 项</span></div>`;
+}
+function summaryCard({ sel, freed = null, running = null }) {
+  const by = CATS.map(c => ({ v: sum(sel.filter(x => x.cat === c), x => x.rec), c: cc(c) }));
+  const tot = sum(sel, x => x.rec), s = split(tot || 0);
+  const del = sum(sel.filter(x => x.m !== 'recycle'), x => x.rec), bin = sum(sel.filter(x => x.m === 'recycle'), x => x.rec);
+  const center = running != null
+    ? `<div class="cap">正在清理</div><div class="disp num" style="font-size:44px;line-height:50px;font-weight:600">${Math.round(running * 100)}<span style="font-size:18px;margin-left:2px;color:var(--text-2)">%</span></div><div class="cap c3">4 / ${sel.length} 项</div>`
+    : `<div class="cap">已选可释放</div><div class="disp num" style="font-size:40px;line-height:46px;font-weight:600;${isDark() ? 'text-shadow:0 0 24px #60CDFF59' : ''}">${tot ? s.v : 0}<span style="font-size:16px;margin-left:4px;color:var(--text-2)">${tot ? s.u : 'GB'}</span></div><div class="cap c3">${sel.length} 项</div>`;
+  return `<div class="card sumcard" style="padding:20px 22px;display:flex;flex-direction:column;align-items:center;gap:16px">
+    ${freed ? `<div class="infobar" style="width:100%;background:var(--success-bg);padding:10px 12px"><span style="color:var(--success)">${ic('check', 18, 2.4)}</span><div><b style="font-size:13px">本次已清理 ${fmt(freed[0])}</b><div class="cap" style="color:var(--text)">C 盘剩余 ${C.free} → ${(C.free + freed[1]).toFixed(1)} GB · ${fmt(freed[0] - freed[1])} 在回收站</div></div></div>` : ''}
+    <div style="position:relative;flex:none">${ring(188, 14, running != null ? by.map(b => ({ ...b, v: b.v * running })) : by, tot || 1)}
+      <div style="position:absolute;inset:0;display:grid;place-content:center;text-align:center">${center}</div></div>
+    <div class="legend">${CATS.map(c => `<div class="lg"><i class="dot" style="background:${cc(c)};${glow(cc(c))}"></i>${CATNAME[c]}<span class="v num">${c === 'chat' ? '迁移 9.6 GB' : (v => v ? fmt(v) : '—')(sum(sel.filter(x => x.cat === c), x => x.rec))}</span></div>`).join('')}</div>
+    <div style="width:100%;display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--stroke);padding-top:12px">
+      <div class="cap" style="display:flex;justify-content:space-between"><span style="display:flex;gap:6px;align-items:center">${ic('trash', 13)}直接释放</span><span class="num">${fmt(del)}</span></div>
+      <div class="cap" style="display:flex;justify-content:space-between"><span style="display:flex;gap:6px;align-items:center">${ic('bin', 13)}进回收站，可找回</span><span class="num">${bin ? fmt(bin) : '—'}</span></div></div>
+  </div>`;
+}
+function pageClean({ menu = false, running = null, after = false } = {}) {
+  let items = ITEMS.map(x => ({ ...x }));
+  const cleanedIds = ['npm', 'edge', 'chrome', 'pip', 'thumb', 'dump', 'temp', 'dl'];
+  if (after) items.forEach(x => { if (x.id === 'hiber') { x.on = true; x.confirmed = true; } if (cleanedIds.includes(x.id)) x.on = false; });
+  const sel = items.filter(x => x.on && num(x.rec));
+  const statusOf = id => { if (running == null) return null; const i = cleanedIds.indexOf(id); return i < 0 ? null : i < 4 ? 'done' : i === 4 ? 'run' : 'wait'; };
+  const live = after ? items.filter(x => !cleanedIds.includes(x.id)) : items;
+  const list = GROUPS.map(([g, n, d]) => {
+    const rows = live.filter(x => x.g === g); if (!rows.length) return '';
+    return `<div class="gh"><b>${n}</b><span class="cap c3">${d}</span></div>` + rows.map(x => cleanRow(x, { expanded: !after && running == null && !menu && x.id === 'npm', hover: menu && x.id === 'thumb', status: statusOf(x.id), dis: running != null })).join('');
+  }).join('');
+  const doneList = after ? `<div class="gh"><b>本次已清理</b><span class="cap c3">8 项 · 默认收起，重新扫描后不再显示。直接删除的不能撤销；回收站里的可单独恢复，恢复后回到上面</span><span style="margin-left:auto" class="cap c3">${ic('chevd', 12)}</span></div>` + items.filter(x => cleanedIds.includes(x.id)).filter(x => ['npm', 'edge', 'dl'].includes(x.id)).map(x => cleanRow({ ...x, on: false }, { done: true })).join('') : '';
+  const btns = running != null
+    ? `<button class="btn" style="flex:1">取消</button><button class="btn primary" style="flex:2" disabled>清理中…</button>`
+    : `<button class="btn">${ic('refresh', 16)}重新扫描</button><button class="btn primary" style="flex:1">清理已选 ${fmt(sum(sel, x => x.rec))}</button>`;
+  const freedRec = sum(items.filter(x => cleanedIds.includes(x.id)), x => x.rec);
+  const freedDel = sum(items.filter(x => cleanedIds.includes(x.id) && x.m !== 'recycle'), x => x.rec);
+  return shell('clean', `<div class="page" style="padding-bottom:0">
+    ${header('清理', `C 盘 · 扫描于今天 09:12 · ${ITEMS.length} 项`, cleanToolbar(''))}
+    <div style="display:grid;grid-template-columns:320px minmax(0,1fr);gap:20px;flex:1;min-height:0">
+      <div style="display:flex;flex-direction:column;gap:14px">${summaryCard({ sel: running != null ? ITEMS.filter(x => cleanedIds.includes(x.id)) : sel, freed: after ? [freedRec, freedDel] : null, running })}
+        <div class="actions" style="display:flex;gap:10px">${btns}</div></div>
+      <div class="list" style="display:flex;flex-direction:column;gap:8px;overflow:hidden;padding-bottom:16px">${list}${doneList}</div>
+    </div>
+    ${menu ? `<div class="menu" style="left:690px;top:396px">
+      <div class="mi on"><span class="i">${ic('folder', 16)}</span>在资源管理器中打开<span class="k">Enter</span></div>
+      <div class="mi"><span class="i">${ic('copy', 16)}</span>复制路径<span class="k">Ctrl+C</span></div>
+      <div class="mi"><span class="i">${ic('info', 16)}</span>展开详情<span class="k">→</span></div>
+      <div class="sep"></div>
+      <div class="mi"><span class="i">${ic('eyeoff', 16)}</span>忽略此项，不再提示</div>
+      <div class="hd" style="padding:2px 12px 8px 40px;line-height:16px">以后扫描不再列出。可在「设置 → 排除和忽略」里恢复。</div></div>` : ''}
+    ${after ? `<div class="snack"><span style="color:var(--success)">${ic('check', 18, 2.4)}</span><span>已清理 <b>${fmt(freedRec)}</b>：${fmt(freedDel)} 已直接删除（缓存，可自动重新生成），${fmt(freedRec - freedDel)} 在回收站</span><button class="btn sm" style="color:var(--accent)">${ic('undo', 14)}恢复回收站中的 ${fmt(freedRec - freedDel)}</button><span class="c3" style="padding:4px">${ic('close', 14)}</span></div>` : ''}
+  </div>`, { busy: running != null, free: after ? (C.free + freedDel).toFixed(1) : C.free });
+}
+
+// ======================================================================= growth
+function pageGrowth() {
+  const maxd = Math.max(...GROW.map(g => g[2] - g[1]));
+  const actName = { migrate: '迁移', clean: '去清理', chat: '修改指引' };
+  return shell('growth', `<div class="page">
+    ${header('增长', 'C 盘 · 和上次扫描对比', `<span class="drop">对比 <b>12 月 20 日</b> → <b>今天 12 月 27 日</b>${ic('chevd', 12)}</span><span class="drop">盘 <b>C:</b>${ic('chevd', 12)}</span>`)}
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 1.9fr;gap:12px">
+      ${[['已用增加', `+${WEEK} GB`, 'var(--caution)', '189.9 → 195.8 GB'], ['涨得最多', 'Downloads', 'var(--text)', '+2.1 GB，9.9%'], ['新出现的大文件夹', '1 个', 'var(--text)', 'ms-playwright 0.98 GB']].map(([k, v, col, s]) => `<div class="card" style="padding:14px 16px;border-radius:10px"><div class="cap">${k}</div><div class="disp num" style="font-size:22px;line-height:30px;font-weight:600;color:${col}">${v}</div><div class="cap c3">${s}</div></div>`).join('')}
+      <div class="card" style="padding:12px 16px 6px;border-radius:10px;position:relative">
+        <div class="cap" style="display:flex;justify-content:space-between"><span>已用空间，最近 10 次扫描</span><span style="color:var(--caution);display:flex;align-items:center;gap:6px"><svg width="16" height="2"><line x1="0" x2="16" y1="1" y2="1" stroke="currentColor" stroke-dasharray="3 3"/></svg>剩余 ${SET.threshold} GB 提醒线</span></div>
+        <div style="margin-top:8px">${sparkline(420, 44, TREND, { threshold: C.total - SET.threshold, min: 170, max: 220, labels: true, dots: true })}</div></div>
+    </div>
+    <div class="tbl" style="flex:1;min-height:0">
+      <div class="tr th" style="grid-template-columns:22px minmax(0,1fr) 84px 84px 220px 64px 96px"><span>#</span><span>文件夹</span><span class="r">上次</span><span class="r">这次</span><span>增加</span><span class="r">比例</span><span></span></div>
+      ${GROW.map((g, i) => { const d = g[2] - g[1]; return `<div class="tr ${i === 0 ? 'hover' : ''}" style="grid-template-columns:22px minmax(0,1fr) 84px 84px 220px 64px 96px">
+        <span class="c3 num">${i + 1}</span>
+        <span style="display:flex;gap:8px;align-items:center;min-width:0"><span class="mono ell" style="font-size:12px">${g[0]}</span>${g[1] === 0 ? '<span class="tag new">新出现</span>' : ''}</span>
+        <span class="num r c3">${g[1] ? fmt(g[1]) : '—'}</span><span class="num r">${fmt(g[2])}</span>
+        <span style="display:flex;align-items:center;gap:10px"><span class="bar" style="flex:1"><i style="width:${Math.max(4, d / maxd * 100)}%;background:var(--caution)"></i></span><b class="num" style="width:64px;text-align:right">+${fmt(d)}</b></span>
+        <span class="num r c3">${g[1] ? '+' + Math.round(d / g[1] * 100) + '%' : '新'}</span>
+        <span class="r">${g[3] ? `<button class="btn sm">${actName[g[3]]}</button>` : `<span class="c3" style="display:inline-block;padding:0 8px">${ic('more', 16)}</span>`}</span></div>`; }).join('')}
+    </div></div>`);
+}
+
+// ======================================================================= migrate wizard
+const STEPS = ['选文件夹', '选目标盘', '预览', '迁移', '完成'];
+const stepper = cur => `<div class="steps">${STEPS.map((s, i) => `${i ? '<span class="ln"></span>' : ''}<span class="st ${i === cur ? 'on' : i < cur ? 'done' : ''}"><i>${i < cur ? ic('check', 12, 3) : i + 1}</i>${s}</span>`).join('')}</div>`;
+function wizard(cur, body, foot, side = '') {
+  return shell('migrate', `<div class="page">
+    ${header('迁移', '把会持续变大的文件夹搬出 C 盘', '')}
+    <div class="card" style="flex:1;min-height:0;display:flex;flex-direction:column">
+      ${cur >= 0 ? `<div style="padding:16px 22px;border-bottom:1px solid var(--stroke)">${stepper(cur)}</div>` : ''}
+      <div style="flex:1;min-height:0;padding:18px 22px;display:flex;gap:20px;overflow:hidden"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:12px">${body}</div>${side}</div>
+      <div style="padding:14px 22px;border-top:1px solid var(--stroke);display:flex;gap:8px;align-items:center">${foot}</div>
+    </div></div>`);
+}
+const chatSide = () => `<div style="width:300px;flex:none;display:flex;flex-direction:column;gap:10px">
+  <b style="font-size:13px">聊天软件</b>
+  <div class="cap">微信、QQ、企业微信的聊天文件要在它们自己的设置里改位置，diskmate 不直接改，以免它们找不到记录。</div>
+  ${[['微信', 'C:\\Users\\zhou\\Documents\\WeChat Files', 8.4], ['QQ', 'C:\\Users\\zhou\\Documents\\Tencent Files', 1.2], ['企业微信', 'C:\\Users\\zhou\\Documents\\WXWork', 0.62]].map(([n, p, s]) => `<div class="card" style="padding:10px 12px;border-radius:10px;display:grid;grid-template-columns:32px minmax(0,1fr);gap:10px;align-items:center">${tile(cc('chat'), 'chat', 32)}<div style="min-width:0"><div style="display:flex;justify-content:space-between"><b style="font-size:13px">${n}</b><span class="num cap">${fmt(s)}</span></div><div class="mono ell c3" style="font-size:11px">${p}</div></div><span></span><span class="cap" style="color:var(--accent)">查看修改方法 ›</span></div>`).join('')}
+</div>`;
+function pageMigrate1() {
+  return wizard(0, `<b>要迁出 C 盘的文件夹</b><div class="cap" style="margin-top:-6px">和资源管理器里「属性 → 位置 → 移动」效果一样：文件搬走，文件夹位置跟着改，程序照常能找到。</div>
+    <div class="tbl">${FOLDERS.map(([i, n, p, s, f, on], k) => `<div class="tr ${k === 0 ? 'hover' : ''}" style="grid-template-columns:18px 32px minmax(0,1fr) 90px 100px">${chk(on)}${tile(cc('personal'), i, 32)}<div style="min-width:0"><b>${n}</b><div class="mono ell c3" style="font-size:11px">${p}</div></div><span class="num r cap">${f.toLocaleString()} 个文件</span><b class="num r">${fmt(s)}</b></div>`).join('')}</div>`,
+    `<span class="cap">已选 2 个 · <b style="color:var(--text)">42.1 GB</b></span><span style="flex:1"></span><button class="btn">取消</button><button class="btn primary">下一步</button>`, chatSide());
+}
+function pageMigrate2() {
+  const need = 42.1;
+  const opts = [...DISKS.slice(1), { l: 'Z:', name: '\\\\nas\\share', total: 3700, free: 1900, fs: 'SMB', kind: 'network' }];
+  return wizard(1, `<b>迁移到哪块盘</b><div class="cap" style="margin-top:-6px">需要 ${need} GB。迁移后的位置：<span class="mono">D:\\Users\\zhou\\下载</span>、<span class="mono">D:\\Users\\zhou\\视频</span>，可以改。</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">${opts.map((d, k) => { const ok = d.kind === 'fixed' && d.free > need; const sel = k === 0; const why = d.kind === 'removable' ? '可移动盘拔掉后文件夹会找不到，不能作为目标' : d.kind === 'network' ? '网络盘断开后文件夹会找不到，不能作为目标' : d.free < need * 1.1 ? '空间不够' : `迁移后剩余 ${(d.free - need).toFixed(1)} GB`;
+      return `<div class="card" style="padding:14px 16px;border-radius:10px;display:grid;grid-template-columns:18px 28px minmax(0,1fr);gap:12px;align-items:center;${sel ? 'border-color:var(--accent);background:var(--selected)' : ''};${ok ? '' : 'opacity:.55'}">
+        <span class="radio ${sel ? 'on' : ''}"></span><span style="color:var(--text-2)">${ic(d.kind === 'removable' ? 'usb' : d.kind === 'network' ? 'network' : 'drive', 22)}</span>
+        <div><div style="display:flex;justify-content:space-between"><b>${d.l} ${d.name}</b><span class="num cap">剩余 ${d.free >= 1000 ? (d.free / 1000).toFixed(1) + ' TB' : d.free + ' GB'} / ${d.total >= 1000 ? (d.total / 1000).toFixed(1) + ' TB' : d.total + ' GB'}</span></div>
+          <div class="bar" style="margin:8px 0 6px;height:6px;border-radius:3px"><i style="width:${(1 - d.free / d.total) * 100}%;background:var(--text-3);border-radius:3px"></i>${ok ? `<i style="left:${(1 - d.free / d.total) * 100}%;width:${need / d.total * 100}%;background:var(--accent);border-radius:0 3px 3px 0"></i>` : ''}</div>
+          <div class="cap ${ok ? '' : ''}" style="${ok ? '' : 'color:var(--caution)'}">${why}</div></div></div>`; }).join('')}</div>
+    <div class="cap c3" style="display:flex;gap:6px;align-items:center">${ic('info', 14)}C 盘本身、网络盘和可移动盘不能作为目标。</div>`,
+    `<button class="btn subtle">上一步</button><span style="flex:1"></span><button class="btn">取消</button><button class="btn primary">下一步</button>`);
+}
+function pageMigrate3() {
+  return wizard(2, `<b>确认后开始</b>
+    <div class="tbl"><div class="tr th" style="grid-template-columns:60px minmax(0,1fr) 20px minmax(0,1fr) 90px 80px"><span>文件夹</span><span>从</span><span></span><span>到</span><span class="r">文件数</span><span class="r">大小</span></div>
+      ${[['下载', 'C:\\Users\\zhou\\Downloads', 'D:\\Users\\zhou\\下载', 1862, 23.4], ['视频', 'C:\\Users\\zhou\\Videos', 'D:\\Users\\zhou\\视频', 214, 18.7]].map(r => `<div class="tr" style="grid-template-columns:60px minmax(0,1fr) 20px minmax(0,1fr) 90px 80px"><b>${r[0]}</b><span class="mono ell" style="font-size:12px">${r[1]}</span><span class="c3">${ic('move', 14)}</span><span class="mono ell" style="font-size:12px">${r[2]}</span><span class="num r">${r[3].toLocaleString()}</span><b class="num r">${fmt(r[4])}</b></div>`).join('')}</div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">${[['C 盘剩余（清空回收站后）', '41.2 → 83.3 GB'], ['D 盘剩余', '612 → 569.9 GB'], ['预计用时', '约 6 分钟']].map(([k, v]) => `<div class="card" style="padding:12px 14px;border-radius:10px"><div class="cap">${k}</div><b class="num disp" style="font-size:18px">${v}</b></div>`).join('')}</div>
+    <div><b style="font-size:13px">怎么做</b><ol class="cap" style="margin:6px 0 0;padding-left:18px;line-height:20px"><li>把文件复制到 D 盘，显示进度</li><li>核对文件数和大小，一致才继续</li><li>修改文件夹位置（和资源管理器「位置 → 移动」相同）</li><li>处理 C 盘上的原文件（下面选）；写入操作记录，可以撤销</li></ol></div>
+    <div style="display:flex;flex-direction:column;gap:8px"><b style="font-size:13px">C 盘上的原文件</b>
+      <label style="display:flex;gap:10px;align-items:center"><span class="radio on"></span>移到回收站<span class="tag neutral">推荐</span><span class="cap c3">清空回收站后 C 盘才腾出空间；出问题可以找回</span></label>
+      <label style="display:flex;gap:10px;align-items:center"><span class="radio"></span>直接删除<span class="cap c3">立刻腾出空间；核对一致后才删</span></label></div>`,
+    `<button class="btn subtle">上一步</button><span class="cap c3" style="margin-left:8px">迁移中用到这两个文件夹的程序最好先关掉</span><span style="flex:1"></span><button class="btn">取消</button><button class="btn primary">开始迁移</button>`);
+}
+function pageMigrate4() {
+  return wizard(3, `<div style="display:flex;align-items:baseline;gap:12px"><b class="disp num" style="font-size:36px;line-height:44px">58%</b><span class="cap">24.4 / 42.1 GB · 剩余约 3 分钟</span></div>
+    <div class="bar" style="height:6px;border-radius:3px"><i style="width:58%;background:var(--accent);border-radius:3px;${glow('var(--accent)')}"></i></div>
+    <div class="cap mono ell c3">D:\\Users\\zhou\\视频\\2026-家庭\\IMG_4417.MOV</div>
+    <div class="tbl" style="margin-top:6px">${[['download', '下载', 'done', '已复制并核对 1,862 个文件', 23.4], ['video', '视频', 'run', '正在复制 61 / 214', 18.7]].map(([i, n, st, msg, s]) => `<div class="tr" style="grid-template-columns:20px 32px minmax(0,1fr) 80px">${st === 'done' ? `<span style="color:var(--success)">${ic('check', 18, 2.4)}</span>` : spinner()}${tile(cc('personal'), i, 32)}<div><b>${n}</b><div class="cap">${msg}</div></div><b class="num r">${fmt(s)}</b></div>`).join('')}</div>
+    <div class="infobar" style="background:var(--hover);border:1px solid var(--stroke)"><span style="color:var(--text-2)">${ic('shield', 18)}</span><div><b style="font-size:13px">原文件在核对完成前不会动</b><div class="cap">取消或出错时会把文件夹位置改回去，并删除 D 盘上已复制的部分。</div></div></div>`,
+    `<span class="cap c3">可以最小化窗口，完成后会通知你</span><span style="flex:1"></span><button class="btn">取消并回退</button>`);
+}
+function pageMigrate5(fail = false) {
+  const body = fail
+    ? `<div style="display:flex;flex-direction:column;align-items:center;gap:14px;margin:auto;text-align:center;max-width:520px">
+        <span style="width:48px;height:48px;border-radius:24px;background:var(--critical-bg);color:var(--critical);display:grid;place-items:center">${ic('warn', 24, 2)}</span>
+        <div class="disp" style="font-size:22px;font-weight:600">迁移没有完成，已经回退</div>
+        <div style="color:var(--text-2)">复制「视频」时读不了 <span class="mono">IMG_4417.MOV</span>：文件被其他程序占用。下载、视频两个文件夹仍在 C 盘原位置，文件完好；D 盘上复制了一半的文件已删除。</div>
+        <div class="tbl" style="width:100%;text-align:left">${[['下载', '已改回 C:\\Users\\zhou\\Downloads'], ['视频', '未改动']].map(([n, m]) => `<div class="tr" style="grid-template-columns:20px 60px 1fr"><span style="color:var(--success)">${ic('check', 16, 2.4)}</span><b>${n}</b><span class="cap">${m}</span></div>`).join('')}</div>
+        <div style="display:flex;gap:8px"><button class="btn">查看详细日志</button><button class="btn primary">关掉占用的程序后重试</button></div></div>`
+    : `<div style="display:flex;flex-direction:column;align-items:center;gap:14px;margin:auto;text-align:center;max-width:520px">
+        <span style="width:48px;height:48px;border-radius:24px;background:var(--success);color:var(--card-solid);display:grid;place-items:center;${isDark() ? 'box-shadow:0 0 24px #6CCB5F80' : ''}">${ic('check', 26, 2.8)}</span>
+        <div class="disp" style="font-size:22px;font-weight:600">已迁移 42.1 GB 到 D 盘</div>
+        <div class="num"><span class="c3">C 盘剩余 41.2 GB →</span> <b style="font-size:16px">83.3 GB</b> <span style="color:var(--success);font-size:12px">+42.1 GB（清空回收站后）</span></div>
+        <div class="tbl" style="width:100%;text-align:left">${[['下载', 'D:\\Users\\zhou\\下载'], ['视频', 'D:\\Users\\zhou\\视频']].map(([n, p]) => `<div class="tr" style="grid-template-columns:20px 60px 1fr auto"><span style="color:var(--success)">${ic('check', 16, 2.4)}</span><b>${n}</b><span class="mono ell" style="font-size:12px">${p}</span><span class="cap" style="color:var(--accent)">打开</span></div>`).join('')}</div>
+        <div class="cap">C 盘上的原文件在回收站里，确认一切正常后再清空回收站。</div>
+        <div style="display:flex;gap:8px"><button class="btn">${ic('undo', 16)}撤销迁移</button><button class="btn primary">完成</button></div></div>`;
+  return wizard(fail ? 3 : 4, body, `<span class="cap c3">${fail ? '这次失败已写入操作记录' : '撤销会把文件搬回 C 盘并改回原位置；以后也可以在「操作记录」里撤销'}</span>`);
+}
+function pageMigrateChat() {
+  return wizard(-1, `<div style="display:flex;align-items:center;gap:12px">${tile(cc('chat'), 'chat')}<div><b style="font-size:16px">微信：修改聊天文件的位置</b><div class="cap">diskmate 不直接改，避免微信找不到聊天记录。按下面 4 步在微信里改，约 2 分钟。</div></div><span style="flex:1"></span><button class="btn sm">${ic('close', 14)}关闭</button></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="card" style="padding:12px 14px;border-radius:10px"><div class="cap">现在的位置（检测到）</div><div class="mono" style="font-size:12px;margin-top:4px">C:\\Users\\zhou\\Documents\\WeChat Files</div><div class="cap c3">8.4 GB，最近一周 +0.9 GB</div></div>
+      <div class="card" style="padding:12px 14px;border-radius:10px"><div class="cap">建议改到</div><div style="display:flex;align-items:center;gap:8px;margin-top:4px"><span class="mono" style="font-size:12px;flex:1">D:\\WeChat Files</span><button class="btn sm">${ic('copy', 14)}复制</button></div><div class="cap c3">D 盘剩余 612 GB</div></div></div>
+    <ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:10px">${['打开微信，点左下角「≡」→「设置」。', '选「文件管理」，看到「文件管理」下面的当前路径。', '点「更改」，选上面复制的位置（文件夹不存在时先在 D 盘新建）。', '微信会提示迁移并重启，等它完成。完成后回到 diskmate 点「重新检测」。'].map(t => `<li>${t}</li>`).join('')}</ol>
+    <div class="infobar" style="background:var(--caution-bg)"><span style="color:var(--caution)">${ic('warn', 18)}</span><div><b style="font-size:13px">迁移完成前不要删除原文件夹</b><div class="cap" style="color:var(--text)">微信会自己搬文件。搬完后原位置可能留下空文件夹，下次扫描会列在「可放心清理」里。</div></div></div>
+    <div class="cap c3">QQ：设置 → 存储管理 → 更改目录。企业微信：设置 → 通用 → 文件存储位置 → 更改。</div>`,
+    `<button class="btn subtle">返回选文件夹</button><span style="flex:1"></span><button class="btn">${ic('refresh', 16)}重新检测</button>`);
+}
+
+// ======================================================================= software
+const APPS = [
+  ['Microsoft Visual Studio 2022', 'Microsoft Corporation', '17.12.3', 18.6, false, '#7B4EC9', 'VS', '2025-03-02'],
+  ['Android Studio', 'Google LLC', '2024.2.1', 6.2, false, '#3DDC84', 'AS', '2025-08-14'],
+  ['Adobe Photoshop 2025', 'Adobe Inc.', '26.1.0', 4.8, false, '#31A8FF', 'Ps', '2025-11-30'],
+  ['Docker Desktop', 'Docker Inc.', '4.37.1', 3.1, false, '#1D63ED', 'Dk', '2026-10-09'],
+  ['微信', 'Tencent', '4.0.2', 2.6, false, '#07C160', '微', '2026-12-01'],
+  ['Microsoft Office 专业增强版 2021', 'Microsoft Corporation', '16.0.18227', 2.4, true, '#D83B01', 'O', '2024-06-21'],
+  ['Steam', 'Valve Corporation', '2.10.91', 1.9, false, '#1B2838', 'St', '2025-01-12'],
+  ['钉钉', 'Alibaba', '7.6.15', 1.1, true, '#3296FA', '钉', '2026-04-03'],
+  ['Visual Studio Code', 'Microsoft Corporation', '1.96.2', 0.42, false, '#0078D4', 'VC', '2026-12-18'],
+];
+function softTabs(cur) { return `<div style="display:flex;gap:4px;border-bottom:1px solid var(--stroke)">${[['installed', '已安装', 86], ['left', '卸载残留', 5]].map(([k, n, c]) => `<span style="padding:8px 14px;position:relative;${k === cur ? 'font-weight:600' : 'color:var(--text-2)'}">${n} <span class="c3 num" style="font-weight:400">${c}</span>${k === cur ? '<i style="position:absolute;left:14px;right:14px;bottom:-1px;height:3px;border-radius:2px;background:var(--accent)"></i>' : ''}</span>`).join('')}</div>`; }
+function pageSoftware() {
+  const max = APPS[0][3];
+  return shell('software', `<div class="page">
+    ${header('软件', '86 个已安装 · 共 47.3 GB', `<div class="input" style="width:220px">${ic('search', 16)}搜索软件或发布者</div><span class="drop">${ic('sort', 14)}排序 <b>占用</b>${ic('chevd', 12)}</span>`)}
+    ${softTabs('installed')}
+    <div class="tbl" style="flex:1;min-height:0">
+      <div class="tr th" style="grid-template-columns:32px minmax(0,1fr) 170px 96px 140px 96px 80px"><span></span><span>名称</span><span>发布者</span><span>安装日期</span><span>占用</span><span></span><span></span></div>
+      ${APPS.map((a, i) => `<div class="tr ${i === 3 ? 'hover' : ''}" style="grid-template-columns:32px minmax(0,1fr) 170px 96px 140px 96px 80px">
+        ${letterTile(a[6], a[5])}<div style="min-width:0"><b class="ell" style="display:block">${a[0]}</b><span class="cap c3">版本 ${a[2]}</span></div>
+        <span class="cap ell">${a[1]}</span><span class="cap num c3">${a[7]}</span>
+        <span style="display:flex;align-items:center;gap:8px"><span class="bar" style="flex:1"><i style="width:${Math.max(4, Math.sqrt(a[3] / max) * 100)}%;background:var(--accent)"></i></span></span>
+        <span class="r"><b class="num">${fmt(a[3])}</b>${a[4] ? '<div class="cap c3" style="font-size:11px">估算</div>' : ''}</span>
+        <span class="r">${i === 3 ? '<button class="btn sm">卸载</button>' : `<span class="c3" style="display:inline-block;padding:0 8px">${ic('more', 16)}</span>`}</span></div>`).join('')}
+    </div>
+    <div class="cap c3" style="display:flex;gap:6px;align-items:center;margin-top:-6px">${ic('info', 14)}「卸载」打开该软件自己的卸载程序，diskmate 不静默卸载。「估算」：软件没有登记安装目录，用它自报的大小。</div>
+  </div>`);
+}
+function pageLeftovers() {
+  const L = [
+    ['C:\\Users\\zhou\\AppData\\Roaming\\Adobe\\Premiere Pro\\23.0', 'Adobe Premiere Pro 2023', '发布者 Adobe 的这个软件已卸载', 2.3, '1 年前'],
+    ['C:\\ProgramData\\Autodesk\\AutoCAD 2022', 'AutoCAD 2022', '软件名匹配，已不在已安装列表', 1.4, '2 年前'],
+    ['C:\\Users\\zhou\\AppData\\Local\\Tencent\\QQMusic', 'QQ音乐', '软件名匹配，已不在已安装列表', 0.86, '9 个月前'],
+    ['C:\\Users\\zhou\\AppData\\Local\\Kingsoft\\WPS Office', 'WPS Office', '发布者 Kingsoft 的软件都已卸载', 0.64, '5 个月前'],
+    ['C:\\Users\\zhou\\AppData\\Roaming\\Zoom', 'Zoom', '软件名匹配，已不在已安装列表', 0.212, '8 个月前'],
+  ];
+  return shell('software', `<div class="page">
+    ${header('软件', '卸载残留 · 5 个文件夹 · 共 5.4 GB', '')}
+    ${softTabs('left')}
+    <div class="infobar" style="background:var(--caution-bg)"><span style="color:var(--caution)">${ic('warn', 18)}</span><div><b style="font-size:13px">只是猜测，请逐个确认</b><div class="cap" style="color:var(--text)">这些文件夹的名字对应的软件已经不在已安装列表里。默认一个都不勾；删除移到回收站，可找回。Microsoft、Packages、Temp 等共用目录不会列出。</div></div></div>
+    <div class="tbl">
+      <div class="tr th" style="grid-template-columns:18px minmax(0,1fr) 200px 90px 80px 28px"><span></span><span>文件夹</span><span>为什么认为是残留</span><span class="r">最后修改</span><span class="r">大小</span><span></span></div>
+      ${L.map((l, i) => `<div class="tr ${i === 0 ? 'hover' : ''}" style="grid-template-columns:18px minmax(0,1fr) 200px 90px 80px 28px">${chk(i === 0)}<div style="min-width:0"><div style="display:flex;gap:8px;align-items:center"><b>${l[1]}</b>${i === 0 ? '<span class="tag confirm">已确认</span>' : ''}</div><div class="mono ell c3" style="font-size:11px">${l[0]}</div></div><span class="cap">${l[2]}</span><span class="cap c3 r">${l[4]}</span><b class="num r">${fmt(l[3])}</b><span class="c3">${ic('folder', 16)}</span></div>`).join('')}
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:auto"><span class="cap">已选 1 项 · 2.3 GB</span><span style="flex:1"></span><button class="btn">打开文件夹</button><button class="btn primary">${ic('bin', 16)}移到回收站</button></div>
+  </div>`);
+}
+
+// ======================================================================= disks
+function pageDisks() {
+  const d = DISKS[1];
+  const top = [['D:\\Games\\SteamLibrary', 214.6], ['D:\\Backup\\手机备份', 61.2], ['D:\\Projects', 22.8], ['D:\\Users\\zhou\\视频', 18.7], ['D:\\VMs', 12.4]];
+  const big = [['D:\\VMs\\win11-dev.vhdx', 12.4, '3 个月前'], ['D:\\Backup\\手机备份\\2025-iPhone.zip', 9.7, '1 年前'], ['D:\\Games\\SteamLibrary\\steamapps\\common\\SomeGame\\data\\pak_04.pak', 6.1, '6 个月前'], ['D:\\Downloads\\ubuntu-22.04.4-live-server-amd64.iso', 2.1, '2 年前']];
+  return shell('disks', `<div class="page">
+    ${header('磁盘', '本机的本地磁盘', '')}
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">${DISKS.map((x, i) => `<div class="card" style="padding:12px 14px;border-radius:10px;${i === 1 ? 'border-color:var(--accent);background:var(--selected)' : ''}">
+      <div style="display:flex;align-items:center;gap:8px"><span style="color:var(--text-2)">${ic(x.kind === 'removable' ? 'usb' : 'drive', 18)}</span><b>${x.l} ${x.name}</b><span class="cap c3" style="margin-left:auto">${x.fs}${x.kind === 'removable' ? ' · 可移动' : ''}</span></div>
+      <div class="bar" style="margin:10px 0 6px;height:6px;border-radius:3px"><i style="width:${(1 - x.free / x.total) * 100}%;background:${x.free < SET.threshold ? 'var(--caution)' : i === 1 ? 'var(--accent)' : 'var(--text-3)'};border-radius:3px"></i></div>
+      <div class="cap num" style="display:flex;justify-content:space-between"><span>剩余 ${x.free} / ${x.total} GB</span><span class="c3">${x.scanned ? '扫描于 ' + x.scanned : x.kind === 'removable' ? '默认不扫描' : '未扫描'}</span></div></div>`).join('')}</div>
+    <div style="display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;flex:1;min-height:0">
+      <div class="card" style="padding:20px;display:flex;flex-direction:column;align-items:center;gap:14px">
+        <div style="position:relative">${diskRing(180, 12, d)}<div style="position:absolute;inset:0;display:grid;place-content:center;text-align:center"><div class="cap">D 盘剩余</div><div class="disp num" style="font-size:36px;line-height:42px;font-weight:600">${d.free}<span style="font-size:16px;margin-left:4px;color:var(--text-2)">GB</span></div><div class="cap c3">已用 ${d.total - d.free} / ${d.total} GB</div></div></div>
+        <div class="cap c3" style="text-align:center">扫描于 12 月 20 日 · MFT 快速扫描 9 秒</div>
+        <button class="btn" style="width:100%">${ic('grid', 16)}打开色块图</button>
+        <button class="btn subtle" style="width:100%">${ic('refresh', 16)}重新扫描 D 盘</button>
+        <div class="cap c3" style="margin-top:auto;text-align:center">清理规则只针对 C 盘；其他盘看占用和大文件，自己决定删不删。</div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+        <div class="gh" style="margin-top:0"><b>占用最多的文件夹</b></div>
+        <div class="tbl">${top.map((t, i) => `<div class="tr" style="grid-template-columns:minmax(0,1fr) 240px 80px"><span class="mono ell" style="font-size:12px">${t[0]}</span><span class="bar"><i style="width:${Math.sqrt(t[1] / top[0][1]) * 100}%;background:var(--accent)"></i></span><b class="num r">${fmt(t[1])}</b></div>`).join('')}</div>
+        <div class="gh"><b>大文件</b><span class="cap c3">超过 1 GB</span></div>
+        <div class="tbl">${big.map((b, i) => `<div class="tr ${i === 0 ? 'hover' : ''}" style="grid-template-columns:minmax(0,1fr) 90px 80px 28px"><span class="mono ell" style="font-size:12px">${b[0]}</span><span class="cap c3 r">${b[2]}</span><b class="num r">${fmt(b[1])}</b><span class="c3">${ic('folder', 16)}</span></div>`).join('')}</div>
+      </div>
+    </div></div>`);
+}
+
+// ======================================================================= settings
+const setRow = (i, t, d, ctl) => `<div class="tr" style="grid-template-columns:24px minmax(0,1fr) auto;padding:12px 16px"><span style="color:var(--text-2)">${ic(i, 18)}</span><div><div>${t}</div>${d ? `<div class="cap c3">${d}</div>` : ''}</div><div style="display:flex;align-items:center;gap:10px">${ctl}</div></div>`;
+function pageSettings() {
+  return shell('settings', `<div class="page" style="overflow:hidden">
+    ${header('设置', '', '')}
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <b style="font-size:13px;margin-left:4px">提醒和托盘</b>
+        <div class="tbl">
+          ${setRow('bell', '低空间提醒', 'C 盘剩余低于这个值时弹 Windows 通知，回升后再降下来才会再提醒', `<div class="input" style="width:96px;color:var(--text)"><span class="num" style="flex:1">20</span>GB</div><span class="toggle on"></span>`)}
+          ${setRow('monitor', '在任务栏通知区域显示图标', '悬停显示 C 盘剩余，右键有菜单', '<span class="toggle on"></span>')}
+          ${setRow('close', '关闭窗口时最小化到托盘', '关掉后点 × 直接退出', '<span class="toggle on"></span>')}
+          ${setRow('power', '开机时启动', '只启动托盘，不弹出主窗口', '<span class="cap c3">关</span><span class="toggle"></span>')}
+        </div>
+        <b style="font-size:13px;margin:8px 0 0 4px">外观和语言</b>
+        <div class="tbl">
+          ${setRow('theme', '外观', '', `${[['跟随系统', true], ['深色', false], ['浅色', false]].map(([n, on]) => `<label style="display:flex;gap:6px;align-items:center;font-size:13px"><span class="radio ${on ? 'on' : ''}"></span>${n}</label>`).join('')}`)}
+          ${setRow('globe2', '语言', '切换后重启 diskmate 生效', `<span class="drop" style="min-width:140px"><b>简体中文</b><span style="flex:1"></span>${ic('chevd', 12)}</span>`)}
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <b style="font-size:13px;margin-left:4px">排除和忽略</b>
+        <div class="tbl">
+          <div class="tr" style="grid-template-columns:24px minmax(0,1fr) auto;padding:12px 16px"><span style="color:var(--text-2)">${ic('folder', 18)}</span><div><div>排除的文件夹</div><div class="cap c3">扫描时跳过，也不会出现在增长和磁盘页</div></div><button class="btn sm">${ic('plus', 14)}添加</button></div>
+          ${['D:\\Projects\\datasets', 'C:\\Users\\zhou\\VirtualBox VMs'].map(p => `<div class="tr" style="grid-template-columns:24px minmax(0,1fr) auto;padding:8px 16px"><span></span><span class="mono ell" style="font-size:12px">${p}</span><span class="cap" style="color:var(--accent)">移除</span></div>`).join('')}
+          <div class="tr" style="grid-template-columns:24px minmax(0,1fr) auto;padding:12px 16px"><span style="color:var(--text-2)">${ic('eyeoff', 18)}</span><div><div>已忽略的清理项</div><div class="cap c3">在清理页右键「忽略此项，不再提示」加入</div></div><span></span></div>
+          ${['Docker Desktop 虚拟磁盘', '休眠文件'].map(p => `<div class="tr" style="grid-template-columns:24px minmax(0,1fr) auto;padding:8px 16px"><span></span><span style="font-size:13px">${p}</span><span class="cap" style="color:var(--accent)">恢复</span></div>`).join('')}
+        </div>
+        <b style="font-size:13px;margin:8px 0 0 4px">增长记录</b>
+        <div class="tbl">
+          ${setRow('history', '保留最近几次扫描', '每次约 2 MB，存在本机', `<div class="input" style="width:72px;color:var(--text)"><span class="num" style="flex:1">10</span>次</div>`)}
+          ${setRow('info', 'diskmate 0.3.0', 'MIT / Apache-2.0 · 只读取本机数据，不联网', '<span class="cap" style="color:var(--accent)">检查更新</span><span class="cap" style="color:var(--accent)">关于</span>')}
+        </div>
+      </div>
+    </div></div>`);
+}
+
+// ======================================================================= tray & notifications
+function pageTray() {
+  const low = 18.2;
+  return `<div class="win" style="background:var(--desk)">
+    <div style="position:absolute;left:40px;top:28px;color:#fff;text-shadow:0 1px 4px #0006;font-size:12px;width:760px;line-height:18px"><b style="font-size:15px">托盘和通知</b><br>托盘图标默认显示（设置里可关）；C 盘低于提醒线时图标右下角加黄色圆点。下面四块是不同时刻出现的界面，放在一张图里对照。</div>
+    ${[[40, 104, '① 悬停托盘图标'], [40, 176, '② 右键托盘图标'], [380, 104, '③ 迁移完成（窗口最小化时）'], [880, 470, '④ 低于提醒线（真实位置：屏幕右下角）']].map(([x, y, t]) => `<div style="position:absolute;left:${x}px;top:${y}px;color:#fff;text-shadow:0 1px 4px #0006;font-size:12px;font-weight:600">${t}</div>`).join('')}
+    <div style="position:absolute;left:40px;top:128px;padding:6px 10px;border-radius:6px;background:var(--flyout);color:var(--text);border:1px solid var(--stroke);box-shadow:var(--shadow);font-size:12px">diskmate · C 盘剩余 ${low} GB</div>
+    <div class="menu" style="left:40px;top:200px;width:260px;color:var(--text)">
+      <div style="padding:10px 12px 10px;display:flex;gap:10px;align-items:center"><span style="color:var(--caution)">${ic('warn', 18)}</span><div><b style="font-size:13px">C 盘剩余 ${low} GB</b><div class="cap c3">低于提醒线 ${SET.threshold} GB</div></div></div>
+      <div class="sep"></div>
+      <div class="mi on"><span class="i">${logo(16)}</span><b>打开 diskmate</b></div>
+      <div class="mi"><span class="i">${ic('refresh', 16)}</span>立即扫描</div>
+      <div class="mi"><span class="i">${ic('gear', 16)}</span>设置</div>
+      <div class="sep"></div>
+      <div class="mi"><span class="i">${ic('close', 16)}</span>退出</div></div>
+    <div style="position:absolute;left:380px;top:128px;width:380px;border-radius:8px;background:var(--flyout);color:var(--text);border:1px solid var(--stroke);box-shadow:var(--shadow);padding:14px 16px 16px">
+      <div style="display:flex;align-items:center;gap:8px" class="cap">${logo(16)}<span>diskmate</span><span style="flex:1"></span><span class="c3">${ic('close', 14)}</span></div>
+      <div style="display:flex;gap:12px;margin-top:12px"><span style="color:var(--success)">${ic('check', 28, 2.2)}</span><div><b>迁移完成</b><div class="cap" style="margin-top:2px">下载、视频已移到 D 盘。清空回收站后 C 盘剩余 83.3 GB。</div></div></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px"><button class="btn">撤销</button><button class="btn">打开 diskmate</button></div></div>
+    <div style="position:absolute;left:380px;top:330px;width:380px;color:#fff;text-shadow:0 1px 4px #0006;font-size:12px;line-height:18px">同一次低空间只提醒一次，空间回升到提醒线以上再降下来才会再提醒。「今天不再提醒」到明天 0 点前不弹。点通知本身打开概览。</div>
+    <div style="position:absolute;right:12px;bottom:60px;width:364px;border-radius:8px;background:var(--flyout);color:var(--text);border:1px solid var(--stroke);box-shadow:var(--shadow);padding:14px 16px 16px">
+      <div style="display:flex;align-items:center;gap:8px" class="cap">${logo(16)}<span>diskmate</span><span style="flex:1"></span><span class="c3">${ic('more', 16)}</span><span class="c3">${ic('close', 14)}</span></div>
+      <div style="display:flex;gap:12px;margin-top:12px"><span style="color:var(--caution)">${ic('warn', 28)}</span><div><b>C 盘空间不足</b><div class="cap" style="margin-top:2px">剩余 ${low} GB，低于你设的 ${SET.threshold} GB。打开看看能清理和迁移什么，大约能腾出 35 GB。</div></div></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px"><button class="btn primary">查看建议</button><button class="btn">今天不再提醒</button></div></div>
+    <!-- taskbar -->
+    <div style="position:absolute;left:0;right:0;bottom:0;height:48px;background:${isDark() ? '#202020F2' : '#F3F3F3F2'};border-top:1px solid var(--stroke);display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:0 12px;color:var(--text)">
+      <span class="c3" style="margin-right:6px">${ic('chevd', 14)}</span>
+      <span style="position:relative;width:36px;height:36px;border-radius:4px;display:grid;place-items:center;background:var(--hover)">${logo(18)}<i style="position:absolute;right:7px;bottom:7px;width:7px;height:7px;border-radius:4px;background:var(--caution);border:1px solid ${isDark() ? '#202020' : '#F3F3F3'}"></i></span>
+      <span class="c3" style="width:28px;display:grid;place-items:center">${ic('network', 16)}</span><span class="c3" style="width:28px;display:grid;place-items:center">${ic('sun', 16)}</span>
+      <span style="font-size:12px;line-height:16px;text-align:right;margin-left:8px">21:40<br>2026/12/27</span></div>
+  </div>`;
+}
+
+// ======================================================================= onboarding, shortcuts, states
+function onboard(step) {
+  const content = [
+    `<div style="display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center">${logo(48)}<div class="disp" style="font-size:22px;font-weight:600">欢迎使用 diskmate</div><div style="color:var(--text-2);max-width:420px">看清 C 盘被什么占满，说明每一项能不能删；把会持续变大的文件夹搬走；快满时提醒你。</div></div>
+     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:6px">${[['shield', '先看后动', '扫描只读取，不改动文件'], ['bin', '能找回', '个人文件先进回收站'], ['undo', '能撤销', '清理和迁移都记在操作记录']].map(([i, t, d]) => `<div class="card" style="padding:12px;border-radius:10px;text-align:center"><span style="color:var(--accent);display:inline-block">${ic(i, 22)}</span><b style="display:block;margin-top:6px;font-size:13px">${t}</b><div class="cap c3">${d}</div></div>`).join('')}</div>`,
+    `<div style="display:flex;flex-direction:column;gap:4px"><div class="disp" style="font-size:20px;font-weight:600">快满时提醒你</div><div style="color:var(--text-2)">diskmate 可以留在任务栏通知区域，每 10 分钟看一眼剩余空间，几乎不占资源。</div></div>
+     <div class="tbl" style="margin-top:4px">${setRow('bell', 'C 盘剩余低于', '弹 Windows 通知', `<div class="input" style="width:96px;color:var(--text)"><span class="num" style="flex:1">20</span>GB</div>`)}${setRow('monitor', '在通知区域显示图标', '', '<span class="toggle on"></span>')}${setRow('power', '开机时启动', '默认关，可以以后在设置里开', '<span class="toggle"></span>')}</div>`,
+    `<div style="display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center"><div style="position:relative">${diskRing(140, 10, C)}<div style="position:absolute;inset:0;display:grid;place-content:center"><b class="disp num" style="font-size:26px">${C.free}<span style="font-size:13px;color:var(--text-2)"> GB</span></b><span class="cap c3">C 盘剩余</span></div></div>
+     <div class="disp" style="font-size:20px;font-weight:600">做第一次扫描</div><div style="color:var(--text-2);max-width:420px">大约 10 到 30 秒。扫描结果会保存一份摘要，下次就能看到哪些文件夹在涨。</div>
+     <div class="cap c3">按 <span class="kbd">F1</span> 随时查看快捷键</div></div>`,
+  ][step];
+  return overlay(pageOverview(), `<div class="scrim"></div>
+    <div class="dialog" style="width:560px;padding:28px 32px 20px;display:flex;flex-direction:column;gap:16px">
+      ${content}
+      <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
+        <div style="display:flex;gap:6px">${[0, 1, 2].map(i => `<i style="width:${i === step ? 18 : 6}px;height:6px;border-radius:3px;background:${i === step ? 'var(--accent)' : 'var(--stroke-strong)'}"></i>`).join('')}</div>
+        <span class="cap c3" style="margin-left:6px">${step + 1} / 3</span><span style="flex:1"></span>
+        ${step < 2 ? '<button class="btn subtle">跳过</button>' : '<button class="btn subtle">上一步</button>'}
+        <button class="btn primary">${['下一步', '下一步', '开始扫描'][step]}</button></div></div>`);
+}
+// Put a scrim + dialog over a whole rendered window (covers rail and title bar too).
+function overlay(winHtml, extra) { return winHtml.slice(0, winHtml.lastIndexOf('</div>')) + extra + '</div>';
+}
+function pageShortcuts() {
+  const groups = [
+    ['全局', [['Ctrl', '1 – 6', '切到概览、清理、增长、迁移、软件、磁盘'], ['Ctrl', ',', '设置'], ['F5', '', '重新扫描'], ['F1', '', '快捷键列表（这个窗口）'], ['Esc', '', '关闭菜单、对话框，收起展开的项']]],
+    ['清理页', [['Ctrl', 'F', '搜索'], ['↑ ↓', '', '在列表里移动'], ['空格', '', '勾选 / 取消'], ['→ ←', '', '展开 / 收起'], ['Enter', '', '在资源管理器中打开'], ['Ctrl', 'C', '复制路径'], ['Shift', 'F10', '右键菜单（也可按菜单键）'], ['Ctrl', 'Z', '恢复刚才进回收站的部分（提示条还在时）']]],
+  ];
+  const k = (a, b) => `<span style="display:flex;gap:4px;align-items:center"><span class="kbd">${a}</span>${b ? `<span class="kbd">${b}</span>` : ''}</span>`;
+  return overlay(pageClean(), `<div class="scrim"></div>
+    <div class="dialog" style="width:720px;padding:22px 26px">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px"><span style="color:var(--text-2)">${ic('keyboard', 20)}</span><b class="disp" style="font-size:18px">快捷键</b><span style="flex:1"></span><span class="c3">${ic('close', 16)}</span></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px">${groups.map(([g, rows]) => `<div><div class="cap c3" style="margin-bottom:6px">${g}</div>${rows.map(([a, b, t]) => `<div style="display:grid;grid-template-columns:110px 1fr;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--stroke);font-size:13px">${k(a, b)}<span>${t}</span></div>`).join('')}</div>`).join('')}</div>
+      <div class="cap c3" style="margin-top:14px">没有「一键删除」快捷键：清理始终要点按钮并确认。所有按钮都能用 Tab 走到，Enter 或空格触发。</div></div>`);
+}
+function pageStates() {
+  const box = (title, i, col, t, d, btns = '') => `<div class="card" style="padding:16px 18px;border-radius:10px;display:flex;flex-direction:column;gap:10px">
+    <div class="cap c3">${title}</div>
+    <div style="display:flex;gap:12px;align-items:flex-start"><span style="color:${col}">${ic(i, 24)}</span><div style="flex:1"><b>${t}</b><div class="cap" style="margin-top:2px">${d}</div></div></div>${btns ? `<div style="display:flex;gap:8px;justify-content:flex-end">${btns}</div>` : ''}</div>`;
+  return shell('overview', `<div class="page">
+    ${header('空状态和出错提示', '同一套写法：发生了什么 → 影响 → 下一步', '')}
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;overflow:hidden">
+      ${box('清理页 · 还没扫描', 'broom', 'var(--text-2)', '还没有扫描结果', '扫描只读取文件，大约 10 到 30 秒。', '<button class="btn sm primary">开始扫描</button>')}
+      ${box('清理页 · 搜索没有结果', 'search', 'var(--text-2)', '没有找到「wechat」', '试试别的关键词，或者清除分类和风险筛选。已忽略的项不参与搜索。', '<button class="btn sm">清除筛选</button>')}
+      ${box('清理页 · 全部清理完', 'check', 'var(--success)', 'C 盘没有可以放心清理的了', '剩下的需要你确认或迁移。过几天再扫一次，看看有没有新的缓存。', '<button class="btn sm">看迁移建议</button>')}
+      ${box('增长页 · 只有一次扫描', 'trend', 'var(--text-2)', '还没有可以对比的记录', '每次扫描会保存一份摘要。下次扫描后，这里会列出涨得最多的文件夹。', '<button class="btn sm">现在扫描</button>')}
+      ${box('软件页 · 没有残留', 'apps', 'var(--success)', '没有发现卸载残留', '只检查 AppData 和 ProgramData 里能对上软件名或发布者的文件夹。')}
+      ${box('磁盘页 · 没有其他盘', 'drive', 'var(--text-2)', '这台电脑只有 C 盘', '迁移需要另一块本地磁盘。网络盘和 U 盘不能作为迁移目标。')}
+      ${box('扫描出错', 'warn', 'var(--caution)', '有 3 个文件夹没有权限读取', '这些文件夹的大小没有算进去，其余结果正常。用管理员身份重启后可以读取。', '<button class="btn sm">查看是哪些</button><button class="btn sm">以管理员身份重启</button>')}
+      ${box('清理出错', 'error', 'var(--critical)', '「Edge 缓存」有 12 个文件没删掉', 'Edge 正在运行，占用了这些文件。其他文件已删除。关掉 Edge 后再清理一次。', '<button class="btn sm">重试</button>')}
+      ${box('迁移前检查', 'warn', 'var(--caution)', 'D 盘空间不够', '需要 42.1 GB，D 盘剩余 38.0 GB。少选一个文件夹，或换一块盘。', '<button class="btn sm">换一块盘</button>')}
+    </div></div>`);
+}
+
+// ======================================================================= notes
+const NOTES = {
+  clean: [
+    ['.ctb .input', '搜索名称或路径（Ctrl+F）；排序：大小 / 分类 / 风险；筛选：分类、风险，可叠加。'],
+    ['[data-id="dl"] .chk', '点行展开看具体文件，在文件上勾选；右键文件或项目：在资源管理器中打开、复制路径。'],
+    ['.ctb .cap', '右键「忽略此项，不再提示」后从列表去掉，这里显示数量，点开可恢复。'],
+    ['.actions .btn.primary', '清理后留在本页，不回首页，也不用重新扫描。'],
+  ],
+  'clean-after': [
+    ['.sumcard .infobar', '本次清理的结果留在左上角，直到重新扫描或离开本页。'],
+    ['[data-id="hiber"] .chk', '剩下的项照常可选，可以继续清理。'],
+    ['.list .tag.ok', '已清理的项挪到列表底部「本次已清理」，默认收起，变淡并打勾。直接删除的项写「已删除，不能撤销」；回收站里的项有「恢复」。'],
+    ['.snack .btn', '提示条分开写直接删除和回收站两部分，显示 10 秒（鼠标悬停时不消失）。按钮只恢复回收站里的部分，没有回收站部分时不显示按钮。之后仍可在「操作记录」里恢复。'],
+  ],
+};
+function placeNotes() {
+  document.querySelectorAll('.note,.notes').forEach(e => e.remove());
+  const list = state.notes && NOTES[state.page]; if (!list) return;
+  const app = document.getElementById('app'), a = app.getBoundingClientRect();
+  list.forEach(([sel], i) => { const el = document.querySelector(sel); if (!el) return; const r = el.getBoundingClientRect();
+    const n = document.createElement('div'); n.className = 'note'; n.textContent = i + 1;
+    n.style.left = Math.max(2, r.left - a.left - 28) + 'px'; n.style.top = (r.top - a.top + Math.min(r.height, 40) / 2 - 12) + 'px'; app.appendChild(n); });
+  const p = document.createElement('div'); p.className = 'notes';
+  p.innerHTML = '<b>交互说明</b><ol>' + list.map(([, t]) => `<li>${t}</li>`).join('') + '</ol>'; app.appendChild(p);
+}
+
+// ======================================================================= state & render
+const q = new URLSearchParams(location.search);
+const state = { page: q.get('page') || 'overview', theme: q.get('theme') || 'system', notes: q.get('notes') === '1', shot: q.get('shot') === '1' };
+const PAGES = {
+  overview: ['概览', pageOverview],
+  clean: ['清理', () => pageClean()],
+  'clean-menu': ['清理·右键', () => pageClean({ menu: true })],
+  'clean-running': ['清理中', () => pageClean({ running: 0.58 })],
+  'clean-after': ['清理后', () => pageClean({ after: true })],
+  growth: ['增长', pageGrowth],
+  'migrate-1': ['迁移1', pageMigrate1],
+  'migrate-2': ['迁移2', pageMigrate2],
+  'migrate-3': ['迁移3', pageMigrate3],
+  'migrate-4': ['迁移4', pageMigrate4],
+  'migrate-5': ['迁移5', () => pageMigrate5()],
+  'migrate-fail': ['迁移失败', () => pageMigrate5(true)],
+  'migrate-chat': ['聊天指引', pageMigrateChat],
+  software: ['软件', pageSoftware],
+  'software-leftovers': ['残留', pageLeftovers],
+  disks: ['磁盘', pageDisks],
+  settings: ['设置', pageSettings],
+  tray: ['托盘通知', pageTray],
+  'onboard-1': ['引导1', () => onboard(0)],
+  'onboard-2': ['引导2', () => onboard(1)],
+  'onboard-3': ['引导3', () => onboard(2)],
+  shortcuts: ['快捷键', pageShortcuts],
+  states: ['空状态/出错', pageStates],
+};
+function applyTheme() {
+  const dark = state.theme === 'dark' || (state.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.t = dark ? 'dark' : 'light';
+  document.getElementById('app').className = dark ? 'dark' : 'light';
+}
+function render() {
+  applyTheme();
+  document.getElementById('app').innerHTML = (PAGES[state.page] || PAGES.overview)[1]();
+  placeNotes();
+}
+function toolbar() {
+  if (state.shot) { document.getElementById('toolbar').remove(); return; }
+  document.body.classList.add('has-toolbar');
+  const tb = document.getElementById('toolbar');
+  const draw = () => {
+    tb.innerHTML = Object.entries(PAGES).map(([k, [n]]) => `<button data-p="${k}" class="${k === state.page ? 'on' : ''}">${n}</button>`).join('') + '<span class="sep"></span>' +
+      [['system', '跟随系统'], ['dark', '深色'], ['light', '浅色']].map(([k, n]) => `<button data-t="${k}" class="${k === state.theme ? 'on' : ''}">${n}</button>`).join('') +
+      `<span class="sep"></span><button data-n="1" class="${state.notes ? 'on' : ''}">交互说明</button>`;
+  };
+  draw();
+  tb.onclick = e => { const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.p) state.page = b.dataset.p;
+    if (b.dataset.t) state.theme = b.dataset.t;
+    if (b.dataset.n) state.notes = !state.notes;
+    history.replaceState(null, '', `?page=${state.page}&theme=${state.theme}${state.notes ? '&notes=1' : ''}`);
+    draw(); render(); };
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+addEventListener('resize', render);
+toolbar(); render();
+</script>
+</body>
+</html>
