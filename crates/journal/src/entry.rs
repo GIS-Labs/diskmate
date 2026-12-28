@@ -23,12 +23,30 @@ pub enum Action {
     },
     /// Compacted a virtual disk. Nothing to undo.
     CompactVdisk,
+    /// Moved a Windows known folder (Downloads, Documents, ...) from the
+    /// entry's path to `destination` and pointed Windows at it. Can be
+    /// undone.
+    RelocateKnownFolder {
+        /// [`diskmate_actions::KnownFolder::key`]: `downloads`, ...
+        folder: String,
+        destination: PathBuf,
+        /// Whether the originals went to the recycle bin (otherwise they
+        /// were deleted once the copy was verified).
+        #[serde(default)]
+        recycled_originals: bool,
+        /// Programs that must be closed before moving the folder back.
+        #[serde(default)]
+        processes: Vec<String>,
+    },
 }
 
 impl Action {
     /// Whether this kind of action can be undone at all.
     pub fn undoable(&self) -> bool {
-        matches!(self, Action::Recycle | Action::Migrate { .. })
+        matches!(
+            self,
+            Action::Recycle | Action::Migrate { .. } | Action::RelocateKnownFolder { .. }
+        )
     }
 }
 
@@ -87,7 +105,8 @@ pub struct Details {
     /// Paths that did not exist when the action ran.
     pub missing: Vec<PathBuf>,
     /// Folder left behind that the user may delete (a migration's renamed
-    /// source, or the destination after moving it back).
+    /// source or a moved known folder's originals, or the destination after
+    /// moving it back).
     pub leftover: Option<PathBuf>,
     /// Exit code of a command; `None` when it timed out or was no command.
     pub exit_code: Option<i32>,

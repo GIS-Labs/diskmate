@@ -11,6 +11,8 @@ mod logging;
 mod paths;
 mod preview;
 mod scan_job;
+mod space;
+mod treemap;
 mod ui;
 mod window;
 

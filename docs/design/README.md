@@ -4,11 +4,13 @@ GT-171 的设计稿，2026-12-27 选定方案 C。GT-172 照这份说明和 `dis
 
 其他 5 个方案和第二轮的对比图留在 `compare/` 作记录。第一版设计稿已删除，见 git 历史。
 
+v0.3 的交互设计稿（导航、概览、清理升级、增长、迁移、软件、磁盘、设置、托盘）在 `v0.3/`，视觉取值仍以本说明为准。
+
 ## 文件
 
 - `diskmate-ui.html`：浏览器直接打开的设计稿，不需要构建，也不联网。
   - 顶部深色工具条切页面、深浅色、外观菜单、交互说明，「重放动效」演示扫描生长和完成计数。工具条不是界面的一部分。
-  - 地址参数：`page=home|scanning|results|drawer|done`、`theme=system|dark|light`、`menu=1`、`notes=1`、`shot=1`（隐藏工具条、不播动效）。
+  - 地址参数：`page=home|scanning|results|drawer|done|treemap`、`at=zhou`（空间分布页进入 `C:\Users\zhou`）、`theme=system|dark|light`、`menu=1`、`notes=1`、`shot=1`（隐藏工具条、不播动效）。
 - `screens/`：截图，1280 × 800，100% 缩放（除非文件名另注）。
 
 | 页面 | 深色（默认观感） | 浅色 |
@@ -18,6 +20,8 @@ GT-171 的设计稿，2026-12-27 选定方案 C。GT-172 照这份说明和 `dis
 | 结果页 | `screens/results-dark.png` | `screens/results-light.png` |
 | 详情抽屉 | `screens/drawer-dark.png` | `screens/drawer-light.png` |
 | 完成页 | `screens/done-dark.png` | `screens/done-light.png` |
+| 空间分布（整个 C 盘） | `screens/treemap-dark.png` | `screens/treemap-light.png` |
+| 空间分布（进入 `C:\Users\zhou`） | `screens/treemap-zhou-dark.png` | `screens/treemap-zhou-light.png` |
 
 补充截图：
 
@@ -41,7 +45,7 @@ GT-171 的设计稿，2026-12-27 选定方案 C。GT-172 照这份说明和 `dis
 
 ### 标题栏（所有页面）
 
-一排，高 48：程序图标、diskmate、导航（清理 / 操作记录 / 关于）、空白拖动区、外观按钮、最小化 / 最大化 / 关闭。
+一排，高 48：程序图标、diskmate、导航（清理 / 空间分布 / 操作记录 / 关于）、空白拖动区、外观按钮、最小化 / 最大化 / 关闭。
 
 - 导航当前项：`hover` 底色 + 粗体。扫描和清理进行中，「操作记录」置灰。
 - 外观按钮（半黑半白的圆）打开菜单：跟随系统 / 深色 / 浅色，当前项打勾，默认「跟随系统」。选择保存到 `config.toml`，下次启动沿用。
@@ -98,6 +102,24 @@ GT-171 的设计稿，2026-12-27 选定方案 C。GT-172 照这份说明和 `dis
 - 右侧：每项一行，状态图标（完成绿勾 / 需要处理黄色感叹号 / 失败红色）、图标、名称、结果说明、大小和「已释放 / 在回收站」。
 - 有需要管理员权限的失败项时，左卡片按钮上方加「以管理员身份重启」。
 - 清理进行中用同一页：中心换成进度百分比，行状态依次为等待 / 进行中 / 完成。
+
+### 空间分布（GT-178）
+
+整个 C 盘的色块图（treemap，squarified 布局）：每个色块是一个文件夹，面积按实际占用（`allocated`）；文件夹自己的文件合成一块「N 个文件」，当前所在文件夹的文件逐个成块（最多 5000 个，再多仍合成一块）。
+
+- 页面上方一行：「上一级」图标按钮（34 × 34，在根目录时半透明）、面包屑（`C:\ › Users › zhou`，最后一级粗体，前面的可点）、当前文件夹大小（caption、`text-3`）；右侧整盘概况（大小、文件夹数、文件数、读取用时和方式），「重新读取」按钮。
+- 中间一张卡片（圆角 12、内边距 6），色块铺满。下面一行图例：5 个分类色 + 「未归类」，右侧一行操作说明。
+- 色块：
+  - 颜色 = 分类色（或中性色 `text-3`）按比例混进卡片底色：深色 24% 起、每深一层加 9%；浅色 16% 起、每层加 7%；中性色深色 10% 起、浅色 9% 起，每层加 4%；第 4 层起不再加深。分类取覆盖这个文件夹的清理规则（规则匹配的文件夹及其下所有内容）；禁区规则不着色。
+  - 第一层之间留 2 px，更深的层 1 px；文件夹内边距 3 px。圆角：第一层 6，较大的块 3，小块 1。
+  - 宽 ≥ 72、高 ≥ 48 的文件夹顶部留 22 高的名称条（名称 caption 粗体 + 大小 `text-2`），子项画在名称条下面；宽 ≥ 24、高 ≥ 24 的文件夹才继续往里画。宽 ≥ 56、高 ≥ 30 的块显示名称；高 ≥ 36 时名称和大小分两行。
+  - 面积小于 160 平方像素的项合成一块「其他 N 项」，用中性色。
+  - 规则开始的那一块（宽 ≥ 150）名称右侧有「详情 ›」（`accent` 色），点它打开结果页里这条规则的详情抽屉；只在上次扫描找到了这条规则的东西时显示。
+- 悬停：色块外圈一道 2 px 的 `text` 色描边；旁边一个浮层（`flyout`、圆角 8、宽 320、阴影同菜单）：完整路径（等宽字体）、大小和文件数、清理规则（分类色圆点 + 名称）、「点击进入「Users」」。
+- 点击：进入鼠标所在的第一层文件夹（一次进一层）。文件块、「其他」不能进入。
+- 没有数据时：中间一个大图标、标题「看看 C 盘的空间都用在了哪里」、一句说明和「读取整个 C 盘」药丸按钮；读取中换成转圈 + 已读取的文件夹数、文件数和大小 + 当前路径 +「取消」。
+- 数据来源：扫描时如果读了主文件表（以管理员身份运行或辅助程序已在运行），整盘的树直接给空间分布用，不用再读；否则在这一页点「读取整个 C 盘」：有管理员权限时读主文件表（几秒），没有时逐个文件夹读取（几分钟）。读取不弹 UAC。
+- 只读：色块图里不能删除任何东西，要清理就点「详情」到规则那里处理。
 
 ### 不在本稿范围
 
@@ -239,6 +261,20 @@ GT-171 的设计稿，2026-12-27 选定方案 C。GT-172 照这份说明和 `dis
 | 宽屏两栏、窄屏单栏 | 可以 | 按 `root.width` 用 `if` 切两种布局，内容区设 `max-width` 居中 |
 | 自定义勾选框、按钮、标签 | 可以 | 自己写小组件（`Rectangle` + `TouchArea`），颜色才能和稿一致；`ScrollView`、`ListView`、`LineEdit` 用 std-widgets 的 `fluent` 样式 |
 
+## 实现情况（GT-178 空间分布）
+
+- `app/src/treemap.rs`：squarified 布局、合并小块、命中测试、按规则着色、画到一张图里。只布局看得见的块（按层广度优先，最多 4 万块），所以几十万个文件夹也只算几千个块。
+- `app/src/space.rs`：页面状态（当前文件夹、悬停、读取）；`app/ui/space.slint`：页面。
+- 色块画成一张图（按物理像素），窗口只合成这一张；悬停只移动描边和浮层，不重画色块。进入、返回、改变窗口大小（停下 30 ms 后）、切换深浅色时才重画。
+- 预览：`DISKMATE_PREVIEW=treemap`（虚构的 C 盘，40 万个文件夹；`treemap-<n>` 指定数量）、`DISKMATE_MAP_PATH=Users/zhou`（进入某个文件夹）、`DISKMATE_MAP_HOVER=npm-cache`（显示这一块的浮层）；`DISKMATE_PREVIEW=treemap-scan` 读取真实的系统盘。
+- 日志里 `space map drawn` 一行记录每次重画的块数、布局和绘制耗时。
+- 截图（2560 × 1440，150% 缩放，GitHub Actions 的 windows-latest，软件渲染）：`app/treemap-dark-2560-150.jpg`、`app/treemap-light-2560-150.jpg`（虚构的 C 盘，37.4 万个文件夹）、`app/treemap-zhou-dark-2560-150.jpg`、`app/treemap-zhou-light-2560-150.jpg`（进入 `C:\Users\zhou`）、`app/treemap-real-dark-2560-150.jpg`（runner 真实的 C 盘，22 万个文件夹、119 万个文件）。
+- 实测（同一环境，release 构建）：37.4 万个文件夹时一次重画约 1300 块，布局 0.7–1.0 ms，画到 2130 × 1185 像素的图 12–21 ms；真实 C 盘约 990 块，布局 1.5 ms，绘制 9–15 ms；读主文件表 16.7 秒。
+
+和本稿不同的地方：
+
+- 色块是程序画的图，没有抗锯齿，圆角边缘是阶梯状的（1–6 px，肉眼几乎看不出）。
+
 ## 实现情况（GT-172）
 
 界面代码在 `app/ui/`：`theme.slint`（取值）、`widgets.slint`（环形图、勾选框、按钮等）、`scan.slint`（首页和扫描中）、`results.slint`（结果页和详情抽屉）、`done.slint`（清理中和完成页）、`other.slint`（操作记录、关于、确认框、外观菜单）、`app-window.slint`（标题栏和页面切换）。
@@ -249,7 +285,7 @@ GT-171 的设计稿，2026-12-27 选定方案 C。GT-172 照这份说明和 `dis
 - `sizes-1080p100.jpg`、`sizes-1080p150.jpg`、`sizes-2560.jpg`：三种分辨率和缩放下的 5 个页面。
 - `extras.jpg`：外观菜单、关于页、960 宽单栏。
 
-截图用示例数据生成：`DISKMATE_PREVIEW=home|scanning|results|drawer|done|menu|about` 填入本稿的示例数字，`DISKMATE_SNAPSHOT=<文件.png>` 配合 `DISKMATE_EXIT_AFTER_MS` 在关闭前保存窗口画面，`DISKMATE_WINDOW_SIZE=1280x800`、`DISKMATE_THEME=dark|light`、`SLINT_SCALE_FACTOR=1.5` 控制尺寸、深浅和缩放。`DISKMATE_PREVIEW=scan` 启动后直接开始真实扫描，`DISKMATE_FPS=1` 每秒记录一次帧数。
+截图用示例数据生成：`DISKMATE_PREVIEW=home|scanning|results|drawer|done|after|menu|about` 填入本稿的示例数字（`after` 是清理完点「完成」回到的结果页），`DISKMATE_SNAPSHOT=<文件.png>` 配合 `DISKMATE_EXIT_AFTER_MS` 在关闭前保存窗口画面，`DISKMATE_WINDOW_SIZE=1280x800`、`DISKMATE_THEME=dark|light`、`SLINT_SCALE_FACTOR=1.5` 控制尺寸、深浅和缩放。`DISKMATE_PREVIEW=scan` 启动后直接开始真实扫描，`DISKMATE_FPS=1` 每秒记录一次帧数。
 
 和本稿不同的地方：
 

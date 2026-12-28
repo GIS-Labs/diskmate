@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use diskmate_rules::{Action, Deletion, Estimate, Lang, Risk, Rule, RuleMatch};
 
 use crate::component_store::{Analysis, Unavailable};
+use crate::exec::Status;
 
 /// The three groups of cards on the results page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -161,6 +162,20 @@ pub struct Finding {
     pub selected: bool,
     /// An item that needs confirming was confirmed in the details drawer.
     pub confirmed: bool,
+    /// How its last cleaning in this session ended; `None` until it ran.
+    pub last_run: Option<LastRun>,
+}
+
+/// How the last cleaning of a finding ended, kept so that the results page
+/// can show it without a new scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastRun {
+    pub status: Status,
+    /// Bytes gone from its paths, freed or moved to the recycle bin.
+    pub removed: u64,
+    /// What happened, in the UI language: the reason when something was
+    /// left.
+    pub message: String,
 }
 
 impl Finding {
@@ -279,7 +294,65 @@ impl Finding {
 
     /// Whether running the action now would do anything.
     pub fn runnable(&self) -> bool {
-        self.actionable && !self.chosen_paths().is_empty()
+        self.actionable && !self.cleaned() && !self.chosen_paths().is_empty()
+    }
+
+    /// Cleaned in this session with nothing left to do: it moves to the
+    /// "cleaned" group and can no longer be ticked. A finding whose action
+    /// works per path is only cleaned once none of its paths takes space.
+    pub fn cleaned(&self) -> bool {
+        let Some(run) = &self.last_run else {
+            return false;
+        };
+        run.status == Status::Done
+            && (!self.kind.per_path() || self.paths.iter().all(|p| p.blocked || p.size == Some(0)))
+    }
+
+    /// Writes the result of cleaning it back, so that the results page shows
+    /// what is left without a new scan.
+    ///
+    /// `remaining` holds the sizes of the paths the action touched, measured
+    /// again afterwards; it is empty when they were not measured (commands,
+    /// virtual disks), and the space removed is taken off the total instead.
+    /// Paths that take no space any more are unticked. The finding itself
+    /// is unticked, whatever happened, so that what is ticked afterwards is
+    /// the user's new choice.
+    pub fn record_run(
+        &mut self,
+        status: Status,
+        removed: u64,
+        message: String,
+        remaining: &[(PathBuf, Option<u64>)],
+    ) {
+        for (path, size) in remaining {
+            if let Some(p) = self.paths.iter_mut().find(|p| &p.path == path) {
+                p.size = *size;
+                if *size == Some(0) {
+                    p.checked = false;
+                }
+            }
+        }
+        if !remaining.is_empty() {
+            self.total = self
+                .paths
+                .iter()
+                .filter_map(|p| p.size)
+                .fold(0u64, u64::saturating_add);
+        } else if status != Status::Failed {
+            self.total = self.total.saturating_sub(removed);
+        }
+        // An estimate made before the action (DISM's analysis) no longer
+        // holds once it ran.
+        if status != Status::Failed && self.reclaim != Reclaim::Measured {
+            self.reclaim = Reclaim::AfterAction;
+        }
+        self.selected = false;
+        self.confirmed = false;
+        self.last_run = Some(LastRun {
+            status,
+            removed,
+            message,
+        });
     }
 }
 
@@ -324,6 +397,7 @@ pub fn build(matches: &[RuleMatch<'_>]) -> Vec<Finding> {
                 actionable,
                 selected: group == Group::Safe && actionable,
                 confirmed: false,
+                last_run: None,
             })
         })
         .collect();
@@ -473,6 +547,7 @@ en = "explain"
                 actionable: true,
                 selected: true,
                 confirmed: false,
+                last_run: None,
             }
         };
         let recycle = finding(DELETE);
@@ -504,6 +579,7 @@ en = "explain"
             actionable: true,
             selected: true,
             confirmed: false,
+            last_run: None,
         };
         assert_eq!(finding.chosen_paths(), vec![PathBuf::from("ticked")]);
         assert_eq!(finding.chosen_size(), Some(5));
@@ -603,6 +679,117 @@ en = "explain"
         assert_eq!(total_reclaimable(&findings), 3_600);
         let note = findings[w].note(Lang::En).unwrap();
         assert!(note.contains("up to 3.4 KB"), "{note}");
+    }
+
+    /// A ticked delete finding over `a` (10), `b` (20) and `c` (30), with
+    /// `c` left unticked.
+    fn three_paths() -> Finding {
+        let path = |name: &str, size| FoundPath {
+            path: PathBuf::from(name),
+            size: Some(size),
+            blocked: false,
+            checked: name != "c",
+        };
+        Finding {
+            rule: rule("r", "system", "safe", DELETE, &[Path::new("C:/x")]),
+            group: Group::Safe,
+            kind: ActionKind::Delete,
+            paths: vec![path("a", 10), path("b", 20), path("c", 30)],
+            total: 60,
+            reclaim: Reclaim::Measured,
+            actionable: true,
+            selected: true,
+            confirmed: false,
+            last_run: None,
+        }
+    }
+
+    #[test]
+    fn a_full_clean_leaves_the_untouched_paths_to_clean_later() {
+        let mut f = three_paths();
+        let done = [(PathBuf::from("a"), Some(0)), (PathBuf::from("b"), Some(0))];
+        f.record_run(Status::Done, 30, "done".into(), &done);
+        assert!(!f.selected, "a cleaned item no longer counts as chosen");
+        assert_eq!(f.total, 30, "sizes come from the new measurement");
+        assert!(f.paths.iter().take(2).all(|p| !p.checked));
+        // The unticked path is still there and can still be cleaned.
+        assert!(!f.cleaned());
+        assert!(f.reclaimable() == 30 && f.chosen_size() == Some(0));
+        assert!(!f.runnable());
+        f.paths[2].checked = true;
+        f.selected = true;
+        assert!(f.runnable());
+        assert_eq!(f.chosen_size(), Some(30));
+
+        // Once that one is gone too, the finding is cleaned.
+        let done = [(PathBuf::from("c"), Some(0))];
+        f.record_run(Status::Done, 30, "done".into(), &done);
+        assert!(f.cleaned());
+        assert_eq!(f.total, 0);
+        assert!(!f.runnable(), "nothing is left to tick");
+        assert_eq!(f.last_run.as_ref().unwrap().removed, 30);
+    }
+
+    #[test]
+    fn a_partial_clean_keeps_what_is_left_with_its_reason() {
+        let mut f = three_paths();
+        // `b` had files in use: 5 bytes of it are left.
+        let left = [(PathBuf::from("a"), Some(0)), (PathBuf::from("b"), Some(5))];
+        f.record_run(Status::Partial, 25, "2 files in use".into(), &left);
+        assert!(!f.cleaned());
+        assert!(!f.selected);
+        assert_eq!(f.total, 35);
+        assert!(!f.paths[0].checked);
+        assert_eq!(f.paths[1].size, Some(5));
+        assert!(f.paths[1].checked, "what is left stays ticked for a retry");
+        let run = f.last_run.as_ref().unwrap();
+        assert_eq!(run.status, Status::Partial);
+        assert_eq!(run.message, "2 files in use");
+
+        // Ticking it again cleans what is left of `b`.
+        f.selected = true;
+        assert_eq!(f.chosen_size(), Some(5));
+        assert_eq!(f.chosen_paths(), vec![PathBuf::from("b")]);
+    }
+
+    #[test]
+    fn a_failed_or_skipped_clean_changes_nothing_but_the_tick() {
+        let mut f = three_paths();
+        f.record_run(Status::Failed, 0, "needs administrator rights".into(), &[]);
+        assert!(!f.cleaned());
+        assert!(!f.selected);
+        assert_eq!(f.total, 60);
+        assert!(f.paths[0].checked && f.paths[1].checked);
+        assert_eq!(
+            f.last_run.as_ref().unwrap().message,
+            "needs administrator rights"
+        );
+        f.selected = true;
+        assert_eq!(f.chosen_size(), Some(30), "it can be ticked again");
+    }
+
+    #[test]
+    fn whole_rule_actions_take_off_what_they_freed() {
+        let mut f = three_paths();
+        f.kind = ActionKind::Command;
+        f.rule.action = Action::Command {
+            run: "x".into(),
+            timeout_secs: None,
+        };
+        f.reclaim = Reclaim::Analyzed(Analysis {
+            backups: 40,
+            cache: 0,
+            reclaimable_packages: 1,
+            cleanup_recommended: true,
+        });
+        f.record_run(Status::Done, 40, "done".into(), &[]);
+        assert!(f.cleaned());
+        assert_eq!(f.total, 20);
+        assert_eq!(
+            f.reclaim,
+            Reclaim::AfterAction,
+            "the old estimate no longer holds"
+        );
     }
 
     #[test]

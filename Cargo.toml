@@ -8,6 +8,7 @@ members = [
     "crates/journal",
     "crates/rules",
     "crates/scan",
+    "crates/software",
 ]
 
 [workspace.package]

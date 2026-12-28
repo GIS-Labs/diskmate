@@ -3,6 +3,8 @@
 use std::io;
 use std::path::PathBuf;
 
+use crate::DriveKind;
+
 /// Why an action was refused or failed. Each variant says what state the
 /// files were left in where that matters; a failed migration, for example,
 /// always leaves the source directory in place.
@@ -65,6 +67,17 @@ pub enum ActionError {
         actual_files: u64,
         actual_bytes: u64,
     },
+
+    /// The user cancelled. Whatever had been copied was removed again;
+    /// nothing else changed.
+    #[error("cancelled; nothing was changed")]
+    Cancelled,
+
+    /// The destination is on a drive a folder may not be moved to (the
+    /// system drive, a network, removable or optical drive). Nothing was
+    /// touched.
+    #[error("{} is on a {drive:?} drive; choose a folder on another local fixed drive", .path.display())]
+    UnsuitableDrive { path: PathBuf, drive: DriveKind },
 
     /// An external tool (diskpart, ...) reported a failure.
     #[error("{tool} failed: {message}")]
