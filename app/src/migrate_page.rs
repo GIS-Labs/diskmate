@@ -911,8 +911,15 @@ fn start(w: &AppWindow) {
         let journal = match Journal::open(&journal_dir) {
             Ok(j) => j,
             Err(err) => {
-                let text = describe_error(&err, lang);
-                let _ = weak.upgrade_in_event_loop(move |w| fail(&w, text, None));
+                let texts = failure_texts(
+                    &Failure {
+                        cause: Cause::NotStarted(describe_error(&err, lang)),
+                        copy_started: false,
+                        stuck: Vec::new(),
+                    },
+                    lang,
+                );
+                let _ = weak.upgrade_in_event_loop(move |w| fail(&w, texts));
                 return;
             }
         };
@@ -925,15 +932,18 @@ fn start(w: &AppWindow) {
             let plan = match RelocatePlan::new(request, &SystemKnownFolders, guard.as_ref()) {
                 Ok(plan) => plan,
                 Err(err) => {
-                    let text = describe_error(&JournalError::Action(err), lang);
+                    let cause = Cause::Failed {
+                        folder,
+                        reason: describe_error(&JournalError::Action(err), lang),
+                    };
                     roll_back(
                         &weak,
                         &journal,
                         guard.as_ref(),
                         moved,
                         index,
-                        folder,
-                        text,
+                        cause,
+                        false,
                         lang,
                     );
                     return;
@@ -942,7 +952,11 @@ fn start(w: &AppWindow) {
             let total_files = plan.preview().total.files;
             let mut last = Instant::now() - PROGRESS_INTERVAL;
             let progress_weak = weak.clone();
+            // Progress comes only once copying runs: before that, a failure
+            // left nothing on the target drive.
+            let mut copy_started = false;
             let mut on_progress = |p: &diskmate_actions::Progress| {
+                copy_started = true;
                 if cancel.load(Ordering::Relaxed) {
                     return ControlFlow::Break(());
                 }
@@ -999,11 +1013,13 @@ fn start(w: &AppWindow) {
                     });
                 }
                 Err(err) => {
-                    let cancelled = matches!(err, JournalError::Action(ActionError::Cancelled));
-                    let text = if cancelled {
-                        String::new()
+                    let cause = if matches!(err, JournalError::Action(ActionError::Cancelled)) {
+                        Cause::Cancelled
                     } else {
-                        describe_error(&err, lang)
+                        Cause::Failed {
+                            folder,
+                            reason: describe_error(&err, lang),
+                        }
                     };
                     roll_back(
                         &weak,
@@ -1011,8 +1027,8 @@ fn start(w: &AppWindow) {
                         guard.as_ref(),
                         moved,
                         index,
-                        folder,
-                        text,
+                        cause,
+                        copy_started,
                         lang,
                     );
                     return;
@@ -1090,6 +1106,144 @@ fn update_state(
     slint::Model::set_row_data(&model, index, row);
 }
 
+/// Why a move ended before all folders were moved.
+#[derive(Debug, Clone, PartialEq)]
+enum Cause {
+    /// Nothing started (the journal could not be opened).
+    NotStarted(String),
+    Cancelled,
+    /// Moving this folder failed for this reason.
+    Failed {
+        folder: KnownFolder,
+        reason: String,
+    },
+}
+
+/// How a move that did not finish ended.
+#[derive(Debug, Clone, PartialEq)]
+struct Failure {
+    cause: Cause,
+    /// The folder that failed had started copying (and the backend deleted
+    /// that partial copy again).
+    copy_started: bool,
+    /// Folders moved earlier in the run that could not be moved back:
+    /// name and where they are now.
+    stuck: Vec<(String, String)>,
+}
+
+/// What the failure page and the notification say.
+#[derive(Debug, Clone, PartialEq)]
+struct FailureTexts {
+    title: String,
+    text: String,
+    notice_title: String,
+    notice_text: String,
+}
+
+fn failure_texts(f: &Failure, lang: Lang) -> FailureTexts {
+    let zh = lang == Lang::Zh;
+    if let Cause::NotStarted(reason) = &f.cause {
+        return FailureTexts {
+            title: t(lang, "迁移没有开始", "The move did not start"),
+            text: match lang {
+                Lang::Zh => format!("{reason} 没有改动任何文件。"),
+                Lang::En => format!("{reason} Nothing was changed."),
+            },
+            notice_title: t(lang, "迁移没有开始", "The move did not start"),
+            notice_text: t(
+                lang,
+                "没有改动任何文件。打开 diskmate 看原因。",
+                "Nothing was changed. Open diskmate to see why.",
+            ),
+        };
+    }
+    let cancelled = f.cause == Cause::Cancelled;
+    let mut text = match (&f.cause, lang) {
+        (Cause::Failed { folder, reason }, Lang::Zh) => {
+            format!("迁移「{}」时出错：{reason} ", folder_name(*folder, lang))
+        }
+        (Cause::Failed { folder, reason }, Lang::En) => {
+            format!("Moving {} failed: {reason} ", folder_name(*folder, lang))
+        }
+        _ => String::new(),
+    };
+    let partial = match (f.copy_started, cancelled, zh) {
+        (false, _, _) => "",
+        (true, true, true) => "目标盘上复制的部分已删除。",
+        (true, false, true) => "目标盘上复制了一半的文件已删除。",
+        (true, true, false) => " What was copied to the target drive was deleted.",
+        (true, false, false) => " The half-finished copy on the target drive was deleted.",
+    };
+    if f.stuck.is_empty() {
+        text.push_str(&t(
+            lang,
+            "所有文件夹都在 C 盘原位置，文件完好。",
+            "Every folder is where it was on C:, its files intact.",
+        ));
+        text.push_str(partial);
+        return FailureTexts {
+            title: match cancelled {
+                true => t(
+                    lang,
+                    "已取消迁移，已经回退",
+                    "Move cancelled and rolled back",
+                ),
+                false => t(
+                    lang,
+                    "迁移没有完成，已经回退",
+                    "The move did not finish and was rolled back",
+                ),
+            },
+            text,
+            notice_title: t(lang, "迁移没有完成", "The move did not finish"),
+            notice_text: t(
+                lang,
+                "已经回退，文件都在原位置。打开 diskmate 看原因。",
+                "It was rolled back; the files are where they were. Open diskmate to see why.",
+            ),
+        };
+    }
+    let list = f
+        .stuck
+        .iter()
+        .map(|(name, at)| match lang {
+            Lang::Zh => format!("{name}（{at}）"),
+            Lang::En => format!("{name} ({at})"),
+        })
+        .collect::<Vec<_>>()
+        .join(if zh { "、" } else { ", " });
+    text.push_str(&match lang {
+        Lang::Zh => format!(
+            "这些文件夹没能搬回，仍在新位置，文件完好，可以在操作记录里撤销：{list}。其他文件夹在 C 盘原位置。"
+        ),
+        Lang::En => format!(
+            "These folders could not be moved back and are still in their new place, files intact; undo them on the history page: {list}. The other folders are where they were on C:."
+        ),
+    });
+    text.push_str(partial);
+    FailureTexts {
+        title: match cancelled {
+            true => t(
+                lang,
+                "已取消迁移，部分文件夹没能搬回",
+                "Move cancelled; some folders could not be moved back",
+            ),
+            false => t(
+                lang,
+                "迁移没有完成，部分文件夹没能搬回",
+                "The move did not finish; some folders could not be moved back",
+            ),
+        },
+        text,
+        notice_title: t(lang, "迁移没有完成", "The move did not finish"),
+        notice_text: t(
+            lang,
+            "有文件夹没能搬回原位置，打开 diskmate 查看。",
+            "Some folders could not be moved back. Open diskmate to see which.",
+        ),
+    }
+}
+
 /// Folder `failed_index` did not move (the backend rolled it back): the
 /// folders moved before it in this run are moved back as well.
 #[allow(clippy::too_many_arguments)]
@@ -1099,11 +1253,10 @@ fn roll_back(
     guard: &Resolved,
     moved: Vec<Moved>,
     failed_index: usize,
-    failed: KnownFolder,
-    reason: String,
+    cause: Cause,
+    copy_started: bool,
     lang: Lang,
 ) {
-    let cancelled = reason.is_empty();
     let _ = weak.upgrade_in_event_loop(move |w| {
         let data = w.global::<MigrateData>();
         data.set_current(
@@ -1116,9 +1269,14 @@ fn roll_back(
         );
     });
     let mut results: Vec<(usize, i32, String)> = Vec::new();
+    let mut stuck: Vec<(String, String)> = Vec::new();
     for (i, m) in moved.iter().enumerate().rev() {
-        match journal.undo(&m.entry, guard) {
-            Ok(entry) if entry.undo_error.is_none() => results.push((
+        let error = match journal.undo(&m.entry, guard) {
+            Ok(entry) => entry.undo_error,
+            Err(err) => Some(describe_error(&err, lang)),
+        };
+        match error {
+            None => results.push((
                 i,
                 MOVED_BACK,
                 match lang {
@@ -1126,44 +1284,39 @@ fn roll_back(
                     Lang::En => format!("Back in {}", m.source.display()),
                 },
             )),
-            Ok(entry) => results.push((
-                i,
-                BROKEN,
-                undo_failed_text(m, entry.undo_error.as_deref().unwrap_or(""), lang),
-            )),
-            Err(err) => results.push((
-                i,
-                BROKEN,
-                undo_failed_text(m, &describe_error(&err, lang), lang),
-            )),
+            Some(why) => {
+                stuck.push((
+                    folder_name(m.folder, lang).to_string(),
+                    m.destination.display().to_string(),
+                ));
+                results.push((i, BROKEN, undo_failed_text(m, &why, lang)));
+            }
         }
     }
+    stuck.reverse();
+    let texts = failure_texts(
+        &Failure {
+            cause,
+            copy_started,
+            stuck,
+        },
+        lang,
+    );
     let _ = weak.upgrade_in_event_loop(move |w| {
         for (i, state, detail) in results {
             update_state(&w, i, state, Some(detail), None);
         }
         let model = w.global::<MigrateData>().get_states();
         for i in failed_index..slint::Model::row_count(&model) {
-            update_state(&w, i, UNTOUCHED, Some(t(lang, "未改动", "Not changed")), None);
+            update_state(
+                &w,
+                i,
+                UNTOUCHED,
+                Some(t(lang, "未改动", "Not changed")),
+                None,
+            );
         }
-        let name = folder_name(failed, lang);
-        let text = if cancelled {
-            t(
-                lang,
-                "所有文件夹都在 C 盘原位置，文件完好；目标盘上复制的部分已删除。",
-                "Every folder is where it was on C:, its files intact; what was copied to the target drive was deleted.",
-            )
-        } else {
-            match lang {
-                Lang::Zh => format!(
-                    "迁移「{name}」时出错：{reason} 所有文件夹仍在 C 盘原位置，文件完好；目标盘上复制了一半的文件已删除。"
-                ),
-                Lang::En => format!(
-                    "Moving {name} failed: {reason} Every folder is still where it was on C:, its files intact; the half-finished copy on the target drive was deleted."
-                ),
-            }
-        };
-        fail(&w, text, Some(cancelled));
+        fail(&w, texts);
     });
 }
 
@@ -1180,45 +1333,20 @@ fn undo_failed_text(m: &Moved, why: &str, lang: Lang) -> String {
     }
 }
 
-/// Shows the failure page.
-fn fail(w: &AppWindow, text: String, cancelled: Option<bool>) {
-    let lang = with(|z| {
+/// Shows the failure page, and a notification when the window is hidden.
+fn fail(w: &AppWindow, texts: FailureTexts) {
+    with(|z| {
         z.busy = false;
         z.step = FAILED;
         z.moved.clear();
-        z.lang
-    })
-    .unwrap_or(Lang::En);
+    });
     let data = w.global::<MigrateData>();
-    data.set_fail_title(
-        if cancelled == Some(true) {
-            t(
-                lang,
-                "已取消迁移，已经回退",
-                "Move cancelled and rolled back",
-            )
-        } else {
-            t(
-                lang,
-                "迁移没有完成，已经回退",
-                "The move did not finish and was rolled back",
-            )
-        }
-        .into(),
-    );
-    data.set_fail_text(text.into());
+    data.set_fail_title(texts.title.into());
+    data.set_fail_text(texts.text.into());
     data.set_cancelling(false);
     show(w);
     if !w.window().is_visible() || w.window().is_minimized() {
-        background::notify(
-            &t(lang, "迁移没有完成", "The move did not finish"),
-            &t(
-                lang,
-                "已经回退，文件都在原位置。打开 diskmate 看原因。",
-                "It was rolled back; the files are where they were. Open diskmate to see why.",
-            ),
-            ui::page::MIGRATE,
-        );
+        background::notify(&texts.notice_title, &texts.notice_text, ui::page::MIGRATE);
     }
 }
 
@@ -1899,6 +2027,70 @@ mod tests {
             .map(|f| f.folder)
             .collect();
         assert_eq!(ticked, [KnownFolder::Downloads, KnownFolder::Videos]);
+    }
+
+    fn failure(cause: Cause, copy_started: bool, stuck: &[(&str, &str)]) -> FailureTexts {
+        let f = Failure {
+            cause,
+            copy_started,
+            stuck: stuck
+                .iter()
+                .map(|(n, a)| (n.to_string(), a.to_string()))
+                .collect(),
+        };
+        failure_texts(&f, Lang::Zh)
+    }
+
+    fn videos_failed() -> Cause {
+        Cause::Failed {
+            folder: KnownFolder::Videos,
+            reason: "文件被占用。".into(),
+        }
+    }
+
+    #[test]
+    fn everything_moved_back_says_so() {
+        let t = failure(videos_failed(), true, &[]);
+        assert_eq!(t.title, "迁移没有完成，已经回退");
+        assert!(
+            t.text.starts_with("迁移「视频」时出错：文件被占用。"),
+            "{}",
+            t.text
+        );
+        assert!(t.text.contains("所有文件夹都在 C 盘原位置"));
+        assert!(t.text.contains("复制了一半的文件已删除"));
+        assert!(t.notice_text.contains("文件都在原位置"));
+
+        let t = failure(Cause::Cancelled, true, &[]);
+        assert_eq!(t.title, "已取消迁移，已经回退");
+        assert!(t.text.contains("复制的部分已删除"));
+    }
+
+    #[test]
+    fn folders_that_could_not_be_moved_back_are_named() {
+        let t = failure(videos_failed(), true, &[("下载", r"D:\Users\me\Downloads")]);
+        assert_eq!(t.title, "迁移没有完成，部分文件夹没能搬回");
+        assert!(!t.text.contains("所有文件夹"), "{}", t.text);
+        assert!(
+            t.text.contains(r"下载（D:\Users\me\Downloads）"),
+            "{}",
+            t.text
+        );
+        assert!(t.text.contains("操作记录"));
+        assert!(t.notice_text.contains("没能搬回"));
+        assert!(!t.notice_text.contains("都在原位置"));
+
+        let t = failure(Cause::Cancelled, true, &[("下载", r"D:\x")]);
+        assert_eq!(t.title, "已取消迁移，部分文件夹没能搬回");
+    }
+
+    #[test]
+    fn a_failure_before_copying_mentions_no_copy() {
+        let t = failure(videos_failed(), false, &[]);
+        assert!(!t.text.contains("复制"), "{}", t.text);
+        let t = failure(Cause::NotStarted("操作记录读写失败。".into()), false, &[]);
+        assert_eq!(t.title, "迁移没有开始");
+        assert!(t.text.contains("没有改动任何文件"));
     }
 
     #[test]

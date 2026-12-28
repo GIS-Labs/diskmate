@@ -829,7 +829,6 @@ fn install_settings(window: &AppWindow, state: &Shared, store: &Rc<Store>) {
     settings.on_check_update(|| open_url(RELEASES_URL));
 }
 
-/// Checks a folder typed into "Excluded folders".
 /// Tells every page that reads drives about the excluded folders.
 fn excludes_changed(dirs: Vec<PathBuf>) {
     space::set_excludes(dirs.clone());
@@ -853,6 +852,7 @@ fn known_folder_of(f: &Finding) -> Option<diskmate_actions::KnownFolder> {
     })
 }
 
+/// Checks a folder typed into "Excluded folders".
 fn parse_exclude(text: &str, existing: &[PathBuf], lang: Lang) -> Result<PathBuf, String> {
     let text = text.trim().trim_matches('"').trim();
     if text.is_empty() {
