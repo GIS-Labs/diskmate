@@ -13,9 +13,16 @@ import { BackgroundSettings } from "background.slint";
 import { SpacePage, MapLabel } from "space.slint";
 import { OverviewPage, DriveRow, Suggestion, GrowthRow } from "overview.slint";
 import { SettingsPage, AppSettings } from "settings.slint";
-import { NavRail, LaterPage, Toast, ContextMenu, Onboarding, Shortcuts, Pages } from "shell.slint";
+import { NavRail, Toast, ContextMenu, Onboarding, Shortcuts, Pages } from "shell.slint";
+import { MenuItem } from "kit.slint";
+import { GrowthPage, GrowthData, GrowthLine, ChartDot } from "growth.slint";
+import { MigratePage, MigrateData, FolderPick, ChatPick, DrivePick, MovePlan, MoveState } from "migrate.slint";
+import { SoftwarePage, SoftwareData, AppLine, LeftoverLine } from "software.slint";
+import { DisksPage, DisksData, DiskCard, DiskFolder, DiskFile } from "disks.slint";
 
 export { Theme, Segment, CategoryChip, Card, LegendItem, PathRow, IgnoredItem, HistoryRow, MapLabel, BackgroundSettings, AppSettings, DriveRow, Suggestion, GrowthRow, Pages }
+export { MenuItem, GrowthData, GrowthLine, ChartDot, MigrateData, FolderPick, ChatPick, DrivePick, MovePlan, MoveState }
+export { SoftwareData, AppLine, LeftoverLine, DisksData, DiskCard, DiskFolder, DiskFile }
 
 component CaptionButton inherits Rectangle {
     in property <image> icon;
@@ -225,6 +232,11 @@ export component AppWindow inherits Window {
     callback map-up();
     callback map-crumb(int);
     callback map-rule(int);
+    // Expands a cleaning rule's item on the clean page (growth page).
+    callback reveal-rule(string);
+    // A snapshot was saved outside a scan (growth page): the overview reads
+    // the growth again.
+    callback snapshots-changed();
     callback map-resized(length, length, bool);
     callback map-hovered(length, length);
     callback map-left();
@@ -583,39 +595,21 @@ export component AppWindow inherits Window {
                         cursor-moved(i) => { root.cursor = i; }
                         search-done => { keys.focus(); }
                     }
-                    if root.page == 2: LaterPage {
+                    if root.page == 2: GrowthPage {
                         width: parent.width;
                         height: parent.height;
-                        title: @tr("Growth");
-                        icon: Icons.growth;
-                        text: @tr("The ten folders that grew the most since the last scan, with a way to deal with each. Until then, the overview shows the top three.");
-                        action: @tr("Back to overview");
-                        act => { root.go(0); }
                     }
-                    if root.page == 3: LaterPage {
+                    if root.page == 3: MigratePage {
                         width: parent.width;
                         height: parent.height;
-                        title: @tr("Migrate");
-                        icon: Icons.migrate;
-                        text: @tr("A step-by-step move of Downloads, Documents, Pictures and other folders to another drive. Until then, chat folders can be moved from the clean page.");
-                        action: @tr("Go to the clean page");
-                        act => { root.go(1); }
                     }
-                    if root.page == 4: LaterPage {
+                    if root.page == 4: SoftwarePage {
                         width: parent.width;
                         height: parent.height;
-                        title: @tr("Software");
-                        icon: Icons.apps;
-                        text: @tr("Installed programs by the space they take, and what uninstalled programs left behind.");
                     }
-                    if root.page == 5: LaterPage {
+                    if root.page == 5: DisksPage {
                         width: parent.width;
                         height: parent.height;
-                        title: @tr("Disks");
-                        icon: Icons.hard-drive;
-                        text: @tr("The other local drives with their largest folders and files. The space map of C: is already here.");
-                        action: @tr("Open the space map");
-                        act => { root.page = 9; }
                     }
                     if root.page == 6: HistoryPage {
                         width: parent.width;

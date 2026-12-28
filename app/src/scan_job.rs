@@ -337,7 +337,7 @@ fn volume_trees(
 
 /// Reads the MFT in this process when diskmate runs as administrator,
 /// through the helper when one is running, and not at all otherwise.
-fn read_mft(
+pub(crate) fn read_mft(
     options: &ScanOptions,
     cancel: &CancelToken,
     on_progress: impl FnMut(&diskmate_scan::Progress),

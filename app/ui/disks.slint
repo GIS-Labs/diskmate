@@ -1,0 +1,468 @@
+// Disks (docs/design/v0.3 `disks`): every local drive with its space, and
+// for the picked one its biggest folders and files, a scan and the space
+// map. The cleaning rules stay about C:. Filled in by disks_page.rs
+// through the DisksData global.
+
+import { Theme, Icons } from "theme.slint";
+import { Ring, Segment, Button, Surface, EmptyState, PageHeading, Spinner, Figure, IconButton } from "widgets.slint";
+import { HeadText, ProgressLine, Rule } from "kit.slint";
+
+// A drive card at the top.
+export struct DiskCard {
+    name: string,
+    detail: string,
+    // Used part, 0 to 1.
+    used: float,
+    free: string,
+    scanned: string,
+    removable: bool,
+    low: bool,
+}
+
+// One of the biggest folders.
+export struct DiskFolder {
+    path: string,
+    size: string,
+    // Bar length, 0 to 1 (square-root scale).
+    bar: float,
+}
+
+// One big file.
+export struct DiskFile {
+    path: string,
+    ago: string,
+    size: string,
+}
+
+export global DisksData {
+    in property <[DiskCard]> cards;
+    in property <int> selected;
+    // The picked drive, its letter without the colon.
+    in property <string> letter;
+    in property <[Segment]> segments;
+    in property <bool> low;
+    in property <string> free-number;
+    in property <string> free-unit;
+    in property <string> used;
+    in property <string> scan-info;
+    // 0 never scanned, 1 scanned (folders known), 2 scanning.
+    in property <int> state;
+    in property <float> fraction: -1;
+    in property <string> progress;
+    in property <string> current;
+    in property <string> error;
+    in property <[DiskFolder]> folders;
+    in property <[DiskFile]> files;
+    in property <string> files-note;
+    in property <bool> map-ready;
+    in property <bool> only-system;
+    callback pick(int);
+    callback scan();
+    callback cancel();
+    callback open-map();
+    callback open-path(string);
+    callback copy-path(string);
+}
+
+component DriveTile inherits Rectangle {
+    in property <DiskCard> item;
+    in property <bool> selected;
+    callback clicked();
+    height: 82px;
+    border-radius: 10px;
+    background: root.selected ? Theme.selected : touch.has-hover ? Theme.card-hover : Theme.card;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent : Theme.stroke;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    VerticalLayout {
+        padding: 14px;
+        spacing: 9px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: root.item.removable ? Icons.usb : Icons.hard-drive;
+                    colorize: Theme.text-2;
+                    width: 16px;
+                    height: 16px;
+                }
+            }
+            Text {
+                text: root.item.name;
+                font-size: Theme.body;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.item.detail;
+                font-size: Theme.caption-small;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.track;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(root.item.used, 0, 1);
+                border-radius: 3px;
+                background: root.item.low ? Theme.caution : root.selected ? Theme.accent : Theme.text-3;
+            }
+        }
+        HorizontalLayout {
+            Text {
+                text: root.item.free;
+                font-size: Theme.caption;
+                color: Theme.text-2;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.scanned;
+                font-size: Theme.caption;
+                color: Theme.text-3;
+            }
+        }
+    }
+}
+
+component Line inherits Rectangle {
+    in property <bool> last;
+    if !root.last: Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.stroke;
+    }
+}
+
+export component DisksPage inherits Rectangle {
+    property <bool> scanning: DisksData.state == 2;
+    property <length> tile-gap: 12px;
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: Theme.page-padding;
+        padding-top: 12px;
+        padding-bottom: Theme.page-padding;
+        spacing: 16px;
+        HorizontalLayout {
+            height: 36px;
+            PageHeading {
+                title: @tr("Disks");
+                note: @tr("The local drives of this computer");
+            }
+        }
+        Rectangle {
+            height: 82px;
+            for card[i] in DisksData.cards: DriveTile {
+                x: i * (parent.width + root.tile-gap) / max(DisksData.cards.length, 1);
+                width: (parent.width - (DisksData.cards.length - 1) * root.tile-gap) / max(DisksData.cards.length, 1);
+                item: card;
+                selected: i == DisksData.selected;
+                clicked => { DisksData.pick(i); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 1;
+            Surface {
+                width: 300px;
+                border-radius: 12px;
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Ring {
+                            size: 180px;
+                            thickness: 12px;
+                            segments: DisksData.segments;
+                            gaps: false;
+                            caution: DisksData.low;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: @tr("Free on {}:", DisksData.letter);
+                                    font-size: Theme.caption;
+                                    color: Theme.text-2;
+                                    horizontal-alignment: center;
+                                }
+                                Figure {
+                                    number: DisksData.free-number;
+                                    unit: DisksData.free-unit;
+                                    size: 36px;
+                                    color: DisksData.low ? Theme.caution : Theme.text;
+                                }
+                                Text {
+                                    text: DisksData.used;
+                                    font-size: Theme.caption;
+                                    color: Theme.text-3;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: DisksData.scan-info;
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    Button {
+                        text: DisksData.map-ready ? @tr("Open the space map") : @tr("Space map after a scan");
+                        icon: Icons.treemap;
+                        enabled: DisksData.map-ready && !root.scanning;
+                        clicked => { DisksData.open-map(); }
+                    }
+                    if !root.scanning: HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 32px;
+                            width: rescan-row.preferred-width + 16px;
+                            border-radius: 6px;
+                            background: rescan-touch.has-hover ? Theme.hover : transparent;
+                            rescan-row := HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        source: Icons.rescan;
+                                        colorize: Theme.text-2;
+                                        width: 14px;
+                                        height: 14px;
+                                    }
+                                }
+                                Text {
+                                    text: DisksData.state == 0 ? @tr("Scan drive {}:", DisksData.letter) : @tr("Scan drive {}: again", DisksData.letter);
+                                    font-size: Theme.body;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            rescan-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { DisksData.scan(); }
+                            }
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    Text {
+                        text: @tr("The cleaning rules are about C: only; on other drives, see what takes the space and decide yourself.");
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 10px;
+                if root.scanning || DisksData.error != "": Surface {
+                    HorizontalLayout {
+                        padding: 14px;
+                        spacing: 14px;
+                        VerticalLayout {
+                            alignment: center;
+                            if root.scanning: Spinner { size: 18px; }
+                            if !root.scanning: Image {
+                                source: Icons.error;
+                                colorize: Theme.critical;
+                                width: 18px;
+                                height: 18px;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+                            Text {
+                                text: root.scanning ? DisksData.progress : DisksData.error;
+                                font-size: Theme.body;
+                                font-weight: 600;
+                                color: Theme.text;
+                                wrap: word-wrap;
+                            }
+                            if root.scanning && DisksData.fraction >= 0: ProgressLine { value: DisksData.fraction; }
+                            if root.scanning: Text {
+                                text: DisksData.current;
+                                font-family: Theme.font-mono;
+                                font-size: Theme.caption;
+                                color: Theme.text-3;
+                                overflow: elide;
+                            }
+                        }
+                        if root.scanning: VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Cancel");
+                                clicked => { DisksData.cancel(); }
+                            }
+                        }
+                    }
+                }
+                if DisksData.state == 0 && !root.scanning: Rectangle {
+                    vertical-stretch: 1;
+                    EmptyState {
+                        width: min(parent.width, 460px);
+                        icon: Icons.hard-drive;
+                        title: DisksData.only-system ? @tr("This computer has only C:") : @tr("Drive {}: has not been scanned", DisksData.letter);
+                        text: DisksData.only-system ? @tr("Moving folders needs another local disk. Network drives and USB sticks cannot be a target.") : @tr("A scan only reads the drive. It lists the biggest folders and files and keeps a summary for growth tracking.");
+                        action: DisksData.only-system ? "" : @tr("Scan drive {}:", DisksData.letter);
+                        act => { DisksData.scan(); }
+                    }
+                }
+                if DisksData.state == 1 || (root.scanning && DisksData.folders.length > 0): Text {
+                    text: @tr("Biggest folders");
+                    font-size: Theme.group;
+                    font-weight: 600;
+                    color: Theme.text;
+                }
+                if DisksData.folders.length > 0 && DisksData.state != 0: Surface {
+                    VerticalLayout {
+                        for folder[i] in DisksData.folders: Line {
+                            height: 39px;
+                            last: i == DisksData.folders.length - 1;
+                            background: folder-touch.has-hover ? Theme.hover : transparent;
+                            folder-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { DisksData.open-path(folder.path); }
+                                pointer-event(event) => {
+                                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                        DisksData.copy-path(folder.path);
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 16px;
+                                Text {
+                                    text: folder.path;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.caption;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    width: 240px;
+                                    Rectangle {
+                                        height: 4px;
+                                        border-radius: 2px;
+                                        background: Theme.track;
+                                        Rectangle {
+                                            x: 0;
+                                            width: parent.width * clamp(folder.bar, 0.03, 1);
+                                            border-radius: 2px;
+                                            background: Theme.accent;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    width: 80px;
+                                    text: folder.size;
+                                    font-size: Theme.body;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+                if DisksData.state == 1: HorizontalLayout {
+                    padding-top: 6px;
+                    spacing: 8px;
+                    Text {
+                        text: @tr("Big files");
+                        font-size: Theme.group;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: @tr("over 1 GB");
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+                if DisksData.state == 1 && DisksData.files.length > 0: Surface {
+                    VerticalLayout {
+                        for file[i] in DisksData.files: Line {
+                            height: 39px;
+                            last: i == DisksData.files.length - 1;
+                            background: file-touch.has-hover ? Theme.hover : transparent;
+                            file-touch := TouchArea {
+                                pointer-event(event) => {
+                                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                        DisksData.copy-path(file.path);
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 10px;
+                                spacing: 16px;
+                                Text {
+                                    text: file.path;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.caption;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: file.ago;
+                                    font-size: Theme.caption;
+                                    color: Theme.text-3;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    width: 80px;
+                                    text: file.size;
+                                    font-size: Theme.body;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconButton {
+                                        icon: Icons.folder;
+                                        clicked => { DisksData.open-path(file.path); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if DisksData.state == 1 && DisksData.files-note != "": Text {
+                    text: DisksData.files-note;
+                    font-size: Theme.caption;
+                    color: Theme.text-3;
+                    wrap: word-wrap;
+                }
+                if DisksData.state != 0 || root.scanning: Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+}

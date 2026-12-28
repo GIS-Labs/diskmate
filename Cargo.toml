@@ -21,11 +21,13 @@ publish = false
 
 [workspace.dependencies]
 diskmate-actions = { path = "crates/actions" }
+diskmate-drives = { path = "crates/drives" }
 diskmate-growth = { path = "crates/growth" }
 diskmate-helper = { path = "crates/helper" }
 diskmate-journal = { path = "crates/journal" }
 diskmate-rules = { path = "crates/rules" }
 diskmate-scan = { path = "crates/scan" }
+diskmate-software = { path = "crates/software" }
 
 anyhow = "1"
 dirs = "6"

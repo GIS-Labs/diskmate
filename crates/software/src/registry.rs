@@ -99,6 +99,7 @@ pub const VALUE_NAMES: &[&str] = &[
     "WindowsInstaller",
     "ParentKeyName",
     "ReleaseType",
+    "InstallDate",
 ];
 
 /// An installed program.
@@ -130,6 +131,9 @@ pub struct InstalledApp {
     pub windows_installer: bool,
     /// The executable of `DisplayIcon`, without the icon index.
     pub icon: Option<PathBuf>,
+    /// `InstallDate` as `(year, month, day)`, when it is a valid
+    /// `YYYYMMDD` date.
+    pub install_date: Option<(u16, u8, u8)>,
 }
 
 impl InstalledApp {
@@ -191,7 +195,22 @@ pub fn parse_entry(entry: &RawEntry, env: &dyn Fn(&str) -> Option<String>) -> Op
         uninstall_command,
         windows_installer,
         icon,
+        install_date: entry.string("InstallDate").and_then(parse_date),
     })
+}
+
+/// `InstallDate` is written as `YYYYMMDD`; some installers add spaces or
+/// write other formats, which are ignored.
+fn parse_date(raw: &str) -> Option<(u16, u8, u8)> {
+    let raw = raw.trim();
+    if raw.len() != 8 || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let year: u16 = raw[..4].parse().ok()?;
+    let month: u8 = raw[4..6].parse().ok()?;
+    let day: u8 = raw[6..].parse().ok()?;
+    ((1980..=2200).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day))
+        .then_some((year, month, day))
 }
 
 /// Parses all entries and drops duplicates: a program registered in more
@@ -363,8 +382,10 @@ mod tests {
                 "UninstallString",
                 s(r#""C:\Program Files\7-Zip\Uninstall.exe""#),
             )
-            .with("DisplayIcon", s(r#""C:\Program Files\7-Zip\7zFM.exe",0"#));
+            .with("DisplayIcon", s(r#""C:\Program Files\7-Zip\7zFM.exe",0"#))
+            .with("InstallDate", s("20250302"));
         let app = app(entry).unwrap();
+        assert_eq!(app.install_date, Some((2025, 3, 2)));
         assert_eq!(app.name, "7-Zip 24.08 (x64)");
         assert_eq!(app.publisher.as_deref(), Some("Igor Pavlov"));
         assert_eq!(app.version.as_deref(), Some("24.08"));
@@ -379,6 +400,16 @@ mod tests {
         );
         assert!(!app.windows_installer);
         assert_eq!(app.product_code(), None);
+    }
+
+    #[test]
+    fn install_dates_must_be_yyyymmdd() {
+        assert_eq!(parse_date("20261231"), Some((2026, 12, 31)));
+        assert_eq!(parse_date(" 20240101 "), Some((2024, 1, 1)));
+        assert_eq!(parse_date("2024-01-01"), None);
+        assert_eq!(parse_date("20241301"), None);
+        assert_eq!(parse_date("19000101"), None);
+        assert_eq!(parse_date(""), None);
     }
 
     #[test]

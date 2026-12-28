@@ -164,6 +164,20 @@ pub fn describe_error(err: &JournalError, lang: Lang) -> String {
                 format_bytes(*available)
             ),
         },
+        ActionError::InUse { path } => match lang {
+            Lang::Zh => format!("{} 被其他程序占用。", path.display()),
+            Lang::En => format!("{} is in use by another program.", path.display()),
+        },
+        ActionError::VerifyFailed { .. } => t(
+            lang,
+            "复制后的文件数或大小和原文件对不上，已删除复制的部分。",
+            "The copy did not match the original files; it was deleted.",
+        ),
+        ActionError::Cancelled => t(
+            lang,
+            "已取消，没有改动任何文件。",
+            "Cancelled; nothing was changed.",
+        ),
         ActionError::Forbidden { .. } | ActionError::UnsafePath { .. } => match lang {
             Lang::Zh => format!("已拒绝：{err}"),
             Lang::En => format!("Refused: {err}"),

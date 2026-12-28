@@ -169,6 +169,7 @@ mod tests {
             uninstall_command: Some("u.exe".into()),
             windows_installer: false,
             icon: None,
+            install_date: None,
         }
     }
 

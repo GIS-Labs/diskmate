@@ -10,8 +10,8 @@
 //! space of the fixed drives. A hidden window is not drawn, and nothing is
 //! scanned.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak as RcWeak};
 
 use diskmate_rules::Lang;
 use slint::winit_030::WinitWindowAccessor;
@@ -39,6 +39,32 @@ struct Inner {
     tray: Option<Tray>,
     timer: Timer,
     alert: Cell<Alert>,
+    /// The page the last notification leads to when clicked.
+    target: Rc<Cell<i32>>,
+}
+
+thread_local! {
+    /// The running background, for [`notify`].
+    static CURRENT: RefCell<RcWeak<Inner>> = const { RefCell::new(RcWeak::new()) };
+}
+
+/// Shows a Windows notification from the tray icon; clicking it opens
+/// page `target` (see `ui::page`). Returns whether it was shown (there is
+/// no tray icon when the tray is turned off).
+pub fn notify(title: &str, text: &str, target: i32) -> bool {
+    CURRENT.with(|c| {
+        let Some(inner) = c.borrow().upgrade() else {
+            return false;
+        };
+        let Some(tray) = &inner.tray else {
+            return false;
+        };
+        if !inner.store.get().tray {
+            return false;
+        }
+        inner.target.set(target);
+        tray.notify(title, text)
+    })
 }
 
 impl Background {
@@ -53,7 +79,12 @@ impl Background {
 pub fn install(window: &AppWindow, store: Rc<Store>, lang: Lang) -> Background {
     autostart::update_path();
 
-    let tray = match Tray::new(labels(lang), "diskmate", on_tray_event(window.as_weak())) {
+    let target = Rc::new(Cell::new(ui::page::OVERVIEW));
+    let tray = match Tray::new(
+        labels(lang),
+        "diskmate",
+        on_tray_event(window.as_weak(), target.clone()),
+    ) {
         Ok(tray) => Some(tray),
         Err(err) => {
             tracing::warn!(error = %format!("{err:#}"), "no tray icon");
@@ -67,7 +98,9 @@ pub fn install(window: &AppWindow, store: Rc<Store>, lang: Lang) -> Background {
         tray,
         timer: Timer::default(),
         alert: Cell::new(Alert::default()),
+        target,
     });
+    CURRENT.with(|c| *c.borrow_mut() = Rc::downgrade(&inner));
 
     install_close(window, &inner);
     install_settings(window, &inner);
@@ -88,7 +121,7 @@ fn labels(lang: Lang) -> Labels {
     }
 }
 
-fn on_tray_event(weak: Weak<AppWindow>) -> impl Fn(TrayEvent) + 'static {
+fn on_tray_event(weak: Weak<AppWindow>, target: Rc<Cell<i32>>) -> impl Fn(TrayEvent) + 'static {
     move |event| {
         tracing::info!(?event, "tray event");
         if event == TrayEvent::Quit {
@@ -99,7 +132,12 @@ fn on_tray_event(weak: Weak<AppWindow>) -> impl Fn(TrayEvent) + 'static {
         show_window(&w);
         match event {
             TrayEvent::Open | TrayEvent::OtherInstance | TrayEvent::Quit => {}
-            TrayEvent::NotificationClicked => show_overview(&w),
+            // Low space leads to the overview; a finished move to the
+            // migration page.
+            TrayEvent::NotificationClicked => match target.get() {
+                ui::page::OVERVIEW => show_overview(&w),
+                page => w.invoke_go(page),
+            },
             TrayEvent::Scan => {
                 if !w.get_scanning() && !w.get_exec_running() {
                     w.invoke_go(ui::page::CLEAN);
@@ -290,6 +328,7 @@ fn check(inner: &Inner) {
         let threshold = inner.store.get().low_space_gb;
         let mut alert = inner.alert.get();
         if alert.update(free, threshold) {
+            inner.target.set(ui::page::OVERVIEW);
             let drive = system.display().to_string();
             let drive = drive.trim_end_matches('\\');
             let (title, text) = notification(inner.lang, drive, free, threshold);

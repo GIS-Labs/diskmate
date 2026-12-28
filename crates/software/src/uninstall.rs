@@ -203,6 +203,7 @@ mod tests {
             uninstall_command: command.map(str::to_string),
             windows_installer: msi_code.is_some(),
             icon: None,
+            install_date: None,
         }
     }
 

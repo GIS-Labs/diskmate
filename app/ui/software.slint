@@ -1,0 +1,574 @@
+// Software (docs/design/v0.3 `software`, `software-leftovers`): installed
+// programs by the space they take, each with its own uninstaller, and the
+// folders uninstalled programs seem to have left behind (listed only,
+// moved to the Recycle Bin after the user ticks them). Filled in by
+// software_page.rs through the SoftwareData global.
+
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Button, Surface, Tag, EmptyState, PageHeading, Spinner, CheckMark, IconButton } from "widgets.slint";
+import { SearchBox, DropButton, PopMenu, MenuItem, Tab, HeadText, Rule, LetterTile } from "kit.slint";
+
+// One installed program.
+export struct AppLine {
+    name: string,
+    version: string,
+    publisher: string,
+    date: string,
+    size: string,
+    // The size is the installer's own estimate.
+    estimated: bool,
+    // Bar length, 0 to 1.
+    bar: float,
+    letter: string,
+    hue: int,
+}
+
+// One folder that looks like a leftover.
+export struct LeftoverLine {
+    name: string,
+    path: string,
+    reason: string,
+    modified: string,
+    size: string,
+    checked: bool,
+}
+
+export global SoftwareData {
+    // 0 installed, 1 leftovers.
+    in-out property <int> tab;
+    in property <bool> loading;
+    in property <string> loading-text;
+    in property <string> installed-note;
+    in property <string> leftover-note;
+    in property <[AppLine]> apps;
+    in property <string> app-count;
+    in-out property <string> search;
+    in property <int> sort;
+    in property <string> sort-label;
+    in property <[LeftoverLine]> leftovers;
+    in property <string> leftover-count;
+    in property <string> picked;
+    in property <int> picked-count;
+    in property <bool> busy;
+    in property <string> message;
+    callback search-edited(string);
+    callback set-sort(int);
+    callback uninstall(int);
+    // Row, then 0 open the install folder, 1 copy the uninstall command,
+    // 2 open Settings > Apps.
+    callback app-menu(int, int);
+    callback toggle-leftover(int);
+    callback open-leftover(int);
+    callback open-picked();
+    callback recycle();
+}
+
+component AppRow inherits Rectangle {
+    in property <AppLine> item;
+    callback uninstall();
+    callback menu(length, length);
+    height: 59px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    // The row's contents sit inside the touch area, so it stays hovered
+    // while the pointer is on the buttons.
+    touch := TouchArea {
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 14px;
+            VerticalLayout {
+                alignment: center;
+                LetterTile {
+                    letter: root.item.letter;
+                    hue: root.item.hue;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.item.name;
+                    font-size: Theme.body;
+                    font-weight: 600;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.item.version != "" ? @tr("Version {}", root.item.version) : "";
+                    font-size: Theme.caption;
+                    color: Theme.text-3;
+                    overflow: elide;
+                }
+            }
+            Text {
+                width: 170px;
+                text: root.item.publisher;
+                font-size: Theme.caption;
+                color: Theme.text-2;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                width: 96px;
+                text: root.item.date;
+                font-size: Theme.caption;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                width: 140px;
+                Rectangle {
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.track;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(root.item.bar, 0.03, 1);
+                        border-radius: 2px;
+                        background: Theme.accent;
+                    }
+                }
+            }
+            VerticalLayout {
+                width: 90px;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.item.size;
+                    font-size: Theme.body;
+                    font-weight: 600;
+                    color: Theme.text;
+                    horizontal-alignment: right;
+                }
+                if root.item.estimated: Text {
+                    text: @tr("estimate");
+                    font-size: Theme.caption-small;
+                    color: Theme.text-3;
+                    horizontal-alignment: right;
+                }
+            }
+            HorizontalLayout {
+                width: 104px;
+                alignment: end;
+                spacing: 4px;
+                if touch.has-hover: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 28px;
+                        width: label.preferred-width + 24px;
+                        border-radius: 6px;
+                        background: un-touch.has-hover ? Theme.card-hover : Theme.card;
+                        border-width: 1px;
+                        border-color: Theme.stroke-strong;
+                        label := Text {
+                            text: @tr("Uninstall");
+                            font-size: Theme.caption;
+                            font-weight: 600;
+                            color: Theme.text;
+                        }
+                        un-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.uninstall(); }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 6px;
+                        background: more-touch.has-hover ? Theme.hover : transparent;
+                        Text {
+                            text: "···";
+                            font-size: Theme.body;
+                            color: Theme.text-2;
+                        }
+                        more-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.stroke;
+    }
+}
+
+component LeftoverRow inherits Rectangle {
+    in property <LeftoverLine> item;
+    callback toggled();
+    callback open();
+    height: 59px;
+    background: root.item.checked ? Theme.hover : touch.has-hover ? Theme.pressed : transparent;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            CheckMark {
+                checked: root.item.checked;
+                clicked => { root.toggled(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.item.name;
+                    font-size: Theme.body;
+                    font-weight: 600;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                if root.item.checked: Tag {
+                    text: @tr("Confirmed");
+                    fg: Theme.caution;
+                    fill: Theme.caution-bg;
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Text {
+                text: root.item.path;
+                font-family: Theme.font-mono;
+                font-size: Theme.caption-small;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+        }
+        Text {
+            width: 240px;
+            text: root.item.reason;
+            font-size: Theme.caption;
+            color: Theme.text-2;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            width: 80px;
+            text: root.item.modified;
+            font-size: Theme.caption;
+            color: Theme.text-3;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 76px;
+            text: root.item.size;
+            font-size: Theme.body;
+            font-weight: 600;
+            color: Theme.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.folder;
+                clicked => { root.open(); }
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.stroke;
+    }
+}
+
+export component SoftwarePage inherits Rectangle {
+    // 0 none, 1 sort, 2 a program's "…".
+    property <int> menu;
+    property <length> menu-x;
+    property <length> menu-y;
+    property <int> menu-row;
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: Theme.page-padding;
+        padding-top: 12px;
+        padding-bottom: SoftwareData.tab == 0 ? 12px : Theme.page-padding;
+        spacing: 8px;
+        HorizontalLayout {
+            height: 36px;
+            spacing: 10px;
+            PageHeading {
+                title: @tr("Software");
+                note: SoftwareData.tab == 0 ? SoftwareData.installed-note : SoftwareData.leftover-note;
+            }
+            if SoftwareData.tab == 0: VerticalLayout {
+                alignment: center;
+                SearchBox {
+                    width: 220px;
+                    placeholder: @tr("Search programs or publishers");
+                    text <=> SoftwareData.search;
+                    edited(text) => { SoftwareData.search-edited(text); }
+                }
+            }
+            if SoftwareData.tab == 0: VerticalLayout {
+                alignment: center;
+                DropButton {
+                    icon: Icons.sort;
+                    label: @tr("Sort");
+                    value: SoftwareData.sort-label;
+                    clicked => {
+                        root.menu-x = self.absolute-position.x - root.absolute-position.x;
+                        root.menu-y = self.absolute-position.y - root.absolute-position.y + self.height + 4px;
+                        root.menu = root.menu == 1 ? 0 : 1;
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            HorizontalLayout {
+                alignment: start;
+                Tab {
+                    text: @tr("Installed");
+                    count: SoftwareData.app-count;
+                    current: SoftwareData.tab == 0;
+                    clicked => { SoftwareData.tab = 0; }
+                }
+                Tab {
+                    text: @tr("Leftovers");
+                    count: SoftwareData.leftover-count;
+                    current: SoftwareData.tab == 1;
+                    clicked => { SoftwareData.tab = 1; }
+                }
+            }
+            Rule { }
+        }
+        Rectangle { height: 6px; }
+        if SoftwareData.loading: Rectangle {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Spinner { size: 16px; }
+                }
+                Text {
+                    text: SoftwareData.loading-text;
+                    font-size: Theme.caption;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if !SoftwareData.loading && SoftwareData.tab == 0: Surface {
+            vertical-stretch: 1;
+            clip: true;
+            VerticalLayout {
+                HorizontalLayout {
+                    height: 36px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 14px;
+                    Rectangle { width: 32px; }
+                    HeadText { horizontal-stretch: 1; text: @tr("Name"); }
+                    HeadText { width: 170px; text: @tr("Publisher"); }
+                    HeadText { width: 96px; text: @tr("Installed on"); }
+                    HeadText { width: 140px; text: @tr("Space used"); }
+                    Rectangle { width: 90px; }
+                    Rectangle { width: 104px; }
+                }
+                Rule { }
+                if SoftwareData.apps.length == 0: Text {
+                    vertical-stretch: 1;
+                    text: SoftwareData.search != "" ? @tr("No program matches \"{}\"", SoftwareData.search) : @tr("No installed programs found");
+                    font-size: Theme.caption;
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if SoftwareData.apps.length > 0: ListView {
+                    vertical-stretch: 1;
+                    for item[i] in SoftwareData.apps: AppRow {
+                        item: item;
+                        uninstall => { SoftwareData.uninstall(i); }
+                        menu(x, y) => {
+                            root.menu-row = i;
+                            root.menu-x = x - root.absolute-position.x - 200px;
+                            root.menu-y = y - root.absolute-position.y;
+                            root.menu = 2;
+                        }
+                    }
+                }
+            }
+        }
+        if !SoftwareData.loading && SoftwareData.tab == 0: HorizontalLayout {
+            spacing: 8px;
+            padding-left: 4px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: Icons.info;
+                    colorize: Theme.text-3;
+                    width: 14px;
+                    height: 14px;
+                }
+            }
+            Text {
+                text: SoftwareData.message != "" ? SoftwareData.message : @tr("\"Uninstall\" opens the program's own uninstaller; diskmate never uninstalls silently. \"Estimate\": the program did not register its folder, so the size is the one it reported itself.");
+                font-size: Theme.caption;
+                color: SoftwareData.message != "" ? Theme.caution : Theme.text-2;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+        if !SoftwareData.loading && SoftwareData.tab == 1 && SoftwareData.leftovers.length == 0: Rectangle {
+            vertical-stretch: 1;
+            EmptyState {
+                width: min(parent.width, 520px);
+                icon: Icons.check;
+                tone: 1;
+                title: @tr("No leftovers found");
+                text: @tr("Only folders in AppData and ProgramData whose names match a program or publisher are checked.");
+            }
+        }
+        if !SoftwareData.loading && SoftwareData.tab == 1 && SoftwareData.leftovers.length > 0: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 16px;
+            Rectangle {
+                border-radius: 10px;
+                background: Theme.caution-bg;
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 14px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: start;
+                        padding-top: 1px;
+                        Image {
+                            source: Icons.warning;
+                            colorize: Theme.caution;
+                            width: 18px;
+                            height: 18px;
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: @tr("Only a guess: check each one");
+                            font-size: Theme.body;
+                            font-weight: 600;
+                            color: Theme.text;
+                        }
+                        Text {
+                            text: @tr("The programs these folders are named after are no longer in the installed list. None is ticked; ticked ones go to the Recycle Bin, so you can get them back. Shared folders such as Microsoft, Packages and Temp are never listed.");
+                            font-size: Theme.caption;
+                            color: Theme.text-2;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+            Surface {
+                vertical-stretch: 1;
+                clip: true;
+                VerticalLayout {
+                    HorizontalLayout {
+                        height: 36px;
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 14px;
+                        Rectangle { width: 18px; }
+                        HeadText { horizontal-stretch: 1; text: @tr("Folder"); }
+                        HeadText { width: 240px; text: @tr("Why it looks left over"); }
+                        HeadText { width: 80px; text: @tr("Modified"); horizontal-alignment: right; }
+                        HeadText { width: 76px; text: @tr("Size"); horizontal-alignment: right; }
+                        Rectangle { width: 28px; }
+                    }
+                    Rule { }
+                    ListView {
+                        vertical-stretch: 1;
+                        for item[i] in SoftwareData.leftovers: LeftoverRow {
+                            item: item;
+                            toggled => { SoftwareData.toggle-leftover(i); }
+                            open => { SoftwareData.open-leftover(i); }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: SoftwareData.message != "" ? SoftwareData.message : SoftwareData.picked;
+                    font-size: Theme.caption;
+                    color: SoftwareData.message != "" ? Theme.caution : Theme.text-2;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if SoftwareData.busy: VerticalLayout {
+                    alignment: center;
+                    Spinner { size: 16px; }
+                }
+                Button {
+                    text: @tr("Open folder");
+                    enabled: SoftwareData.picked-count == 1;
+                    clicked => { SoftwareData.open-picked(); }
+                }
+                Button {
+                    text: @tr("Move to the Recycle Bin");
+                    icon: Icons.delete;
+                    primary: true;
+                    glow: true;
+                    enabled: SoftwareData.picked-count > 0 && !SoftwareData.busy;
+                    clicked => { SoftwareData.recycle(); }
+                }
+            }
+        }
+    }
+
+    if root.menu == 1: PopMenu {
+        width: parent.width;
+        height: parent.height;
+        items: [
+            { text: @tr("Space used"), checked: SoftwareData.sort == 0, enabled: true },
+            { text: @tr("Name"), checked: SoftwareData.sort == 1, enabled: true },
+            { text: @tr("Installed on"), checked: SoftwareData.sort == 2, enabled: true },
+        ];
+        menu-x: root.menu-x;
+        menu-y: root.menu-y;
+        menu-width: 160px;
+        picked(i) => {
+            root.menu = 0;
+            SoftwareData.set-sort(i);
+        }
+        dismissed => { root.menu = 0; }
+    }
+    if root.menu == 2: PopMenu {
+        width: parent.width;
+        height: parent.height;
+        items: [
+            { text: @tr("Open the install folder"), enabled: true },
+            { text: @tr("Copy the uninstall command"), enabled: true },
+            { text: @tr("Open in Settings > Apps"), enabled: true },
+        ];
+        menu-x: root.menu-x;
+        menu-y: root.menu-y;
+        menu-width: 240px;
+        picked(i) => {
+            root.menu = 0;
+            SoftwareData.app-menu(root.menu-row, i);
+        }
+        dismissed => { root.menu = 0; }
+    }
+}

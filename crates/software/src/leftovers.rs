@@ -479,6 +479,7 @@ mod tests {
             uninstall_command: None,
             windows_installer: false,
             icon: None,
+            install_date: None,
         }
     }
 

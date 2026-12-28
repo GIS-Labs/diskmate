@@ -1,0 +1,326 @@
+// Building blocks shared by the growth, migrate, software and disks pages
+// (docs/design/v0.3): search box, drop-down button, pop-up menu, tabs,
+// step bar, table header cells and a thin progress bar.
+
+import { Theme, Icons } from "theme.slint";
+
+// Search box, 32 high.
+export component SearchBox inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text;
+    callback edited(string);
+    height: 32px;
+    border-radius: 6px;
+    background: Theme.window-bg;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.stroke-strong;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: Icons.search;
+                colorize: Theme.text-3;
+                width: 14px;
+                height: 14px;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            input := TextInput {
+                width: parent.width;
+                height: parent.height;
+                text <=> root.text;
+                font-size: Theme.caption;
+                color: Theme.text;
+                vertical-alignment: center;
+                single-line: true;
+                edited => { root.edited(self.text); }
+            }
+            if input.text == "": Text {
+                x: 0;
+                text: root.placeholder;
+                font-size: Theme.caption;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// A button that opens a menu: "Sort  Size ⌄".
+export component DropButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> value;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 32px;
+    width: row.preferred-width;
+    border-radius: 6px;
+    background: drop-touch.has-hover && root.enabled ? Theme.card-hover : Theme.card;
+    border-width: 1px;
+    border-color: Theme.stroke-strong;
+    opacity: root.enabled ? 1 : 0.5;
+    row := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                colorize: Theme.text-2;
+                width: 14px;
+                height: 14px;
+            }
+        }
+        if root.label != "": Text {
+            text: root.label;
+            font-size: Theme.caption;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.value;
+            font-size: Theme.caption;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: Icons.chevron-down;
+                colorize: Theme.text-3;
+                width: 12px;
+                height: 12px;
+            }
+        }
+    }
+    drop-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One line of a pop-up menu.
+export struct MenuItem {
+    text: string,
+    checked: bool,
+    // A separator line goes above it.
+    separated: bool,
+    enabled: bool,
+}
+
+// A pop-up menu over the whole page: clicking outside closes it.
+export component PopMenu inherits Rectangle {
+    in property <[MenuItem]> items;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    in property <length> menu-width: 220px;
+    callback picked(int);
+    callback dismissed();
+    TouchArea {
+        clicked => { root.dismissed(); }
+    }
+    Rectangle {
+        x: max(8px, min(root.menu-x, root.width - self.width - 8px));
+        y: max(8px, min(root.menu-y, root.height - self.height - 8px));
+        width: root.menu-width;
+        height: lines.preferred-height;
+        background: Theme.flyout;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow;
+        TouchArea { }
+        lines := VerticalLayout {
+            padding: 4px;
+            for item[i] in root.items: VerticalLayout {
+                if item.separated: Rectangle {
+                    height: 9px;
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.stroke;
+                    }
+                }
+                Rectangle {
+                    height: 34px;
+                    border-radius: 4px;
+                    background: line-touch.has-hover && item.enabled ? Theme.hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            width: 14px;
+                            if item.checked: Image {
+                                source: Icons.check;
+                                colorize: Theme.accent;
+                                width: 14px;
+                                height: 14px;
+                            }
+                        }
+                        Text {
+                            text: item.text;
+                            font-size: Theme.body;
+                            color: item.enabled ? Theme.text : Theme.text-3;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    line-touch := TouchArea {
+                        enabled: item.enabled;
+                        mouse-cursor: pointer;
+                        clicked => { root.picked(i); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Tabs with a count: "Installed 86   Leftovers 5".
+export component Tab inherits Rectangle {
+    in property <string> text;
+    in property <string> count;
+    in property <bool> current;
+    callback clicked();
+    height: 40px;
+    width: row.preferred-width;
+    row := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 6px;
+        Text {
+            text: root.text;
+            font-size: Theme.body;
+            font-weight: root.current ? 600 : 400;
+            color: root.current ? Theme.text : Theme.text-2;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.count;
+            font-size: Theme.body;
+            color: Theme.text-3;
+            vertical-alignment: center;
+        }
+    }
+    if root.current: Rectangle {
+        y: parent.height - 3px;
+        x: 14px;
+        width: parent.width - 28px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The step bar of the migration wizard: 1 Folders — 2 Drive — ...
+export component StepBar inherits HorizontalLayout {
+    in property <[string]> steps;
+    // 1-based current step; steps before it show a tick.
+    in property <int> current;
+    spacing: 8px;
+    alignment: start;
+    for name[i] in root.steps: HorizontalLayout {
+        spacing: 8px;
+        if i > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 28px;
+                height: 1px;
+                background: Theme.stroke-strong;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: i + 1 == root.current ? Theme.accent : i + 1 < root.current ? Theme.selected : transparent;
+                border-width: i + 1 > root.current ? 1px : 0;
+                border-color: Theme.stroke-strong;
+                if i + 1 < root.current: Image {
+                    source: Icons.check;
+                    colorize: Theme.accent;
+                    width: 12px;
+                    height: 12px;
+                }
+                if i + 1 >= root.current: Text {
+                    text: i + 1;
+                    font-size: Theme.caption;
+                    font-weight: 600;
+                    color: i + 1 == root.current ? Theme.on-accent : Theme.text-2;
+                }
+            }
+        }
+        Text {
+            text: name;
+            font-size: Theme.body;
+            font-weight: i + 1 == root.current ? 600 : 400;
+            color: i + 1 == root.current ? Theme.text : Theme.text-2;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Column title of a table.
+export component HeadText inherits Text {
+    font-size: Theme.caption;
+    color: Theme.text-2;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// Thin progress bar, 6 high, in the accent colour.
+export component ProgressLine inherits Rectangle {
+    in property <float> value;
+    height: 6px;
+    border-radius: 3px;
+    background: Theme.track;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.value, 0, 1);
+        border-radius: 3px;
+        background: Theme.accent;
+        drop-shadow-blur: Theme.dark ? 10px : 0;
+        drop-shadow-color: Theme.accent.with-alpha(0.6);
+        animate width { duration: 150ms; easing: ease-out; }
+    }
+}
+
+// Horizontal rule inside a card.
+export component Rule inherits Rectangle {
+    height: 1px;
+    background: Theme.stroke;
+}
+
+// Coloured letter tile standing in for a program's icon.
+export component LetterTile inherits Rectangle {
+    in property <string> letter;
+    in property <int> hue;
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    background: Theme.category(mod(root.hue, 5)).with-alpha(Theme.dark ? 0.85 : 0.9);
+    Text {
+        text: root.letter;
+        font-size: Theme.caption;
+        font-weight: 700;
+        color: #FFFFFF;
+    }
+}
