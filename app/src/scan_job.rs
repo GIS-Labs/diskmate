@@ -12,11 +12,17 @@
 //! that tree. Paths it cannot answer (files, paths behind links, drives that
 //! are not NTFS), and every path when the MFT cannot be read, are measured
 //! by walking them. A scan never shows a UAC prompt by itself.
+//!
+//! Every drive read whole from its MFT also leaves a growth-tracking
+//! snapshot ([`diskmate_growth`]). Drives measured path by path have no
+//! tree to summarise, so those scans leave none.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Instant, SystemTime};
 
+use diskmate_growth::{Limits, Snapshot, SnapshotStore};
 use diskmate_rules::{Action, Estimate, Resolved, Risk, SystemEnvironment, Usage};
 use diskmate_scan::{mft, scan, CancelToken, DirTree, ScanError, ScanOptions, ScanOutput};
 
@@ -58,12 +64,25 @@ pub struct Outcome {
     pub findings: Vec<Finding>,
     /// Problems with rule files.
     pub rule_errors: Vec<String>,
+    /// The whole system drive, when it was read from its MFT; the space
+    /// map shows it without reading the drive again.
+    pub drive: Option<Drive>,
+}
+
+/// A whole drive read for the space map.
+#[derive(Debug, Clone)]
+pub struct Drive {
+    pub tree: DirTree,
+    /// Read from the master file table rather than by walking folders.
+    pub from_mft: bool,
+    pub elapsed: std::time::Duration,
 }
 
 /// Runs a scan. Blocks; call it on a worker thread. Returns `None` when
-/// cancelled.
+/// cancelled. With `snapshots`, drives read whole are saved there.
 pub fn run(
     exclude_dirs: &[PathBuf],
+    snapshots: Option<&SnapshotStore>,
     cancel: &CancelToken,
     mut on_update: impl FnMut(Update),
 ) -> Option<Outcome> {
@@ -106,7 +125,11 @@ pub fn run(
     // in turn. The sort is stable: within a category the rule order stays.
     paths.sort_by_key(|t| t.category.index());
 
-    let sizes = measure(&paths, exclude_dirs, cancel, &mut on_update)?;
+    let mut trees = volume_trees(&paths, exclude_dirs, cancel, &mut on_update)?;
+    let sizes = measure_in(&trees, &paths, exclude_dirs, cancel, &mut on_update)?;
+    if let Some(store) = snapshots {
+        save_snapshots(store, &trees, SystemTime::now());
+    }
     let lookup = |path: &Path| sizes.get(&key(path)).copied();
     let mut findings = findings::build(&resolved.evaluate(&lookup));
     if findings.iter().any(|f| f.reclaim == Reclaim::Pending) {
@@ -137,10 +160,12 @@ pub fn run(
         findings = findings.len(),
         "scan finished"
     );
+    let drive = system_drive().and_then(|letter| trees.remove(&letter));
     Some(Outcome {
         findings,
         resolved: Arc::new(resolved),
         rule_errors,
+        drive,
     })
 }
 
@@ -153,14 +178,26 @@ struct Target {
     category: Category,
 }
 
+#[cfg(test)]
 fn measure(
     paths: &[Target],
     exclude_dirs: &[PathBuf],
     cancel: &CancelToken,
     on_update: &mut impl FnMut(Update),
 ) -> Option<HashMap<String, Usage>> {
-    let excluded: Vec<String> = exclude_dirs.iter().map(|d| key(d)).collect();
     let trees = volume_trees(paths, exclude_dirs, cancel, on_update)?;
+    measure_in(&trees, paths, exclude_dirs, cancel, on_update)
+}
+
+/// Sizes of `paths`, looked up in `trees` where they have them.
+fn measure_in(
+    trees: &HashMap<char, Drive>,
+    paths: &[Target],
+    exclude_dirs: &[PathBuf],
+    cancel: &CancelToken,
+    on_update: &mut impl FnMut(Update),
+) -> Option<HashMap<String, Usage>> {
+    let excluded: Vec<String> = exclude_dirs.iter().map(|d| key(d)).collect();
     let mut sizes = HashMap::new();
     let mut found = 0u64;
     let mut by_category = [0u64; Category::COUNT];
@@ -183,7 +220,7 @@ fn measure(
         if excluded.iter().any(|e| inside(&k, e)) {
             continue;
         }
-        let measured = match look_up(&trees, path) {
+        let measured = match look_up(trees, path) {
             Some(usage) => Ok(usage),
             None => measure_one(path, exclude_dirs, cancel, |current| {
                 on_update(Update::Measuring {
@@ -220,6 +257,28 @@ fn measure(
     Some(sizes)
 }
 
+/// Leaves a growth-tracking snapshot of every drive in `trees`. A snapshot
+/// that cannot be saved is logged; the scan goes on.
+fn save_snapshots(store: &SnapshotStore, trees: &HashMap<char, Drive>, now: SystemTime) {
+    if trees.is_empty() {
+        tracing::info!("no drive was read whole, so no growth snapshot");
+    }
+    for (&drive, read) in trees {
+        let started = Instant::now();
+        let snapshot = Snapshot::from_tree(&read.tree, drive, now, Limits::default());
+        match store.save(&snapshot) {
+            Ok(path) => tracing::info!(
+                path = %path.display(),
+                folders = snapshot.folders().len(),
+                bytes = std::fs::metadata(&path).map_or(0, |m| m.len()),
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "saved growth snapshot"
+            ),
+            Err(err) => tracing::warn!(%err, "cannot save growth snapshot"),
+        }
+    }
+}
+
 /// Trees of the drives that hold `paths`, read from their MFT where
 /// possible. Returns `None` when cancelled.
 fn volume_trees(
@@ -227,7 +286,7 @@ fn volume_trees(
     exclude_dirs: &[PathBuf],
     cancel: &CancelToken,
     on_update: &mut impl FnMut(Update),
-) -> Option<HashMap<char, DirTree>> {
+) -> Option<HashMap<char, Drive>> {
     let mut drives: Vec<char> = paths.iter().filter_map(|t| drive_of(&t.path)).collect();
     let first_category = paths.first().map_or(Category::ALL[0], |t| t.category);
     drives.sort_unstable();
@@ -256,7 +315,14 @@ fn volume_trees(
                     files = output.tree.node(output.tree.root()).total.files,
                     "read the drive from its MFT"
                 );
-                trees.insert(letter, output.tree);
+                trees.insert(
+                    letter,
+                    Drive {
+                        tree: output.tree,
+                        from_mft: true,
+                        elapsed: output.elapsed,
+                    },
+                );
             }
             Err(why) => {
                 if cancel.is_cancelled() {
@@ -285,6 +351,50 @@ fn read_mft(
     }
 }
 
+/// Reads all of the drive at `root` for the space map: from its MFT when
+/// diskmate or a running helper has administrator rights, by walking its
+/// folders otherwise. Never shows a UAC prompt.
+pub fn read_drive(
+    root: &Path,
+    exclude_dirs: &[PathBuf],
+    cancel: &CancelToken,
+    mut on_progress: impl FnMut(&diskmate_scan::Progress),
+) -> Result<Drive, ScanError> {
+    let mut options = ScanOptions::new(root);
+    options.exclude_dirs = exclude_dirs.to_vec();
+    options.progress_interval = std::time::Duration::from_millis(50);
+    match read_mft(&options, cancel, &mut on_progress) {
+        Ok(output) => {
+            return Ok(Drive {
+                tree: output.tree,
+                from_mft: true,
+                elapsed: output.elapsed,
+            })
+        }
+        Err(why) => {
+            if cancel.is_cancelled() {
+                return Err(ScanError::Cancelled);
+            }
+            tracing::info!(drive = %root.display(), %why, "reading the drive by walking its folders");
+        }
+    }
+    let output = scan(&options, cancel, on_progress)?;
+    Ok(Drive {
+        tree: output.tree,
+        from_mft: false,
+        elapsed: output.elapsed,
+    })
+}
+
+/// Letter of the drive Windows is installed on.
+fn system_drive() -> Option<char> {
+    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+    drive_of(Path::new(&format!(
+        "{}\\",
+        drive.trim_end_matches(['\\', '/'])
+    )))
+}
+
 /// The drive letter of an absolute path such as `C:\Users`.
 fn drive_of(path: &Path) -> Option<char> {
     let text = path.to_str()?;
@@ -296,8 +406,8 @@ fn drive_of(path: &Path) -> Option<char> {
 
 /// The size of `path` from the MFT tree of its drive, if that tree has it
 /// as a directory.
-fn look_up(trees: &HashMap<char, DirTree>, path: &Path) -> Option<Usage> {
-    let tree = trees.get(&drive_of(path)?)?;
+fn look_up(trees: &HashMap<char, Drive>, path: &Path) -> Option<Usage> {
+    let tree = &trees.get(&drive_of(path)?)?.tree;
     let total = tree.node(tree.find(path)?).total;
     Some(Usage {
         logical: total.logical,
@@ -358,7 +468,7 @@ fn measure_one(
 
 /// Case-insensitive comparison key with `\` separators and no trailing
 /// separator.
-fn key(path: &Path) -> String {
+pub(crate) fn key(path: &Path) -> String {
     path.to_string_lossy()
         .replace('/', "\\")
         .trim_end_matches('\\')
@@ -469,7 +579,12 @@ mod tests {
         ];
         let tree =
             DirTree::from_nodes(Path::new(r"C:\"), diskmate_scan::Usage::default(), nodes).unwrap();
-        let trees = HashMap::from([('C', tree)]);
+        let drive = Drive {
+            tree,
+            from_mft: true,
+            elapsed: std::time::Duration::ZERO,
+        };
+        let trees = HashMap::from([('C', drive)]);
         let me = Path::new(r"C:\").join("Users").join("me");
         assert_eq!(
             look_up(&trees, &me),
@@ -480,6 +595,34 @@ mod tests {
         );
         assert_eq!(look_up(&trees, &me.join("file.txt")), None);
         assert_eq!(look_up(&trees, Path::new(r"D:\Users")), None);
+    }
+
+    #[test]
+    fn saves_a_snapshot_per_drive_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SnapshotStore::new(dir.path(), 10);
+        let big = diskmate_scan::Usage {
+            files: 1,
+            logical: 5 << 20,
+            allocated: 5 << 20,
+        };
+        let tree = DirTree::from_nodes(
+            Path::new(r"C:\"),
+            diskmate_scan::Usage::default(),
+            vec![(0, "Users".into(), big)],
+        )
+        .unwrap();
+        let drive = Drive {
+            tree,
+            from_mft: true,
+            elapsed: std::time::Duration::ZERO,
+        };
+        save_snapshots(&store, &HashMap::from([('C', drive)]), SystemTime::now());
+        save_snapshots(&store, &HashMap::new(), SystemTime::now());
+        let saved = store.recent('C', 10).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].path(1), r"C:\Users");
+        assert_eq!(saved[0].total().allocated, 5 << 20);
     }
 
     #[test]

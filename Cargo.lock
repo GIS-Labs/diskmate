@@ -976,11 +976,12 @@ dependencies = [
 
 [[package]]
 name = "diskmate"
-version = "0.2.0-preview.1"
+version = "0.2.0-preview.2"
 dependencies = [
  "anyhow",
  "dirs",
  "diskmate-actions",
+ "diskmate-growth",
  "diskmate-helper",
  "diskmate-journal",
  "diskmate-rules",
@@ -1001,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-actions"
-version = "0.2.0-preview.1"
+version = "0.2.0-preview.2"
 dependencies = [
  "diskmate-rules",
  "junction",
@@ -1009,11 +1010,24 @@ dependencies = [
  "thiserror 2.0.24",
  "trash",
  "windows-sys 0.61.2",
+ "winreg",
+]
+
+[[package]]
+name = "diskmate-growth"
+version = "0.2.0-preview.2"
+dependencies = [
+ "diskmate-scan",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tracing",
 ]
 
 [[package]]
 name = "diskmate-helper"
-version = "0.2.0-preview.1"
+version = "0.2.0-preview.2"
 dependencies = [
  "diskmate-actions",
  "diskmate-journal",
@@ -1028,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-journal"
-version = "0.2.0-preview.1"
+version = "0.2.0-preview.2"
 dependencies = [
  "diskmate-actions",
  "serde",
@@ -1041,7 +1055,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-rules"
-version = "0.2.0-preview.1"
+version = "0.2.0-preview.2"
 dependencies = [
  "glob",
  "serde",
@@ -1053,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-scan"
-version = "0.2.0-preview.1"
+version = "0.2.0-preview.2"
 dependencies = [
  "jwalk",
  "tempfile",
@@ -1062,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-software"
-version = "0.2.0-preview.1"
+version = "0.2.0-preview.2"
 dependencies = [
  "diskmate-actions",
  "diskmate-rules",

@@ -105,6 +105,7 @@ diskmate/
 │  ├─ rules/     规则加载、路径展开、匹配、检测条件
 │  ├─ actions/   删除、迁移、执行命令、压缩虚拟磁盘
 │  ├─ journal/   操作日志和撤销
+│  ├─ growth/    增长追踪：磁盘快照和对比
 │  └─ helper/    diskmate-helper.exe：按请求执行需要管理员权限的操作
 ├─ rules/        *.toml 规则文件（构建时打包进程序）
 ├─ docs/         rules.md：规则文件格式；signing.md：代码签名计划
@@ -119,6 +120,7 @@ diskmate/
 | 配置文件 | `%LOCALAPPDATA%\diskmate\config.toml` |
 | 日志（按天滚动，保留最近 14 个） | `%LOCALAPPDATA%\diskmate\logs\` |
 | 操作日志（用于历史和撤销） | `%LOCALAPPDATA%\diskmate\journal\` |
+| 增长快照（每次读到整盘的扫描后各文件夹的大小） | `%LOCALAPPDATA%\diskmate\snapshots\` |
 
 设置环境变量 `DISKMATE_DATA_DIR` 可以换成别的目录；设置 `RUST_LOG`（例如 `RUST_LOG=debug`）可以调整日志级别。
 
@@ -138,6 +140,8 @@ tray = true
 close_to_tray = false
 # C 盘剩余空间低于多少 GB 时弹通知；0 表示不提醒。需要托盘图标，每 10 分钟检查一次。
 low_space_gb = 20
+# 每个盘保留的增长快照数，更早的自动删除。
+snapshot_keep = 10
 ```
 
 开机启动默认关闭。打开后，`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `diskmate` 值会运行 `diskmate.exe --tray`，只显示托盘图标。diskmate 已在运行时再次打开，会把已有的窗口调到前面。

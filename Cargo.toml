@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "app",
     "crates/actions",
+    "crates/growth",
     "crates/helper",
     "crates/journal",
     "crates/rules",
@@ -11,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0-preview.1"
+version = "0.2.0-preview.2"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/GIS-Labs/diskmate"
@@ -19,6 +20,7 @@ publish = false
 
 [workspace.dependencies]
 diskmate-actions = { path = "crates/actions" }
+diskmate-growth = { path = "crates/growth" }
 diskmate-helper = { path = "crates/helper" }
 diskmate-journal = { path = "crates/journal" }
 diskmate-rules = { path = "crates/rules" }

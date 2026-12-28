@@ -182,6 +182,7 @@ diskmate/
 │  ├─ rules/     rule loading, path expansion, matching, detection conditions
 │  ├─ actions/   delete, migrate, run commands, compact virtual disks
 │  ├─ journal/   operation journal and undo
+│  ├─ growth/    growth tracking: drive snapshots and comparing them
 │  └─ helper/    diskmate-helper.exe: runs administrator actions on request
 ├─ rules/        *.toml rule files (built into the program)
 ├─ docs/         rules.md: rule file format; signing.md: code signing plan
@@ -196,6 +197,7 @@ diskmate/
 | Config | `%LOCALAPPDATA%\diskmate\config.toml` |
 | Logs (daily, last 14 kept) | `%LOCALAPPDATA%\diskmate\logs\` |
 | Operation journal (for history and undo) | `%LOCALAPPDATA%\diskmate\journal\` |
+| Growth snapshots (folder sizes after each scan that read the whole drive) | `%LOCALAPPDATA%\diskmate\snapshots\` |
 
 Set `DISKMATE_DATA_DIR` to use a different directory. Set `RUST_LOG` (for
 example `RUST_LOG=debug`) to change the log level.
@@ -217,6 +219,8 @@ close_to_tray = false
 # Notify when drive C: has less than this many GB free; 0 turns it off.
 # Needs the tray icon. Free space is checked every 10 minutes.
 low_space_gb = 20
+# Growth snapshots kept per drive; older ones are deleted.
+snapshot_keep = 10
 ```
 
 Starting with Windows is off by default. When it is on, the

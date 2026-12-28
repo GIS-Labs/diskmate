@@ -78,14 +78,17 @@ pub struct Config {
     /// Notify when the system drive has less than this many GB free; 0 turns
     /// the notification off.
     pub low_space_gb: u64,
+    /// How many growth-tracking snapshots to keep per drive (at least 1).
+    pub snapshot_keep: usize,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self {
+        Config {
             language: Language::default(),
             theme: Theme::default(),
             exclude_dirs: Vec::new(),
+            snapshot_keep: diskmate_growth::DEFAULT_KEEP,
             tray: true,
             close_to_tray: false,
             low_space_gb: DEFAULT_LOW_SPACE_GB,
@@ -198,6 +201,7 @@ mod tests {
             language = "zh"
             theme = "dark"
             exclude_dirs = ['D:\data', 'C:\Projects']
+            snapshot_keep = 30
         "#;
         let config = Config::from_toml(text).unwrap();
         assert_eq!(config.language, Language::Zh);
@@ -206,6 +210,14 @@ mod tests {
             config.exclude_dirs,
             vec![PathBuf::from(r"D:\data"), PathBuf::from(r"C:\Projects")]
         );
+        assert_eq!(config.snapshot_keep, 30);
+    }
+
+    #[test]
+    fn keeps_ten_snapshots_by_default() {
+        // Also for config files written before the setting existed.
+        let config = Config::from_toml(r#"language = "en""#).unwrap();
+        assert_eq!(config.snapshot_keep, 10);
     }
 
     #[test]
@@ -255,6 +267,7 @@ mod tests {
             tray: false,
             close_to_tray: true,
             low_space_gb: 50,
+            snapshot_keep: 3,
         };
         let text = config.to_toml().unwrap();
         assert_eq!(Config::from_toml(&text).unwrap(), config);
