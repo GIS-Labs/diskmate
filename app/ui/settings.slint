@@ -1,0 +1,426 @@
+// Settings page (docs/design/v0.3 `settings`): every change applies and is
+// saved at once; there is no "Save" button.
+
+import { Theme, Icons } from "theme.slint";
+import { Button, Surface, Toggle, Radio, NumberBox, LinkButton, PageHeading } from "widgets.slint";
+import { BackgroundSettings } from "background.slint";
+import { IgnoredItem } from "results.slint";
+
+// Settings other than running in the background (see BackgroundSettings).
+// Rust keeps them in step with config.toml (app/src/ui.rs).
+export global AppSettings {
+    // 0 follow the system, 1 Chinese, 2 English; applies after a restart.
+    in property <int> language;
+    in property <[string]> exclude-dirs;
+    in property <[IgnoredItem]> ignored;
+    in property <int> snapshot-keep: 10;
+    in property <string> version;
+    // Why the last folder could not be added to the excluded list.
+    in property <string> exclude-error;
+
+    callback set-language(int);
+    callback add-exclude(string);
+    callback remove-exclude(int);
+    callback restore-ignored(string);
+    callback set-snapshot-keep(int);
+    callback check-update();
+}
+
+component SettingRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> first;
+    in property <bool> enabled: true;
+    min-height: root.detail != "" ? 60px : 50px;
+    opacity: root.enabled ? 1 : 0.5;
+    if !root.first: Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.stroke;
+    }
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            width: 18px;
+            if root.icon.width > 0: Image {
+                source: root.icon;
+                colorize: Theme.text-2;
+                width: 16px;
+                height: 16px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                font-size: Theme.body;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: Theme.caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
+
+component GroupTitle inherits Text {
+    font-size: Theme.body;
+    font-weight: 600;
+    color: Theme.text;
+    height: 28px;
+    vertical-alignment: center;
+}
+
+// A plain line inside a card: a path or an ignored item with one action.
+component ListLine inherits Rectangle {
+    in property <string> text;
+    in property <bool> mono;
+    in property <string> action;
+    callback act();
+    height: 38px;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.stroke;
+    }
+    HorizontalLayout {
+        padding-left: 52px;
+        padding-right: 16px;
+        spacing: 10px;
+        Text {
+            text: root.text;
+            font-family: root.mono ? Theme.font-mono : "";
+            font-size: Theme.caption;
+            font-weight: root.mono ? 600 : 400;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            LinkButton {
+                text: root.action;
+                clicked => { root.act(); }
+            }
+        }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    callback theme-picked(int);
+    callback open-about();
+    property <bool> narrow: root.width < Theme.wide-breakpoint;
+    // The threshold to come back to when the alert is turned on again.
+    property <int> last-threshold: 20;
+    property <string> new-exclude;
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: Theme.page-padding;
+        padding-top: 12px;
+        spacing: 16px;
+        HorizontalLayout {
+            height: 36px;
+            PageHeading { title: @tr("Settings"); }
+        }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: columns.preferred-height + 24px;
+            columns := GridLayout {
+                width: parent.width;
+                spacing-horizontal: 20px;
+                spacing-vertical: 20px;
+                // Left column: alerts and tray, appearance and language.
+                VerticalLayout {
+                    row: 0;
+                    col: 0;
+                    spacing: 10px;
+                    alignment: start;
+                    GroupTitle { text: @tr("Alerts and tray"); }
+                    Surface {
+                        VerticalLayout {
+                            SettingRow {
+                                first: true;
+                                icon: Icons.alert;
+                                title: @tr("Low-space alert");
+                                detail: @tr("A Windows notification when C: has less free than this; it comes again only after the space went back up and down");
+                                VerticalLayout {
+                                    alignment: center;
+                                    NumberBox {
+                                        value: BackgroundSettings.low-space-gb > 0 ? BackgroundSettings.low-space-gb : root.last-threshold;
+                                        minimum: 1;
+                                        maximum: 500;
+                                        unit: "GB";
+                                        enabled: BackgroundSettings.low-space-gb > 0;
+                                        edited(gb) => {
+                                            root.last-threshold = gb;
+                                            BackgroundSettings.set-low-space-gb(gb);
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Toggle {
+                                        on: BackgroundSettings.low-space-gb > 0;
+                                        toggled(on) => {
+                                            if !on {
+                                                root.last-threshold = BackgroundSettings.low-space-gb;
+                                            }
+                                            BackgroundSettings.set-low-space-gb(on ? root.last-threshold : 0);
+                                        }
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                icon: Icons.desktop;
+                                title: @tr("Show an icon in the notification area");
+                                detail: @tr("Hover to see the free space on C:; right-click for a menu");
+                                VerticalLayout {
+                                    alignment: center;
+                                    Toggle {
+                                        on: BackgroundSettings.tray;
+                                        toggled(on) => { BackgroundSettings.set-tray(on); }
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                icon: Icons.dismiss;
+                                title: @tr("Minimize to the tray when the window is closed");
+                                detail: BackgroundSettings.tray ? @tr("Off: × quits diskmate") : @tr("Needs the notification area icon");
+                                enabled: BackgroundSettings.tray;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Toggle {
+                                        on: BackgroundSettings.close-to-tray && BackgroundSettings.tray;
+                                        enabled: BackgroundSettings.tray;
+                                        toggled(on) => { BackgroundSettings.set-close-to-tray(on); }
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                icon: Icons.power;
+                                title: @tr("Start with Windows");
+                                detail: @tr("Starts only the tray icon; the window stays closed");
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: BackgroundSettings.autostart ? @tr("On") : @tr("Off");
+                                        font-size: Theme.caption;
+                                        color: Theme.text-3;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Toggle {
+                                            on: BackgroundSettings.autostart;
+                                            toggled(on) => { BackgroundSettings.set-autostart(on); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle { height: 6px; }
+                    GroupTitle { text: @tr("Appearance and language"); }
+                    Surface {
+                        VerticalLayout {
+                            SettingRow {
+                                first: true;
+                                icon: Icons.theme;
+                                title: @tr("Appearance");
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    Radio {
+                                        text: @tr("Follow Windows");
+                                        checked: Theme.mode == 0;
+                                        clicked => { root.theme-picked(0); }
+                                    }
+                                    Radio {
+                                        text: @tr("Dark");
+                                        checked: Theme.mode == 1;
+                                        clicked => { root.theme-picked(1); }
+                                    }
+                                    Radio {
+                                        text: @tr("Light");
+                                        checked: Theme.mode == 2;
+                                        clicked => { root.theme-picked(2); }
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                icon: Icons.globe;
+                                title: @tr("Language");
+                                detail: @tr("Applies after diskmate restarts");
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    Radio {
+                                        text: @tr("System");
+                                        checked: AppSettings.language == 0;
+                                        clicked => { AppSettings.set-language(0); }
+                                    }
+                                    Radio {
+                                        text: "简体中文";
+                                        checked: AppSettings.language == 1;
+                                        clicked => { AppSettings.set-language(1); }
+                                    }
+                                    Radio {
+                                        text: "English";
+                                        checked: AppSettings.language == 2;
+                                        clicked => { AppSettings.set-language(2); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Right column: excluded and ignored, growth records, about.
+                VerticalLayout {
+                    row: root.narrow ? 1 : 0;
+                    col: root.narrow ? 0 : 1;
+                    spacing: 10px;
+                    alignment: start;
+                    GroupTitle { text: @tr("Excluded and ignored"); }
+                    Surface {
+                        VerticalLayout {
+                            SettingRow {
+                                first: true;
+                                icon: Icons.folder;
+                                title: @tr("Excluded folders");
+                                detail: @tr("Skipped when scanning; not shown on the growth and drive pages either");
+                            }
+                            HorizontalLayout {
+                                padding-left: 52px;
+                                padding-right: 16px;
+                                padding-bottom: 10px;
+                                spacing: 8px;
+                                Rectangle {
+                                    height: 32px;
+                                    horizontal-stretch: 1;
+                                    border-radius: 6px;
+                                    background: Theme.window-bg;
+                                    border-width: 1px;
+                                    border-color: exclude-input.has-focus ? Theme.accent : Theme.stroke-strong;
+                                    exclude-input := TextInput {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        text <=> root.new-exclude;
+                                        font-family: Theme.font-mono;
+                                        font-size: Theme.caption;
+                                        color: Theme.text;
+                                        vertical-alignment: center;
+                                        single-line: true;
+                                        accepted => {
+                                            AppSettings.add-exclude(root.new-exclude);
+                                            root.new-exclude = "";
+                                        }
+                                    }
+                                    if exclude-input.text == "": Text {
+                                        x: 10px;
+                                        text: @tr("Paste a folder path, e.g. D:\\Projects\\datasets");
+                                        font-size: Theme.caption;
+                                        color: Theme.text-3;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                Button {
+                                    text: @tr("Add");
+                                    icon: Icons.add;
+                                    enabled: root.new-exclude != "";
+                                    clicked => {
+                                        AppSettings.add-exclude(root.new-exclude);
+                                        root.new-exclude = "";
+                                    }
+                                }
+                            }
+                            if AppSettings.exclude-error != "": HorizontalLayout {
+                                padding-left: 52px;
+                                padding-right: 16px;
+                                padding-bottom: 8px;
+                                Text {
+                                    text: AppSettings.exclude-error;
+                                    font-size: Theme.caption;
+                                    color: Theme.critical;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            for dir[i] in AppSettings.exclude-dirs: ListLine {
+                                text: dir;
+                                mono: true;
+                                action: @tr("Remove");
+                                act => { AppSettings.remove-exclude(i); }
+                            }
+                            SettingRow {
+                                icon: Icons.eye-off;
+                                title: @tr("Ignored cleaning items");
+                                detail: AppSettings.ignored.length > 0 ? @tr("Added with \"Ignore, don't show again\" on the clean page") : @tr("None. Right-click an item on the clean page to ignore it.");
+                            }
+                            for item in AppSettings.ignored: ListLine {
+                                text: item.name;
+                                action: @tr("Restore");
+                                act => { AppSettings.restore-ignored(item.id); }
+                            }
+                        }
+                    }
+                    Rectangle { height: 6px; }
+                    GroupTitle { text: @tr("Growth records"); }
+                    Surface {
+                        VerticalLayout {
+                            SettingRow {
+                                first: true;
+                                icon: Icons.history;
+                                title: @tr("Keep the last scans");
+                                detail: @tr("About 2 MB each, kept on this computer");
+                                VerticalLayout {
+                                    alignment: center;
+                                    NumberBox {
+                                        value: AppSettings.snapshot-keep;
+                                        minimum: 2;
+                                        maximum: 50;
+                                        unit: @tr("scans");
+                                        edited(n) => { AppSettings.set-snapshot-keep(n); }
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                icon: Icons.info;
+                                title: "diskmate " + AppSettings.version;
+                                detail: @tr("MIT / Apache-2.0 · reads data on this computer only, never goes online");
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        LinkButton {
+                                            text: @tr("Check for updates");
+                                            clicked => { AppSettings.check-update(); }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        LinkButton {
+                                            text: @tr("About");
+                                            clicked => { root.open-about(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

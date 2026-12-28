@@ -58,17 +58,6 @@ pub enum Status {
     Failed,
 }
 
-impl Status {
-    /// Index used by the UI (0 and 1 are "waiting" and "running").
-    pub fn index(self) -> i32 {
-        match self {
-            Status::Done => 2,
-            Status::Partial => 3,
-            Status::Failed => 4,
-        }
-    }
-}
-
 /// Result of one task.
 #[derive(Debug, Clone, Default)]
 pub struct Outcome {

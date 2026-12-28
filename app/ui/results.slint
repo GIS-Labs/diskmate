@@ -1,8 +1,10 @@
-// Results page and the details drawer.
+// Clean page (docs/design/v0.3: clean, clean-menu, clean-running,
+// clean-after): search, sort and filter, items expanded in place, and the
+// page stays as it is while and after cleaning.
 
 import { ListView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { Ring, Segment, CheckMark, Button, Tag, IconTile, Bar, Surface, Notice, Figure } from "widgets.slint";
+import { Ring, Segment, CheckMark, Button, Tag, IconTile, Bar, Surface, Notice, Figure, Spinner, IconButton, LinkButton, EmptyState, PageHeading } from "widgets.slint";
 import { Names } from "scan.slint";
 
 // One row of the results list.
@@ -10,8 +12,11 @@ export struct Card {
     // Index of the finding on the Rust side.
     id: int,
     // Group heading shown above the row: -1 none, 0 safe, 1 needs
-    // confirming, 2 better moved, 3 cleaned in this session.
+    // confirming, 2 better moved, 3 cleaned in this session, 10 + category
+    // when sorted by category.
     header: int,
+    // Only the heading is shown (the cleaned group when it is folded).
+    hidden: bool,
     name: string,
     category: int,
     // See Icons.item.
@@ -22,7 +27,7 @@ export struct Card {
     // Has a check box (everything but migrations and info-only items).
     checkable: bool,
     checked: bool,
-    // Needs confirming and was confirmed in the drawer.
+    // Needs confirming and was confirmed.
     confirmed: bool,
     // Needs administrator rights diskmate does not have yet.
     admin: bool,
@@ -42,6 +47,14 @@ export struct Card {
     state: int,
     // What that cleaning did, or why something was left.
     note: string,
+    // While cleaning: 0 not part of it, 1 waiting, 2 running, 3 finished.
+    run: int,
+    // Cleaned into the Recycle Bin in this session: can be put back.
+    restorable: bool,
+    // Expanded in place, showing its files (see the `detail-*` properties).
+    expanded: bool,
+    // Estimated distance from the top of the list, for keyboard scrolling.
+    top: length,
 }
 
 // One entry of the category legend.
@@ -60,6 +73,12 @@ export struct PathRow {
     blocked: bool,
 }
 
+// An item the user chose to ignore.
+export struct IgnoredItem {
+    id: string,
+    name: string,
+}
+
 export global HowText {
     public pure function label(how: int) -> string {
         if how == 1 { return @tr("Deleted directly, regenerated when needed"); }
@@ -69,167 +88,467 @@ export global HowText {
         if how == 5 { return @tr("Moved to another drive, a link stays"); }
         return @tr("Explained only, not cleaned automatically");
     }
+
+    public pure function risk(group: int) -> string {
+        if group == 1 { return @tr("Needs confirming"); }
+        if group == 2 { return @tr("Better moved"); }
+        return @tr("Safe to clean");
+    }
+
+    public pure function sort(kind: int) -> string {
+        if kind == 1 { return @tr("Category"); }
+        if kind == 2 { return @tr("Risk"); }
+        return @tr("Size");
+    }
 }
 
-component GroupHeader inherits HorizontalLayout {
+component GroupHeader inherits Rectangle {
     in property <int> group;
-    spacing: 8px;
-    padding-top: 12px;
-    padding-bottom: 8px;
-    padding-left: 4px;
-    Text {
-        text: root.group == 0 ? @tr("Safe to clean") : root.group == 1 ? @tr("Needs your decision")
-            : root.group == 2 ? @tr("Better moved to another drive") : @tr("Cleaned");
-        font-size: Theme.group;
-        font-weight: 600;
-        color: Theme.text;
-        vertical-alignment: center;
+    in property <int> count;
+    in property <bool> open;
+    callback toggled();
+    height: 40px;
+    HorizontalLayout {
+        spacing: 8px;
+        padding-top: 12px;
+        padding-bottom: 8px;
+        padding-left: 4px;
+        Text {
+            text: root.group >= 10 ? Names.category(root.group - 10)
+                : root.group == 0 ? @tr("Safe to clean") : root.group == 1 ? @tr("Needs your decision")
+                : root.group == 2 ? @tr("Better moved to another drive") : @tr("Cleaned this time");
+            font-size: Theme.group;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.group >= 10 ? ""
+                : root.group == 0 ? @tr("Caches and temporary files, rebuilt when needed")
+                : root.group == 1 ? @tr("Read the details first, then tick")
+                : root.group == 2 ? @tr("Your own data; programs keep working after it moves to another drive")
+                : @tr("{} items · gone after the next scan. Direct deletions cannot be undone; Recycle Bin items can be restored one by one and return above", root.count);
+            font-size: Theme.caption;
+            color: Theme.text-2;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.group == 3: VerticalLayout {
+            alignment: center;
+            Image {
+                source: Icons.chevron-down;
+                colorize: Theme.text-3;
+                width: 14px;
+                height: 14px;
+                transform-rotation: root.open ? 180deg : 0deg;
+            }
+        }
     }
+    if root.group == 3: TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
+// The expanded part of a row: explanation, files, buttons.
+component Details inherits VerticalLayout {
+    in property <Card> card;
+    in property <string> explain;
+    in property <string> command;
+    in property <bool> per-path;
+    in property <bool> actionable;
+    in property <bool> runnable;
+    in property <int> checked-count;
+    in property <string> chosen;
+    in property <[PathRow]> paths;
+    in property <bool> busy;
+    // 0 safe, 1 needs confirming, 2 better moved.
+    in property <int> group;
+    in-out property <string> destination;
+    callback path-toggled(int, bool);
+    callback path-menu(int, length, length);
+    callback accepted();
+    callback open-folder();
+    callback retry();
+    padding-left: 64px;
+    padding-right: 16px;
+    padding-bottom: 14px;
+    spacing: 10px;
     Text {
-        text: root.group == 0 ? @tr("Caches and temporary files, rebuilt when needed")
-            : root.group == 1 ? @tr("Read the details first, then tick")
-            : root.group == 2 ? @tr("Your own data; move it to another drive, a link keeps the old path working")
-            : @tr("Done in this session; scan again to measure everything afresh");
+        text: root.explain;
         font-size: Theme.caption;
         color: Theme.text-2;
-        vertical-alignment: center;
-        overflow: elide;
-        horizontal-stretch: 1;
+        wrap: word-wrap;
+    }
+    if root.card.state >= 2 && root.card.note != "": Text {
+        text: root.card.note;
+        font-size: Theme.caption;
+        color: root.card.state == 3 ? Theme.critical : Theme.caution;
+        wrap: word-wrap;
+    }
+    if root.card.how == 3 || root.card.how == 4: Notice {
+        icon: Icons.how(root.card.how);
+        title: HowText.label(root.card.how);
+        detail: root.card.how == 3 ? root.command : @tr("Needs administrator rights. Quit Docker Desktop or run wsl --shutdown first.");
+    }
+    Rectangle {
+        height: min(root.paths.length, 8) * 36px + 2px;
+        border-radius: 8px;
+        background: Theme.window-bg.with-alpha(0.6);
+        border-width: 1px;
+        border-color: Theme.stroke;
+        ListView {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            for row[i] in root.paths: Rectangle {
+                height: 36px;
+                path-touch := TouchArea {
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                            root.path-menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                    }
+                }
+                background: path-touch.has-hover ? Theme.hover : transparent;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 12px;
+                    if root.per-path && root.actionable: VerticalLayout {
+                        alignment: center;
+                        CheckMark {
+                            checked: row.checked;
+                            enabled: !row.blocked && !root.busy;
+                            clicked => { root.path-toggled(i, !row.checked); }
+                        }
+                    }
+                    Text {
+                        text: row.path;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.caption;
+                        font-weight: 600;
+                        color: row.blocked ? Theme.text-3 : Theme.text;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    if row.blocked: VerticalLayout {
+                        alignment: center;
+                        Tag {
+                            text: @tr("Protected");
+                            fg: Theme.critical;
+                        }
+                    }
+                    Text {
+                        text: row.age;
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        min-width: 64px;
+                    }
+                    Text {
+                        text: row.size;
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        min-width: 64px;
+                    }
+                }
+                if i > 0: Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Theme.stroke;
+                }
+            }
+        }
+    }
+    if root.card.how == 5 && root.actionable: HorizontalLayout {
+        spacing: 10px;
+        Text {
+            text: @tr("Move to");
+            font-size: Theme.caption;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            height: 32px;
+            horizontal-stretch: 1;
+            border-radius: 6px;
+            background: Theme.window-bg;
+            border-width: 1px;
+            border-color: input.has-focus ? Theme.accent : Theme.stroke-strong;
+            input := TextInput {
+                x: 10px;
+                width: parent.width - 20px;
+                text <=> root.destination;
+                font-family: Theme.font-mono;
+                font-size: Theme.caption;
+                color: Theme.text;
+                vertical-alignment: center;
+                single-line: true;
+            }
+            if input.text == "": Text {
+                x: 10px;
+                text: @tr("For example D:\\diskmate-migrated");
+                font-size: Theme.caption;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        Text {
+            text: !root.actionable ? @tr("Nothing is done automatically for this item.")
+                : root.per-path ? @tr("Ticked {} / {} · {} · right-click to open in Explorer or copy the path", root.checked-count, root.paths.length, root.chosen)
+                : @tr("{} · right-click to open in Explorer or copy the path", root.chosen);
+            font-size: Theme.caption;
+            color: Theme.text-3;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Button {
+            text: @tr("Open in Explorer");
+            clicked => { root.open-folder(); }
+        }
+        if root.card.state == 3 && root.actionable: Button {
+            text: @tr("Retry");
+            enabled: !root.busy;
+            clicked => { root.retry(); }
+        }
+        if root.actionable && root.card.state != 3: Button {
+            primary: true;
+            enabled: root.runnable && !root.busy;
+            text: root.card.how == 5 ? @tr("Move")
+                : root.group == 0 ? @tr("Save ticks")
+                : root.per-path ? @tr("Add to cleaning ({} items)", root.checked-count)
+                : @tr("Add to cleaning");
+            clicked => { root.accepted(); }
+        }
     }
 }
 
 component ResultRow inherits Rectangle {
     in property <Card> card;
     in property <bool> narrow;
+    in property <bool> busy;
+    in property <bool> current;
+    // Details of the expanded row.
+    in property <string> explain;
+    in property <string> command;
+    in property <bool> per-path;
+    in property <bool> actionable;
+    in property <bool> runnable;
+    in property <int> checked-count;
+    in property <string> chosen;
+    in property <[PathRow]> paths;
+    in property <int> group;
+    in-out property <string> destination;
     callback open();
     callback toggle();
-    height: 62px;
+    callback menu(length, length);
+    callback path-toggled(int, bool);
+    callback path-menu(int, length, length);
+    callback accepted();
+    callback open-folder();
+    callback restore();
+    callback retry();
+    property <bool> cleaned: root.card.state == 1;
     surface := Surface {
         hoverable: true;
         hovered: touch.has-hover;
-        touch := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.open(); }
-        }
-        HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 14px;
-            spacing: 14px;
-            VerticalLayout {
-                alignment: center;
-                width: 18px;
-                if root.card.checkable: CheckMark {
-                    checked: root.card.checked;
-                    clicked => { root.toggle(); }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                IconTile {
-                    category: root.card.category;
-                    icon: Icons.item(root.card.icon);
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                spacing: 2px;
-                horizontal-stretch: 1;
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: root.card.name;
-                        font-size: Theme.body;
-                        font-weight: 600;
-                        color: Theme.text;
-                        overflow: elide;
-                        vertical-alignment: center;
-                        horizontal-stretch: 0;
-                    }
-                    if root.card.admin: Tag { text: @tr("Needs admin"); }
-                    if root.card.confirmed: Tag {
-                        text: @tr("Confirmed");
-                        fg: Theme.accent;
-                        fill: Theme.selected;
-                    }
-                    if root.card.state == 1: Tag {
-                        text: root.card.how == 5 ? @tr("Moved") : @tr("Cleaned");
-                        fg: Theme.success;
-                    }
-                    if root.card.state == 2: Tag {
-                        text: @tr("Partly cleaned");
-                        fg: Theme.caution;
-                        fill: Theme.caution-bg;
-                    }
-                    if root.card.state == 3: Tag {
-                        text: @tr("Failed");
-                        fg: Theme.critical;
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-                HorizontalLayout {
-                    spacing: 4px;
-                    VerticalLayout {
-                        alignment: center;
-                        Image {
-                            source: Icons.how(root.card.how);
-                            colorize: Theme.text-3;
-                            width: 12px;
-                            height: 12px;
+        border-color: root.current ? Theme.accent : Theme.stroke;
+        border-width: root.current ? 2px : 1px;
+        opacity: root.cleaned ? 0.75 : 1;
+        VerticalLayout {
+            Rectangle {
+                height: 62px;
+                touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open(); }
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                            root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                         }
                     }
-                    // After a cleaning, what it did or why something was left.
-                    Text {
-                        text: root.card.state > 0 && root.card.note != "" ? root.card.note : HowText.label(root.card.how);
-                        font-size: Theme.caption;
-                        color: root.card.state == 3 ? Theme.critical : root.card.state == 2 ? Theme.caution : Theme.text-2;
-                        overflow: elide;
+                }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 14px;
+                    spacing: 14px;
+                    VerticalLayout {
+                        alignment: center;
+                        width: 18px;
+                        if root.cleaned: Image {
+                            source: Icons.check;
+                            colorize: Theme.success;
+                            width: 16px;
+                            height: 16px;
+                        }
+                        if !root.cleaned && root.card.checkable: CheckMark {
+                            checked: root.card.checked;
+                            enabled: !root.busy;
+                            clicked => { root.toggle(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconTile {
+                            category: root.card.category;
+                            icon: Icons.item(root.card.icon);
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
                         horizontal-stretch: 1;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: root.card.name;
+                                font-size: Theme.body;
+                                font-weight: 600;
+                                color: Theme.text;
+                                overflow: elide;
+                                vertical-alignment: center;
+                                horizontal-stretch: 0;
+                            }
+                            if root.card.admin && !root.cleaned: Tag { text: @tr("Needs admin"); }
+                            if root.card.confirmed: Tag {
+                                text: @tr("Confirmed");
+                                fg: Theme.caution;
+                                fill: Theme.caution-bg;
+                            }
+                            if root.cleaned: Tag {
+                                text: root.card.how == 5 ? @tr("Moved") : @tr("Cleaned");
+                                fg: Theme.success;
+                                fill: Theme.success-bg;
+                            }
+                            if root.card.state == 2: Tag {
+                                text: @tr("Partly cleaned");
+                                fg: Theme.caution;
+                                fill: Theme.caution-bg;
+                            }
+                            if root.card.state == 3: Tag {
+                                text: @tr("Not fully cleaned");
+                                fg: Theme.critical;
+                                fill: Theme.critical-bg;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: Icons.how(root.card.how);
+                                    colorize: Theme.text-3;
+                                    width: 12px;
+                                    height: 12px;
+                                }
+                            }
+                            // After a cleaning, what it did or why something was left.
+                            Text {
+                                text: root.card.state > 0 && root.card.note != "" ? root.card.note : HowText.label(root.card.how);
+                                font-size: Theme.caption;
+                                color: root.card.state == 3 ? Theme.critical : root.card.state == 2 ? Theme.caution : Theme.text-2;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Bar {
+                            width: root.narrow ? 96px : 120px;
+                            value: root.card.bar;
+                            tint: root.cleaned ? Theme.success : Theme.category(root.card.category);
+                            dim: root.card.size-kind >= 2 && !root.cleaned;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        width: root.narrow ? 116px : 132px;
+                        spacing: 0px;
+                        Text {
+                            text: root.card.size;
+                            font-size: Theme.body;
+                            font-weight: 600;
+                            color: Theme.text;
+                            horizontal-alignment: right;
+                        }
+                        Text {
+                            text: root.cleaned ? (root.card.restorable ? @tr("in the Recycle Bin") : root.card.how == 5 ? @tr("moved") : @tr("deleted, cannot be undone"))
+                                : root.card.size-kind == 0 ? @tr("can be freed")
+                                : root.card.size-kind == 1 ? @tr("uses {}", root.card.used)
+                                : root.card.size-kind == 2 ? @tr("uses · known after compacting")
+                                : root.card.size-kind == 3 ? @tr("uses · admin needed to estimate")
+                                : root.card.size-kind == 5 ? @tr("can be moved")
+                                : root.card.size-kind == 6 ? @tr("cleaned")
+                                : root.card.size-kind == 7 ? @tr("moved")
+                                : @tr("uses · known afterwards");
+                            font-size: Theme.caption-small;
+                            color: Theme.text-3;
+                            horizontal-alignment: right;
+                            overflow: elide;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        width: root.card.restorable && root.cleaned ? 72px : 16px;
+                        if root.card.run == 1: Image {
+                            source: Icons.clock;
+                            colorize: Theme.text-3;
+                            width: 14px;
+                            height: 14px;
+                        }
+                        if root.card.run == 2: Spinner { }
+                        if root.card.run == 3 && root.card.state == 1: Image {
+                            source: Icons.check;
+                            colorize: Theme.success;
+                            width: 14px;
+                            height: 14px;
+                        }
+                        if root.card.run == 0 && root.cleaned && root.card.restorable: Button {
+                            text: @tr("Restore");
+                            icon: Icons.undo;
+                            enabled: !root.busy;
+                            clicked => { root.restore(); }
+                        }
+                        if (root.card.run == 0 || (root.card.run == 3 && root.card.state != 1)) && !root.cleaned: Image {
+                            source: root.card.expanded ? Icons.chevron-down : Icons.chevron;
+                            colorize: Theme.text-3;
+                            width: 14px;
+                            height: 14px;
+                            transform-rotation: root.card.expanded ? 180deg : 0deg;
+                        }
                     }
                 }
             }
-            VerticalLayout {
-                alignment: center;
-                Bar {
-                    width: root.narrow ? 96px : 160px;
-                    value: root.card.bar;
-                    tint: Theme.category(root.card.category);
-                    dim: root.card.size-kind >= 2;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                width: root.narrow ? 120px : 132px;
-                spacing: 0px;
-                Text {
-                    text: root.card.size;
-                    font-size: Theme.body;
-                    font-weight: 600;
-                    color: Theme.text;
-                    horizontal-alignment: right;
-                }
-                Text {
-                    text: root.card.size-kind == 0 ? @tr("can be freed")
-                        : root.card.size-kind == 1 ? @tr("uses {}", root.card.used)
-                        : root.card.size-kind == 2 ? @tr("uses · known after compacting")
-                        : root.card.size-kind == 3 ? @tr("uses · admin needed to estimate")
-                        : root.card.size-kind == 5 ? @tr("can be moved")
-                        : root.card.size-kind == 6 ? @tr("cleaned")
-                        : root.card.size-kind == 7 ? @tr("moved")
-                        : @tr("uses · known afterwards");
-                    font-size: Theme.caption-small;
-                    color: Theme.text-3;
-                    horizontal-alignment: right;
-                    overflow: elide;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                Image {
-                    source: Icons.chevron;
-                    colorize: Theme.text-3;
-                    width: 14px;
-                    height: 14px;
-                }
+            if root.card.expanded: Details {
+                card: root.card;
+                explain: root.explain;
+                command: root.command;
+                per-path: root.per-path;
+                actionable: root.actionable;
+                runnable: root.runnable;
+                checked-count: root.checked-count;
+                chosen: root.chosen;
+                paths: root.paths;
+                busy: root.busy;
+                group: root.group;
+                destination <=> root.destination;
+                path-toggled(i, on) => { root.path-toggled(i, on); }
+                path-menu(i, x, y) => { root.path-menu(i, x, y); }
+                accepted => { root.accepted(); }
+                open-folder => { root.open-folder(); }
+                retry => { root.retry(); }
             }
         }
     }
@@ -306,6 +625,253 @@ component SplitLine inherits HorizontalLayout {
     }
 }
 
+// A button of the toolbar that opens a menu: "Sort: Size".
+component ToolButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> value;
+    in property <bool> active;
+    callback clicked();
+    height: 32px;
+    width: row.preferred-width;
+    border-radius: 6px;
+    background: tool-touch.has-hover ? Theme.card-hover : Theme.card;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.stroke-strong;
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                colorize: Theme.text-2;
+                width: 14px;
+                height: 14px;
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: Theme.caption;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.value;
+            font-size: Theme.caption;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: Icons.chevron-down;
+                colorize: Theme.text-3;
+                width: 12px;
+                height: 12px;
+            }
+        }
+    }
+    tool-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component MenuLine inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> checked;
+    in property <bool> check-box;
+    in property <string> action;
+    callback clicked();
+    height: root.detail != "" ? 44px : 34px;
+    border-radius: 4px;
+    background: line-touch.has-hover ? Theme.hover : transparent;
+    line-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            width: 16px;
+            if root.check-box: Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 4px;
+                background: root.checked ? Theme.accent : transparent;
+                border-width: root.checked ? 0 : 1px;
+                border-color: Theme.stroke-strong;
+                if root.checked: Image {
+                    source: Icons.check;
+                    colorize: Theme.on-accent;
+                    width: 12px;
+                    height: 12px;
+                }
+            }
+            if !root.check-box && root.checked: Image {
+                source: Icons.check;
+                colorize: Theme.accent;
+                width: 14px;
+                height: 14px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.text;
+                font-size: Theme.body;
+                color: Theme.text;
+                overflow: elide;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: Theme.caption-small;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+        }
+        if root.action != "": Text {
+            text: root.action;
+            font-size: Theme.caption;
+            color: Theme.accent;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The summary card on the left: what is ticked, or the cleaning's
+// progress, and what this session cleaned so far.
+component Summary inherits Surface {
+    in property <bool> compact;
+    in property <string> chosen-number;
+    in property <string> chosen-unit;
+    in property <int> chosen-count;
+    in property <string> direct;
+    in property <string> recycled;
+    in property <string> unknown-names;
+    in property <[Segment]> segments;
+    in property <[LegendItem]> legend;
+    in property <int> filter: -1;
+    in property <bool> busy;
+    in property <float> progress;
+    in property <int> done-count;
+    in property <int> total-count;
+    in property <string> session;
+    in property <string> session-detail;
+    callback set-filter(int);
+    border-radius: 12px;
+    VerticalLayout {
+        padding: 22px;
+        spacing: 16px;
+        if root.session != "": Rectangle {
+            border-radius: 8px;
+            background: Theme.success-bg;
+            HorizontalLayout {
+                padding: 10px;
+                padding-left: 12px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: start;
+                    padding-top: 2px;
+                    Image {
+                        source: Icons.check;
+                        colorize: Theme.success;
+                        width: 16px;
+                        height: 16px;
+                    }
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: root.session;
+                        font-size: Theme.body;
+                        font-weight: 600;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.session-detail;
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            Ring {
+                size: 200px;
+                thickness: 16px;
+                segments: root.segments;
+                reveal: root.busy ? root.progress : 1;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: root.busy ? @tr("Cleaning") : @tr("Selected to free");
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        horizontal-alignment: center;
+                    }
+                    Figure {
+                        number: root.busy ? round(root.progress * 100) : root.chosen-number;
+                        unit: root.busy ? "%" : root.chosen-unit;
+                    }
+                    Text {
+                        text: root.busy ? @tr("{} / {} items", root.done-count, root.total-count) : @tr("{} items", root.chosen-count);
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+        }
+        GridLayout {
+            spacing-horizontal: 8px;
+            spacing-vertical: 2px;
+            for item[i] in root.legend: LegendEntry {
+                row: i / 2;
+                col: mod(i, 2);
+                item: item;
+                selected: root.filter == item.category;
+                clicked => { root.set-filter(item.category); }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.stroke;
+        }
+        VerticalLayout {
+            spacing: 6px;
+            SplitLine {
+                icon: Icons.delete;
+                label: @tr("Freed directly");
+                value: root.direct;
+            }
+            SplitLine {
+                icon: Icons.recycle;
+                label: @tr("To the Recycle Bin, can be restored");
+                value: root.recycled;
+            }
+            if root.unknown-names != "": Text {
+                text: @tr("What {} can free is only known afterwards; not counted", root.unknown-names);
+                font-size: Theme.caption;
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
 export component ResultsPage inherits Rectangle {
     in property <string> chosen-number;
     in property <string> chosen-unit;
@@ -321,180 +887,324 @@ export component ResultsPage inherits Rectangle {
     in property <[LegendItem]> legend;
     in property <int> filter: -1;
     in property <string> notice;
+    // "C: · scanned today 09:12 · 13 items"
+    in property <string> scanned;
+    // Search, sort and filters.
+    in-out property <string> search;
+    in property <int> sort;
+    in property <[bool]> categories;
+    in property <[bool]> risks;
+    in property <[IgnoredItem]> ignored;
+    in property <bool> filtered;
+    in property <bool> all-safe-cleaned;
+    // Cleaning in place.
+    in property <bool> busy;
+    in property <float> progress;
+    in property <int> done-count;
+    in property <int> total-count;
+    in property <string> session;
+    in property <string> session-detail;
+    in property <bool> needs-admin;
+    in property <bool> cleaned-open;
+    in property <int> cleaned-count;
+    // The row the keyboard is on (index into `cards`), -1 for none.
+    in property <int> cursor: -1;
+    // Changes when Ctrl+F asks for the search box.
+    in property <int> focus-request;
+    // The expanded row.
+    in property <string> detail-explain;
+    in property <string> detail-command;
+    in property <bool> detail-per-path;
+    in property <bool> detail-actionable;
+    in property <bool> detail-runnable;
+    in property <int> detail-checked-count;
+    in property <string> detail-chosen;
+    in property <[PathRow]> detail-paths;
+    in property <int> detail-group;
+    in-out property <string> detail-destination;
     callback open-card(int);
     callback toggle-card(int);
     callback set-filter(int);
     callback clean();
+    callback cancel();
     callback rescan();
+    callback search-edited(string);
+    callback set-sort(int);
+    callback toggle-category(int);
+    callback toggle-risk(int);
+    callback clear-filters();
+    callback restore-ignored(string);
+    callback card-menu(int, length, length);
+    callback path-menu(int, length, length);
+    callback path-toggled(int, bool);
+    callback detail-accept();
+    callback open-folder(int);
+    callback restore-card(int);
+    callback retry-card(int);
+    callback toggle-cleaned();
+    callback restart-admin();
+    callback cursor-moved(int);
+    callback search-done();
+
+    changed focus-request => { root.focus-search(); }
+    changed cursor => {
+        if root.cursor >= 0 && root.cursor < root.cards.length {
+            root.reveal(root.cards[root.cursor].top);
+        }
+    }
 
     property <bool> narrow: root.width < Theme.wide-breakpoint;
-    property <length> content-width: min(root.width, Theme.content-max);
+    // Open toolbar menu: 0 none, 1 sort, 2 category, 3 risk, 4 ignored.
+    property <int> menu;
+    property <length> menu-x;
 
-    HorizontalLayout {
-        alignment: center;
-        Rectangle {
-            width: root.content-width;
+    public function focus-search() {
+        search-input.focus();
+        search-input.select-all();
+    }
 
-            // Two columns: summary on the left, list on the right.
-            if !root.narrow: HorizontalLayout {
-                padding: Theme.page-padding;
-                padding-top: 8px;
-                spacing: 20px;
-                VerticalLayout {
-                    width: 360px;
-                    spacing: 16px;
-                    alignment: start;
-                    Surface {
-                        border-radius: 12px;
-                        VerticalLayout {
-                            padding: 24px;
-                            spacing: 16px;
-                            HorizontalLayout {
-                                alignment: center;
-                                Ring {
-                                    size: 220px;
-                                    thickness: 16px;
-                                    segments: root.segments;
-                                    VerticalLayout {
-                                        alignment: center;
-                                        spacing: 2px;
-                                        Text {
-                                            text: @tr("Selected to free");
-                                            font-size: Theme.caption;
-                                            color: Theme.text-2;
-                                            horizontal-alignment: center;
-                                        }
-                                        Figure {
-                                            number: root.chosen-number;
-                                            unit: root.chosen-unit;
-                                        }
-                                        Text {
-                                            text: @tr("{} items", root.chosen-count);
-                                            font-size: Theme.caption;
-                                            color: Theme.text-3;
-                                            horizontal-alignment: center;
-                                        }
-                                    }
-                                }
-                            }
-                            GridLayout {
-                                spacing-horizontal: 8px;
-                                spacing-vertical: 2px;
-                                for item[i] in root.legend: LegendEntry {
-                                    row: i / 2;
-                                    col: mod(i, 2);
-                                    item: item;
-                                    selected: root.filter == item.category;
-                                    clicked => { root.set-filter(item.category); }
-                                }
-                            }
-                            Rectangle {
-                                height: 1px;
-                                background: Theme.stroke;
-                            }
-                            VerticalLayout {
-                                spacing: 6px;
-                                SplitLine {
-                                    icon: Icons.delete;
-                                    label: @tr("Freed directly");
-                                    value: root.direct;
-                                }
-                                SplitLine {
-                                    icon: Icons.recycle;
-                                    label: @tr("To the Recycle Bin, can be restored");
-                                    value: root.recycled;
-                                }
-                                if root.unknown-names != "": Text {
-                                    text: @tr("What {} can free is only known afterwards; not counted", root.unknown-names);
-                                    font-size: Theme.caption;
-                                    color: Theme.text-3;
-                                    wrap: word-wrap;
-                                }
-                            }
+    // Scrolls the list so that the row starting at `top` is visible.
+    public function reveal(top: length) {
+        if top + list.content-y < 0 {
+            list.content-y = -top;
+        } else if top + 120px + list.content-y > list.visible-height {
+            list.content-y = min(0, list.visible-height - top - 120px);
+        }
+    }
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: Theme.page-padding;
+        padding-top: 12px;
+        padding-bottom: 0px;
+        spacing: 12px;
+
+        // Title with the toolbar on the right (below it when narrow).
+        HorizontalLayout {
+            spacing: 10px;
+            height: 36px;
+            PageHeading {
+                title: @tr("Clean");
+                note: root.narrow ? "" : root.scanned;
+            }
+            Rectangle {
+                width: root.narrow ? 200px : 240px;
+                height: 32px;
+                border-radius: 6px;
+                background: Theme.window-bg;
+                border-width: 1px;
+                border-color: search-input.has-focus ? Theme.accent : Theme.stroke-strong;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: Icons.search;
+                            colorize: Theme.text-3;
+                            width: 14px;
+                            height: 14px;
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Button {
-                            text: @tr("Scan again");
-                            clicked => { root.rescan(); }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        search-input := TextInput {
+                            width: parent.width;
+                            height: parent.height;
+                            text <=> root.search;
+                            font-size: Theme.caption;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            single-line: true;
+                            edited => { root.search-edited(self.text); }
+                            accepted => { root.search-done(); }
                         }
-                        Button {
-                            horizontal-stretch: 1;
-                            text: @tr("Clean selected {}", root.chosen);
-                            primary: true;
-                            glow: true;
-                            enabled: root.runnable;
-                            clicked => { root.clean(); }
+                        if search-input.text == "": Text {
+                            x: 0;
+                            text: @tr("Search names or paths");
+                            font-size: Theme.caption;
+                            color: Theme.text-3;
+                            vertical-alignment: center;
                         }
                     }
-                    if root.notice != "": Text {
-                        text: root.notice;
-                        font-size: Theme.caption;
-                        color: Theme.caution;
-                        wrap: word-wrap;
-                    }
-                }
-                list := VerticalLayout {
-                    horizontal-stretch: 1;
-                    if !root.any-results: Text {
-                        text: @tr("Nothing to clean was found.");
-                        color: Theme.text-2;
-                        horizontal-alignment: center;
-                    }
-                    ListView {
-                        vertical-stretch: 1;
-                        for card in root.cards: VerticalLayout {
-                            padding-right: 12px;
-                            padding-bottom: 8px;
-                            if card.header >= 0: GroupHeader { group: card.header; }
-                            ResultRow {
-                                card: card;
-                                narrow: false;
-                                open => { root.open-card(card.id); }
-                                toggle => { root.toggle-card(card.id); }
+                    if !root.narrow: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 20px;
+                            width: kbd.preferred-width + 10px;
+                            border-radius: 4px;
+                            border-width: 1px;
+                            border-color: Theme.stroke-strong;
+                            kbd := Text {
+                                text: "Ctrl F";
+                                font-size: Theme.caption-small;
+                                color: Theme.text-2;
                             }
                         }
                     }
                 }
             }
+            sort-button := ToolButton {
+                icon: Icons.sort;
+                label: @tr("Sort");
+                value: HowText.sort(root.sort);
+                clicked => {
+                    root.menu-x = self.x;
+                    root.menu = root.menu == 1 ? 0 : 1;
+                }
+            }
+            ToolButton {
+                icon: Icons.filter;
+                label: @tr("Category");
+                value: root.categories[0] && root.categories[1] && root.categories[2] && root.categories[3] && root.categories[4] ? @tr("All") : @tr("Some");
+                active: !(root.categories[0] && root.categories[1] && root.categories[2] && root.categories[3] && root.categories[4]);
+                clicked => {
+                    root.menu-x = self.x;
+                    root.menu = root.menu == 2 ? 0 : 2;
+                }
+            }
+            ToolButton {
+                label: @tr("Risk");
+                value: root.risks[0] && root.risks[1] && root.risks[2] ? @tr("All") : @tr("Some");
+                active: !(root.risks[0] && root.risks[1] && root.risks[2]);
+                clicked => {
+                    root.menu-x = self.x;
+                    root.menu = root.menu == 3 ? 0 : 3;
+                }
+            }
+            if root.ignored.length > 0: Rectangle {
+                width: ignored-row.preferred-width;
+                ignored-row := HorizontalLayout {
+                    spacing: 6px;
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: Icons.eye-off;
+                            colorize: Theme.accent;
+                            width: 14px;
+                            height: 14px;
+                        }
+                    }
+                    Text {
+                        text: @tr("{} ignored", root.ignored.length);
+                        font-size: Theme.caption;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.menu-x = parent.x + parent.width - 300px;
+                        root.menu = root.menu == 4 ? 0 : 4;
+                    }
+                }
+            }
+        }
 
-            // One column: the summary shrinks to one row above the list.
-            if root.narrow: VerticalLayout {
-                padding: Theme.page-padding;
-                padding-top: 8px;
-                spacing: 12px;
-                Surface {
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 1;
+            // The summary on the left (above the list when narrow).
+            if !root.narrow: VerticalLayout {
+                width: 320px;
+                spacing: 16px;
+                alignment: start;
+                Summary {
+                    chosen-number: root.chosen-number;
+                    chosen-unit: root.chosen-unit;
+                    chosen-count: root.chosen-count;
+                    direct: root.direct;
+                    recycled: root.recycled;
+                    unknown-names: root.unknown-names;
+                    segments: root.segments;
+                    legend: root.legend;
+                    filter: root.filter;
+                    busy: root.busy;
+                    progress: root.progress;
+                    done-count: root.done-count;
+                    total-count: root.total-count;
+                    session: root.session;
+                    session-detail: root.session-detail;
+                    set-filter(c) => { root.set-filter(c); }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Button {
+                        text: root.busy ? @tr("Cancel") : @tr("Scan again");
+                        icon: root.busy ? Icons.dismiss : Icons.rescan;
+                        clicked => {
+                            if root.busy {
+                                root.cancel();
+                            } else {
+                                root.rescan();
+                            }
+                        }
+                    }
+                    Button {
+                        horizontal-stretch: 1;
+                        text: root.busy ? @tr("Cleaning…") : @tr("Clean selected {}", root.chosen);
+                        primary: true;
+                        glow: true;
+                        enabled: root.runnable && !root.busy;
+                        clicked => { root.clean(); }
+                    }
+                }
+                if root.needs-admin: Notice {
+                    caution: true;
+                    icon: Icons.shield;
+                    title: @tr("Some items need administrator rights");
+                    detail: @tr("Restart diskmate as administrator to clean them.");
+                }
+                if root.needs-admin: HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: @tr("Restart as administrator");
+                        icon: Icons.shield;
+                        clicked => { root.restart-admin(); }
+                    }
+                }
+                if root.notice != "": Text {
+                    text: root.notice;
+                    font-size: Theme.caption;
+                    color: Theme.caution;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 8px;
+                if root.narrow: Surface {
                     border-radius: 12px;
                     HorizontalLayout {
-                        padding: 16px;
+                        padding: 14px;
                         spacing: 16px;
                         Ring {
-                            size: 120px;
+                            size: 96px;
                             thickness: 10px;
                             segments: root.segments;
+                            reveal: root.busy ? root.progress : 1;
                         }
                         VerticalLayout {
                             alignment: center;
                             spacing: 4px;
                             horizontal-stretch: 1;
                             Text {
-                                text: @tr("Selected to free");
+                                text: root.session != "" ? root.session : root.busy ? @tr("{} / {} items", root.done-count, root.total-count) : @tr("Selected to free");
                                 font-size: Theme.caption;
-                                color: Theme.text-2;
+                                color: root.session != "" ? Theme.success : Theme.text-2;
+                                overflow: elide;
                             }
                             HorizontalLayout {
                                 alignment: start;
                                 Figure {
-                                    number: root.chosen-number;
-                                    unit: root.chosen-unit;
-                                    size: 36px;
+                                    number: root.busy ? round(root.progress * 100) : root.chosen-number;
+                                    unit: root.busy ? "%" : root.chosen-unit;
+                                    size: 32px;
                                 }
-                            }
-                            SplitLine {
-                                icon: Icons.delete;
-                                label: @tr("Freed directly");
-                                value: root.direct;
                             }
                             SplitLine {
                                 icon: Icons.recycle;
@@ -504,356 +1214,159 @@ export component ResultsPage inherits Rectangle {
                         }
                         VerticalLayout {
                             alignment: center;
-                            spacing: 10px;
+                            spacing: 8px;
                             Button {
-                                text: @tr("Clean selected {}", root.chosen);
+                                text: root.busy ? @tr("Cleaning…") : @tr("Clean selected {}", root.chosen);
                                 primary: true;
-                                glow: true;
-                                enabled: root.runnable;
+                                enabled: root.runnable && !root.busy;
                                 clicked => { root.clean(); }
                             }
                             Button {
-                                text: @tr("Scan again");
-                                clicked => { root.rescan(); }
+                                text: root.busy ? @tr("Cancel") : @tr("Scan again");
+                                clicked => {
+                                    if root.busy {
+                                        root.cancel();
+                                    } else {
+                                        root.rescan();
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                if root.notice != "": Text {
-                    text: root.notice;
-                    font-size: Theme.caption;
-                    color: Theme.caution;
-                    wrap: word-wrap;
-                }
-                if !root.any-results: Text {
-                    text: @tr("Nothing to clean was found.");
-                    color: Theme.text-2;
-                    horizontal-alignment: center;
-                }
-                ListView {
+                if root.cards.length == 0 && root.filtered: EmptyState {
                     vertical-stretch: 1;
-                    for card in root.cards: VerticalLayout {
+                    icon: Icons.search;
+                    title: root.search != "" ? @tr("Nothing found for \"{}\"", root.search) : @tr("Nothing matches the filters");
+                    text: @tr("Try another word, or clear the category and risk filters. Ignored items are not searched.");
+                    action: @tr("Clear filters");
+                    act => { root.clear-filters(); }
+                }
+                if root.cards.length == 0 && !root.filtered: EmptyState {
+                    vertical-stretch: 1;
+                    icon: Icons.check;
+                    tone: 1;
+                    title: @tr("Nothing to clean was found.");
+                    text: @tr("Scan again in a few days to see whether new caches have built up.");
+                }
+                if root.all-safe-cleaned && root.cards.length > 0: Notice {
+                    icon: Icons.check;
+                    icon-color: Theme.success;
+                    title: @tr("Nothing on C: is safe to clean any more");
+                    detail: @tr("What is left needs your decision or a move. Scan again in a few days to see whether new caches have built up.");
+                }
+                list := ListView {
+                    vertical-stretch: 1;
+                    visible: root.cards.length > 0;
+                    for card[i] in root.cards: VerticalLayout {
                         padding-right: 12px;
-                        padding-bottom: 8px;
-                        if card.header >= 0: GroupHeader { group: card.header; }
-                        ResultRow {
+                        padding-bottom: card.hidden ? 0px : 8px;
+                        if card.header >= 0: GroupHeader {
+                            group: card.header;
+                            count: root.cleaned-count;
+                            open: root.cleaned-open;
+                            toggled => { root.toggle-cleaned(); }
+                        }
+                        if !card.hidden: ResultRow {
                             card: card;
-                            narrow: true;
-                            open => { root.open-card(card.id); }
-                            toggle => { root.toggle-card(card.id); }
+                            narrow: root.narrow;
+                            busy: root.busy;
+                            current: root.cursor == i;
+                            explain: root.detail-explain;
+                            command: root.detail-command;
+                            per-path: root.detail-per-path;
+                            actionable: root.detail-actionable;
+                            runnable: root.detail-runnable;
+                            checked-count: root.detail-checked-count;
+                            chosen: root.detail-chosen;
+                            paths: card.expanded ? root.detail-paths : [];
+                            group: root.detail-group;
+                            destination <=> root.detail-destination;
+                            open => {
+                                root.cursor-moved(i);
+                                root.open-card(card.id);
+                            }
+                            toggle => {
+                                root.cursor-moved(i);
+                                root.toggle-card(card.id);
+                            }
+                            menu(x, y) => {
+                                root.cursor-moved(i);
+                                root.card-menu(card.id, x, y);
+                            }
+                            path-toggled(row, on) => { root.path-toggled(row, on); }
+                            path-menu(row, x, y) => { root.path-menu(row, x, y); }
+                            accepted => { root.detail-accept(); }
+                            open-folder => { root.open-folder(card.id); }
+                            restore => { root.restore-card(card.id); }
+                            retry => { root.retry-card(card.id); }
                         }
                     }
                 }
             }
         }
     }
-}
 
-component StatBox inherits Rectangle {
-    in property <string> label;
-    in property <string> value;
-    in property <bool> highlight;
-    border-radius: 10px;
-    background: Theme.dark ? #FFFFFF08 : #00000005;
-    border-width: 1px;
-    border-color: root.highlight ? Theme.accent.with-alpha(0.6) : Theme.stroke;
-    VerticalLayout {
-        padding: 14px;
-        spacing: 2px;
-        Text {
-            text: root.label;
-            font-size: Theme.caption;
-            color: Theme.text-2;
-        }
-        Text {
-            text: root.value;
-            font-family: Theme.font-number;
-            font-size: Theme.stat;
-            font-weight: 600;
-            color: root.highlight ? Theme.accent : Theme.text;
-        }
+    // Toolbar menus.
+    if root.menu > 0: TouchArea {
+        clicked => { root.menu = 0; }
     }
-}
-
-export component Drawer inherits Rectangle {
-    in property <string> name;
-    in property <int> category;
-    in property <int> icon;
-    // Group: 0 safe, 1 needs confirming, 2 better moved.
-    in property <int> group;
-    in property <int> how;
-    in property <string> used;
-    in property <string> chosen;
-    in property <string> explain;
-    in property <string> command;
-    in property <bool> per-path;
-    in property <bool> actionable;
-    in property <bool> runnable;
-    in property <int> checked-count;
-    in property <[PathRow]> paths;
-    in-out property <string> destination;
-    callback close();
-    callback path-toggled(int, bool);
-    callback accepted();
-
-    property <bool> shown;
-    init => {
-        root.shown = true;
-        keys.focus();
-    }
-
-    background: root.shown ? Theme.scrim : transparent;
-    animate background { duration: 150ms; }
-    TouchArea {
-        clicked => { root.close(); }
-    }
-    keys := FocusScope {
-        key-pressed(event) => {
-            if event.text == Key.Escape {
-                root.close();
-                return accept;
-            }
-            return reject;
-        }
-    }
-
-    panel := Rectangle {
-        width: min(520px, parent.width);
-        x: root.shown ? parent.width - self.width : parent.width;
-        animate x { duration: 200ms; easing: ease-out; }
-        height: parent.height;
-        background: Theme.card;
+    if root.menu > 0: Rectangle {
+        x: clamp(root.menu-x + 8px, 0px, root.width - self.width - 8px);
+        y: 52px;
+        width: root.menu == 4 ? 300px : 220px;
+        height: menu-items.preferred-height;
+        background: Theme.flyout;
+        border-radius: 8px;
         border-width: 1px;
         border-color: Theme.stroke;
         drop-shadow-blur: 28px;
         drop-shadow-offset-y: 8px;
         drop-shadow-color: Theme.shadow;
-        // Swallow clicks so they do not close the drawer.
         TouchArea { }
-        VerticalLayout {
-            VerticalLayout {
-                padding: 24px;
-                padding-bottom: 12px;
-                spacing: 16px;
-                vertical-stretch: 1;
+        menu-items := VerticalLayout {
+            padding: 4px;
+            if root.menu == 1: VerticalLayout {
+                for kind in [0, 1, 2]: MenuLine {
+                    text: HowText.sort(kind);
+                    checked: root.sort == kind;
+                    clicked => {
+                        root.menu = 0;
+                        root.set-sort(kind);
+                    }
+                }
+            }
+            if root.menu == 2: VerticalLayout {
+                for c in [0, 1, 2, 3, 4]: MenuLine {
+                    text: Names.category(c);
+                    check-box: true;
+                    checked: root.categories[c];
+                    clicked => { root.toggle-category(c); }
+                }
+            }
+            if root.menu == 3: VerticalLayout {
+                for r in [0, 1, 2]: MenuLine {
+                    text: HowText.risk(r);
+                    check-box: true;
+                    checked: root.risks[r];
+                    clicked => { root.toggle-risk(r); }
+                }
+            }
+            if root.menu == 4: VerticalLayout {
                 HorizontalLayout {
-                    spacing: 14px;
-                    IconTile {
-                        category: root.category;
-                        icon: Icons.item(root.icon);
-                        size: 40px;
-                    }
-                    VerticalLayout {
-                        spacing: 4px;
-                        horizontal-stretch: 1;
-                        Text {
-                            text: root.name;
-                            font-size: Theme.drawer-title;
-                            font-weight: 600;
-                            color: Theme.text;
-                            wrap: word-wrap;
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            alignment: start;
-                            Tag {
-                                text: root.group == 0 ? @tr("Safe to clean") : root.group == 1 ? @tr("Needs confirming") : @tr("Better moved");
-                                fg: root.group == 1 ? Theme.caution : root.group == 0 ? Theme.success : Theme.accent;
-                                fill: root.group == 1 ? Theme.caution-bg : Theme.hover;
-                            }
-                            Tag { text: Names.category(root.category); }
-                        }
-                    }
-                    VerticalLayout {
-                        alignment: start;
-                        Rectangle {
-                            width: 32px;
-                            height: 32px;
-                            border-radius: 6px;
-                            background: close-touch.has-hover ? Theme.hover : transparent;
-                            Image {
-                                source: Icons.dismiss;
-                                colorize: Theme.text-2;
-                                width: 16px;
-                                height: 16px;
-                            }
-                            close-touch := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.close(); }
-                            }
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 12px;
-                    StatBox {
-                        label: @tr("Uses");
-                        value: root.used;
-                    }
-                    StatBox {
-                        label: root.how == 5 ? @tr("Moved when ticked") : @tr("Freed when ticked");
-                        value: root.chosen;
-                        highlight: true;
-                    }
-                }
-                Text {
-                    text: root.explain;
-                    font-size: Theme.body;
-                    color: Theme.text-2;
-                    wrap: word-wrap;
-                }
-                Notice {
-                    caution: root.how == 2;
-                    icon: Icons.how(root.how);
-                    title: HowText.label(root.how);
-                    detail: root.how == 1 ? @tr("Not moved to the Recycle Bin: the space is freed at once; this cannot be undone.")
-                        : root.how == 2 ? @tr("Ticked files can be restored from the Recycle Bin or from History.")
-                        : root.how == 3 ? root.command
-                        : root.how == 4 ? @tr("Needs administrator rights. Quit Docker Desktop or run wsl --shutdown first.")
-                        : root.how == 5 ? @tr("The ticked folders move to the folder below; a link in the old place keeps programs working.")
-                        : "";
-                }
-                if root.how == 5 && root.actionable: HorizontalLayout {
-                    spacing: 10px;
+                    padding-left: 10px;
+                    height: 28px;
                     Text {
-                        text: @tr("Move to");
-                        font-size: Theme.body;
-                        color: Theme.text-2;
-                        vertical-alignment: center;
-                    }
-                    Rectangle {
-                        height: 34px;
-                        horizontal-stretch: 1;
-                        border-radius: 6px;
-                        background: Theme.window-bg;
-                        border-width: 1px;
-                        border-color: input.has-focus ? Theme.accent : Theme.stroke-strong;
-                        input := TextInput {
-                            x: 10px;
-                            width: parent.width - 20px;
-                            text <=> root.destination;
-                            font-family: Theme.font-mono;
-                            font-size: Theme.caption;
-                            color: Theme.text;
-                            vertical-alignment: center;
-                            single-line: true;
-                        }
-                        if input.text == "": Text {
-                            x: 10px;
-                            text: @tr("For example D:\\diskmate-migrated");
-                            font-size: Theme.caption;
-                            color: Theme.text-3;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    Text {
-                        text: root.per-path ? @tr("Files (ticked {} / {})", root.checked-count, root.paths.length) : @tr("Paths ({})", root.paths.length);
-                        font-size: Theme.body;
-                        font-weight: 600;
-                        color: Theme.text;
-                        horizontal-stretch: 1;
-                    }
-                    Text {
-                        text: @tr("Largest first");
+                        text: @tr("Ignored items are no longer listed");
                         font-size: Theme.caption;
                         color: Theme.text-3;
                         vertical-alignment: center;
                     }
                 }
-                Surface {
-                    vertical-stretch: 1;
-                    min-height: 120px;
-                    ListView {
-                        for row[i] in root.paths: Rectangle {
-                            height: 36px;
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 18px;
-                                spacing: 12px;
-                                if root.per-path && root.actionable: VerticalLayout {
-                                    alignment: center;
-                                    CheckMark {
-                                        checked: row.checked;
-                                        enabled: !row.blocked;
-                                        clicked => { root.path-toggled(i, !row.checked); }
-                                    }
-                                }
-                                Text {
-                                    text: row.path;
-                                    font-family: Theme.font-mono;
-                                    font-size: Theme.caption;
-                                    font-weight: 600;
-                                    color: row.blocked ? Theme.text-3 : Theme.text;
-                                    overflow: elide;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                }
-                                if row.blocked: VerticalLayout {
-                                    alignment: center;
-                                    Tag {
-                                        text: @tr("Protected");
-                                        fg: Theme.critical;
-                                    }
-                                }
-                                Text {
-                                    text: row.age;
-                                    font-size: Theme.caption;
-                                    color: Theme.text-3;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: right;
-                                    min-width: 64px;
-                                }
-                                Text {
-                                    text: row.size;
-                                    font-size: Theme.caption;
-                                    color: Theme.text-2;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: right;
-                                    min-width: 64px;
-                                }
-                            }
-                            if i > 0: Rectangle {
-                                y: 0;
-                                height: 1px;
-                                background: Theme.stroke;
-                            }
-                        }
-                    }
-                }
-            }
-            Rectangle {
-                height: 1px;
-                background: Theme.stroke;
-            }
-            HorizontalLayout {
-                padding: 16px;
-                padding-left: 24px;
-                padding-right: 24px;
-                spacing: 10px;
-                Text {
-                    text: !root.actionable ? @tr("Nothing is done automatically for this item.")
-                        : root.how == 5 ? @tr("Moving starts right away, after you confirm.")
-                        : @tr("Back in the list, everything ticked is cleaned together.");
-                    font-size: Theme.caption;
-                    color: Theme.text-2;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    wrap: word-wrap;
-                }
-                Button {
-                    text: root.actionable ? @tr("Cancel") : @tr("Close");
-                    clicked => { root.close(); }
-                }
-                if root.actionable: Button {
-                    primary: true;
-                    enabled: root.runnable;
-                    text: root.how == 5 ? @tr("Move")
-                        : root.group == 0 ? @tr("Save ticks")
-                        : root.per-path ? @tr("Add to cleaning ({} items)", root.checked-count)
-                        : @tr("Add to cleaning");
-                    clicked => { root.accepted(); }
+                for item in root.ignored: MenuLine {
+                    text: item.name;
+                    action: @tr("Restore");
+                    clicked => { root.restore-ignored(item.id); }
                 }
             }
         }

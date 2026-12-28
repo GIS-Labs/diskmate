@@ -8,7 +8,7 @@ export struct Segment {
     start: float,
     length: float,
     // Category index (see Theme.category); -1 for the plain "used" part
-    // on the home page.
+    // of a drive, -2 for it in the caution colour (below the alert line).
     category: int,
 }
 
@@ -93,6 +93,8 @@ export component Ring inherits Rectangle {
     in property <bool> glow: Theme.dark;
     in property <float> reveal: 1;
     in property <bool> gaps: true;
+    // Draws the plain "used" part (-1) in the caution colour.
+    in property <bool> caution;
     width: size;
     height: size;
     // Segment ends are rounded: leave 4 px between them.
@@ -109,7 +111,7 @@ export component Ring inherits Rectangle {
         thickness: root.thickness;
         target-start: segment.start * root.reveal;
         target-length: segment.length * root.reveal;
-        color: segment.category < 0 ? Theme.text-3 : Theme.category(segment.category);
+        color: segment.category == -2 || (segment.category == -1 && root.caution) ? Theme.caution : segment.category < 0 ? Theme.text-3 : Theme.category(segment.category);
         glow: root.glow && segment.category >= 0;
         gap: root.gap;
     }
@@ -182,6 +184,28 @@ export component Button inherits Rectangle {
     drop-shadow-blur: root.glow && root.primary && root.enabled && Theme.dark ? 20px : 0;
     drop-shadow-color: #60CDFF59;
     animate background { duration: 100ms; }
+    // Reachable with Tab, pressed with Enter or Space; clicking does not
+    // take the focus away from the page's shortcuts.
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    if focus.has-focus: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: parent.border-radius + 3px;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -380,5 +404,262 @@ export component Figure inherits HorizontalLayout {
             font-weight: 600;
             color: Theme.text-2;
         }
+    }
+}
+
+// On/off switch, 40 x 20.
+export component Toggle inherits Rectangle {
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 40px;
+    height: 20px;
+    border-radius: 10px;
+    background: root.on ? (touch.has-hover && root.enabled ? Theme.accent-hover : Theme.accent) : transparent;
+    border-width: root.on ? 0 : 1px;
+    border-color: Theme.text-2;
+    opacity: root.enabled ? 1 : 0.4;
+    animate background { duration: 100ms; }
+    Rectangle {
+        width: root.on ? 12px : 10px;
+        height: self.width;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        x: root.on ? parent.width - self.width - 4px : 5px;
+        animate x { duration: 120ms; easing: ease-out; }
+        background: root.on ? Theme.on-accent : Theme.text-2;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.on); }
+    }
+}
+
+// Round option button with a label.
+export component Radio inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> checked;
+    callback clicked();
+    spacing: 6px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            border-width: root.checked ? 5px : 1px;
+            border-color: root.checked ? Theme.accent : Theme.text-2;
+            background: root.checked ? Theme.on-accent : radio-touch.has-hover ? Theme.hover : transparent;
+            radio-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.clicked(); }
+            }
+        }
+    }
+    Text {
+        text: root.text;
+        font-size: Theme.body;
+        color: Theme.text;
+        vertical-alignment: center;
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// Whole-number input with a unit, 32 high. Reports the value when Enter
+// is pressed or the box loses focus; out-of-range values are clamped.
+export component NumberBox inherits Rectangle {
+    in property <int> value;
+    in property <int> minimum: 0;
+    in property <int> maximum: 1000;
+    in property <string> unit;
+    in property <bool> enabled: true;
+    callback edited(int);
+    width: 96px;
+    height: 32px;
+    border-radius: 6px;
+    background: Theme.window-bg;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.stroke-strong;
+    opacity: root.enabled ? 1 : 0.45;
+    function commit() {
+        if input.text.is-float() {
+            root.edited(clamp(round(input.text.to-float()), root.minimum, root.maximum));
+        }
+        input.text = root.value;
+    }
+    changed value => { input.text = root.value; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        input := TextInput {
+            text: root.value;
+            enabled: root.enabled;
+            font-size: Theme.body;
+            color: Theme.text;
+            vertical-alignment: center;
+            single-line: true;
+            input-type: number;
+            horizontal-stretch: 1;
+            accepted => { root.commit(); }
+            changed has-focus => {
+                if !self.has-focus {
+                    root.commit();
+                }
+            }
+        }
+        Text {
+            text: root.unit;
+            font-size: Theme.caption;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Small text button in the accent colour ("Restore", "Remove").
+export component LinkButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 24px;
+    width: label.preferred-width + 8px;
+    border-radius: 4px;
+    background: link-touch.has-hover && root.enabled ? Theme.hover : transparent;
+    label := Text {
+        text: root.text;
+        font-size: Theme.caption;
+        color: root.enabled ? Theme.accent : Theme.text-3;
+        vertical-alignment: center;
+    }
+    link-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Square button with only an icon (close a toast, a dialog).
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <length> size: 28px;
+    callback clicked();
+    width: root.size;
+    height: root.size;
+    border-radius: 6px;
+    background: icon-touch.has-hover ? Theme.hover : transparent;
+    Image {
+        source: root.icon;
+        colorize: Theme.text-2;
+        width: 14px;
+        height: 14px;
+    }
+    icon-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A key as drawn in the shortcut list.
+export component Kbd inherits Rectangle {
+    in property <string> text;
+    height: 22px;
+    width: max(24px, label.preferred-width + 14px);
+    border-radius: 4px;
+    background: Theme.hover;
+    border-width: 1px;
+    border-color: Theme.stroke-strong;
+    label := Text {
+        text: root.text;
+        font-size: Theme.caption;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Empty state or error: what happened, what it means, what to do next,
+// with a button that fixes it.
+export component EmptyState inherits VerticalLayout {
+    in property <image> icon;
+    // 0 empty (text-2), 1 success, 2 caution, 3 critical.
+    in property <int> tone;
+    in property <string> title;
+    in property <string> text;
+    in property <string> action;
+    in property <string> action-2;
+    callback act();
+    callback act-2();
+    alignment: center;
+    spacing: 8px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: 24px;
+            background: root.tone == 1 ? Theme.success-bg : root.tone == 2 ? Theme.caution-bg : root.tone == 3 ? Theme.critical-bg : Theme.hover;
+            Image {
+                source: root.icon;
+                colorize: root.tone == 1 ? Theme.success : root.tone == 2 ? Theme.caution : root.tone == 3 ? Theme.critical : Theme.text-2;
+                width: 24px;
+                height: 24px;
+            }
+        }
+    }
+    Text {
+        text: root.title;
+        font-size: Theme.group;
+        font-weight: 600;
+        color: Theme.text;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.text;
+        font-size: Theme.caption;
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.action != "" || root.action-2 != "": HorizontalLayout {
+        alignment: center;
+        spacing: 10px;
+        padding-top: 8px;
+        if root.action != "": Button {
+            text: root.action;
+            primary: true;
+            clicked => { root.act(); }
+        }
+        if root.action-2 != "": Button {
+            text: root.action-2;
+            clicked => { root.act-2(); }
+        }
+    }
+}
+
+// Page heading: 20 px title with a smaller note beside it.
+export component PageHeading inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> note;
+    spacing: 12px;
+    Text {
+        text: root.title;
+        font-size: Theme.page-title;
+        font-weight: 600;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    Text {
+        text: root.note;
+        font-size: Theme.caption;
+        color: Theme.text-2;
+        vertical-alignment: center;
+        overflow: elide;
+        horizontal-stretch: 1;
     }
 }

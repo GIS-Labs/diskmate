@@ -102,22 +102,19 @@ fn on_tray_event(weak: Weak<AppWindow>) -> impl Fn(TrayEvent) + 'static {
             TrayEvent::NotificationClicked => show_overview(&w),
             TrayEvent::Scan => {
                 if !w.get_scanning() && !w.get_exec_running() {
-                    w.invoke_go(0);
+                    w.invoke_go(ui::page::CLEAN);
                     w.invoke_start_scan();
                 }
             }
-            // The appearance menu is all there is to set in the window for
-            // now; the settings page (GT-188) takes over this entry.
-            TrayEvent::Settings => w.set_menu_open(true),
+            TrayEvent::Settings => w.invoke_go(ui::page::SETTINGS),
         }
     }
 }
 
-/// The page a low-space notification leads to: the cleaning page with the
-/// system drive's current free space. The overview page (GT-188) replaces
-/// it.
+/// The page a low-space notification leads to: the overview, with the
+/// system drive's current free space.
 fn show_overview(w: &AppWindow) {
-    w.invoke_go(0);
+    w.invoke_go(ui::page::OVERVIEW);
     ui::refresh_disk(w);
 }
 

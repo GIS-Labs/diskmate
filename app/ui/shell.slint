@@ -1,0 +1,817 @@
+// The frame around the pages (docs/design/v0.3): the navigation rail, the
+// cleaning result toast, the right-click menu, the first-start guide, the
+// shortcut list and the pages that come later.
+
+import { Theme, Icons } from "theme.slint";
+import { Button, PillButton, Surface, Toggle, NumberBox, IconButton, Kbd, EmptyState, PageHeading, Ring, Segment, Figure } from "widgets.slint";
+import { BackgroundSettings } from "background.slint";
+
+component NavButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> current;
+    in property <bool> dim;
+    in property <bool> dot;
+    callback clicked();
+    width: 64px;
+    height: 54px;
+    border-radius: 6px;
+    background: root.current || touch.has-hover ? Theme.hover : transparent;
+    opacity: root.dim && !root.current ? 0.5 : 1;
+    if root.current: Rectangle {
+        x: -6px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                Image {
+                    source: root.icon;
+                    colorize: root.current ? Theme.accent : Theme.text-2;
+                    width: 20px;
+                    height: 20px;
+                }
+                if root.dot: Rectangle {
+                    x: 15px;
+                    y: -2px;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.caution;
+                }
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.caption-small;
+            font-weight: root.current ? 600 : 400;
+            color: root.current ? Theme.text : Theme.text-2;
+            horizontal-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Page numbers, shared by the rail, AppWindow.go and ui.rs.
+export global Pages {
+    out property <int> overview: 0;
+    out property <int> clean: 1;
+    out property <int> growth: 2;
+    out property <int> migrate: 3;
+    out property <int> software: 4;
+    out property <int> disks: 5;
+    out property <int> history: 6;
+    out property <int> settings: 7;
+    out property <int> about: 8;
+    out property <int> space-map: 9;
+}
+
+// The navigation rail on the left, 76 wide.
+export component NavRail inherits Rectangle {
+    in property <int> page;
+    // A scan, a cleaning or a move is running: the other entries are dimmed
+    // (they still work; the work goes on).
+    in property <bool> busy;
+    // Free space on C: is below the alert line.
+    in property <bool> low;
+    callback go(int);
+    width: Theme.nav-width;
+    VerticalLayout {
+        padding-top: 4px;
+        padding-bottom: 12px;
+        alignment: space-between;
+        VerticalLayout {
+            spacing: 2px;
+            alignment: start;
+            for entry in [
+                { page: 0, text: @tr("Overview"), icon: Icons.home },
+                { page: 1, text: @tr("Clean"), icon: Icons.broom },
+                { page: 2, text: @tr("Growth"), icon: Icons.growth },
+                { page: 3, text: @tr("Migrate"), icon: Icons.migrate },
+                { page: 4, text: @tr("Software"), icon: Icons.apps },
+                { page: 5, text: @tr("Disks"), icon: Icons.hard-drive },
+            ]: HorizontalLayout {
+                alignment: center;
+                NavButton {
+                    text: entry.text;
+                    icon: entry.icon;
+                    current: root.page == entry.page || (entry.page == 5 && root.page == 9);
+                    dim: root.busy;
+                    dot: entry.page == 0 && root.low;
+                    clicked => { root.go(entry.page); }
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            for entry in [
+                { page: 6, text: @tr("History"), icon: Icons.history },
+                { page: 7, text: @tr("Settings"), icon: Icons.settings },
+            ]: HorizontalLayout {
+                alignment: center;
+                NavButton {
+                    text: entry.text;
+                    icon: entry.icon;
+                    current: root.page == entry.page || (entry.page == 7 && root.page == 8);
+                    dim: root.busy;
+                    clicked => { root.go(entry.page); }
+                }
+            }
+        }
+    }
+}
+
+// Pages that GT-189 fills in.
+export component LaterPage inherits Rectangle {
+    in property <string> title;
+    in property <image> icon;
+    in property <string> text;
+    in property <string> action;
+    callback act();
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: Theme.page-padding;
+        padding-top: 12px;
+        spacing: 16px;
+        HorizontalLayout {
+            height: 36px;
+            PageHeading { title: root.title; }
+        }
+        Surface {
+            vertical-stretch: 1;
+            border-radius: 12px;
+            EmptyState {
+                icon: root.icon;
+                title: @tr("Coming in the next update");
+                text: root.text;
+                action: root.action;
+                act => { root.act(); }
+            }
+        }
+    }
+}
+
+// The bar at the bottom after cleaning: what was deleted directly, what
+// went to the Recycle Bin, and putting the latter back.
+export component Toast inherits Rectangle {
+    in property <string> text;
+    in property <string> restore;
+    in property <bool> busy;
+    out property <bool> hovered: touch.has-hover;
+    callback restore-clicked();
+    callback closed();
+    width: min(row.preferred-width, 900px);
+    height: 48px;
+    background: Theme.flyout;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: Theme.shadow;
+    touch := TouchArea { }
+    row := HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 10px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: Icons.check;
+                colorize: Theme.success;
+                width: 16px;
+                height: 16px;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.body;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.restore != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 28px;
+                width: restore-row.preferred-width;
+                border-radius: 6px;
+                background: restore-touch.has-hover ? Theme.card-hover : Theme.card;
+                border-width: 1px;
+                border-color: Theme.stroke-strong;
+                opacity: root.busy ? 0.5 : 1;
+                restore-row := HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: Icons.undo;
+                            colorize: Theme.accent;
+                            width: 14px;
+                            height: 14px;
+                        }
+                    }
+                    Text {
+                        text: root.restore;
+                        font-size: Theme.caption;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                }
+                restore-touch := TouchArea {
+                    enabled: !root.busy;
+                    mouse-cursor: pointer;
+                    clicked => { root.restore-clicked(); }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.dismiss;
+                clicked => { root.closed(); }
+            }
+        }
+    }
+}
+
+component ContextLine inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> key;
+    in property <string> detail;
+    callback clicked();
+    height: root.detail != "" ? 66px : 34px;
+    border-radius: 4px;
+    background: line-touch.has-hover ? Theme.hover : transparent;
+    line-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: root.detail != "" ? start : center;
+            padding-top: root.detail != "" ? 9px : 0;
+            Image {
+                source: root.icon;
+                colorize: Theme.text-2;
+                width: 16px;
+                height: 16px;
+            }
+        }
+        VerticalLayout {
+            alignment: root.detail != "" ? start : center;
+            padding-top: root.detail != "" ? 7px : 0;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.text;
+                font-size: Theme.body;
+                color: Theme.text;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: Theme.caption-small;
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+        }
+        if root.key != "": Text {
+            text: root.key;
+            font-size: Theme.caption-small;
+            color: Theme.text-3;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The right-click menu of an item (kind 1) or one of its files (kind 2).
+export component ContextMenu inherits Rectangle {
+    in property <int> kind;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    // 0 open in Explorer, 1 copy the path, 2 expand, 3 ignore.
+    callback picked(int);
+    callback dismissed();
+    TouchArea {
+        clicked => { root.dismissed(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.dismissed();
+            }
+        }
+    }
+    menu := Rectangle {
+        x: min(root.menu-x, root.width - self.width - 8px);
+        y: min(root.menu-y, root.height - self.height - 8px);
+        width: 248px;
+        height: items.preferred-height;
+        background: Theme.flyout;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow;
+        TouchArea { }
+        items := VerticalLayout {
+            padding: 4px;
+            ContextLine {
+                icon: Icons.folder;
+                text: @tr("Open in Explorer");
+                key: "Enter";
+                clicked => { root.picked(0); }
+            }
+            ContextLine {
+                icon: Icons.copy;
+                text: @tr("Copy path");
+                key: "Ctrl+C";
+                clicked => { root.picked(1); }
+            }
+            if root.kind == 1: ContextLine {
+                icon: Icons.info;
+                text: @tr("Show details");
+                key: "→";
+                clicked => { root.picked(2); }
+            }
+            if root.kind == 1: Rectangle {
+                height: 9px;
+                Rectangle {
+                    height: 1px;
+                    background: Theme.stroke;
+                }
+            }
+            if root.kind == 1: ContextLine {
+                icon: Icons.eye-off;
+                text: @tr("Ignore, don't show again");
+                detail: @tr("Later scans no longer list it. Restore it in Settings → Excluded and ignored.");
+                clicked => { root.picked(3); }
+            }
+        }
+    }
+}
+
+component Dots inherits HorizontalLayout {
+    in property <int> step;
+    spacing: 4px;
+    for i in [0, 1, 2]: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: i == root.step ? 18px : 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: i == root.step ? Theme.accent : Theme.stroke-strong;
+        }
+    }
+}
+
+component Promise inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> text;
+    height: 110px;
+    border-radius: 8px;
+    background: Theme.hover;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                colorize: Theme.accent;
+                width: 18px;
+                height: 18px;
+            }
+        }
+        Text {
+            text: root.title;
+            font-size: Theme.body;
+            font-weight: 600;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.caption;
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component GuideRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> first;
+    height: root.detail != "" ? 60px : 46px;
+    if !root.first: Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.stroke;
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                colorize: Theme.text-2;
+                width: 16px;
+                height: 16px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                font-size: Theme.body;
+                color: Theme.text;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: Theme.caption;
+                color: Theme.text-2;
+            }
+        }
+        @children
+    }
+}
+
+// First start: what diskmate does, the alert, the first scan.
+export component Onboarding inherits Rectangle {
+    in-out property <int> step;
+    in property <string> free-number;
+    in property <string> free-unit;
+    in property <[Segment]> disk-segments;
+    callback finished();
+    callback scan();
+    background: Theme.scrim;
+    TouchArea { }
+    Rectangle {
+        width: min(560px, parent.width - 40px);
+        height: body.preferred-height;
+        background: Theme.card;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow;
+        body := VerticalLayout {
+            padding: 32px;
+            padding-bottom: 24px;
+            spacing: 18px;
+            if root.step == 0: VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("icons/app.svg");
+                        width: 44px;
+                        height: 44px;
+                    }
+                }
+                Text {
+                    text: @tr("Welcome to diskmate");
+                    font-size: Theme.title;
+                    font-weight: 600;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: @tr("See what fills up your C: drive and whether each item can go; move folders that keep growing; get a note before it is full.");
+                    font-size: Theme.body;
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    padding-top: 8px;
+                    Promise {
+                        horizontal-stretch: 1;
+                        icon: Icons.shield;
+                        title: @tr("Look first");
+                        text: @tr("Scanning only reads; nothing is changed");
+                    }
+                    Promise {
+                        horizontal-stretch: 1;
+                        icon: Icons.recycle;
+                        title: @tr("Get it back");
+                        text: @tr("Your own files go to the Recycle Bin first");
+                    }
+                    Promise {
+                        horizontal-stretch: 1;
+                        icon: Icons.undo;
+                        title: @tr("Undo");
+                        text: @tr("Cleaning and moving are kept in History");
+                    }
+                }
+            }
+            if root.step == 1: VerticalLayout {
+                spacing: 12px;
+                Text {
+                    text: @tr("A note before it is full");
+                    font-size: Theme.title;
+                    font-weight: 600;
+                    color: Theme.text;
+                }
+                Text {
+                    text: @tr("diskmate can stay in the notification area and look at the free space every 10 minutes, using next to nothing.");
+                    font-size: Theme.body;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                Surface {
+                    VerticalLayout {
+                        GuideRow {
+                            first: true;
+                            icon: Icons.alert;
+                            title: @tr("C: has less free than");
+                            detail: @tr("Shows a Windows notification");
+                            VerticalLayout {
+                                alignment: center;
+                                NumberBox {
+                                    value: BackgroundSettings.low-space-gb > 0 ? BackgroundSettings.low-space-gb : 20;
+                                    minimum: 1;
+                                    maximum: 500;
+                                    unit: "GB";
+                                    edited(gb) => { BackgroundSettings.set-low-space-gb(gb); }
+                                }
+                            }
+                        }
+                        GuideRow {
+                            icon: Icons.desktop;
+                            title: @tr("Show an icon in the notification area");
+                            VerticalLayout {
+                                alignment: center;
+                                Toggle {
+                                    on: BackgroundSettings.tray;
+                                    toggled(on) => { BackgroundSettings.set-tray(on); }
+                                }
+                            }
+                        }
+                        GuideRow {
+                            icon: Icons.power;
+                            title: @tr("Start with Windows");
+                            detail: @tr("Off by default; you can turn it on later in Settings");
+                            VerticalLayout {
+                                alignment: center;
+                                Toggle {
+                                    on: BackgroundSettings.autostart;
+                                    toggled(on) => { BackgroundSettings.set-autostart(on); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.step == 2: VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: center;
+                    Ring {
+                        size: 140px;
+                        thickness: 10px;
+                        segments: root.disk-segments;
+                        gaps: false;
+                        VerticalLayout {
+                            alignment: center;
+                            Figure {
+                                number: root.free-number;
+                                unit: root.free-unit;
+                                size: 24px;
+                                unit-size: 13px;
+                            }
+                            Text {
+                                text: @tr("Free on C:");
+                                font-size: Theme.caption;
+                                color: Theme.text-2;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: @tr("Your first scan");
+                    font-size: Theme.title;
+                    font-weight: 600;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: @tr("About 10 to 30 seconds. When the whole drive can be read, a summary is kept, so next time you can see which folders grow.");
+                    font-size: Theme.body;
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text {
+                        text: @tr("Press");
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                    Kbd { text: "F1"; }
+                    Text {
+                        text: @tr("for the keyboard shortcuts at any time");
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Dots {
+                    step: root.step;
+                }
+                Text {
+                    text: (root.step + 1) + " / 3";
+                    font-size: Theme.caption;
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: root.step == 0 ? @tr("Skip") : @tr("Back");
+                    clicked => {
+                        if root.step == 0 {
+                            root.finished();
+                        } else {
+                            root.step -= 1;
+                        }
+                    }
+                }
+                Button {
+                    text: root.step == 2 ? @tr("Start scan") : @tr("Next");
+                    primary: true;
+                    glow: true;
+                    clicked => {
+                        if root.step == 2 {
+                            root.scan();
+                            root.finished();
+                        } else {
+                            root.step += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component ShortcutLine inherits Rectangle {
+    in property <[string]> keys;
+    in property <string> text;
+    in property <bool> first;
+    min-height: 34px;
+    if !root.first: Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.stroke;
+    }
+    HorizontalLayout {
+        spacing: 16px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        HorizontalLayout {
+            width: 110px;
+            spacing: 4px;
+            alignment: start;
+            for key in root.keys: VerticalLayout {
+                alignment: center;
+                Kbd { text: key; }
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.caption;
+            color: Theme.text;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+// The shortcut list (F1).
+export component Shortcuts inherits Rectangle {
+    callback closed();
+    background: Theme.scrim;
+    TouchArea {
+        clicked => { root.closed(); }
+    }
+    Rectangle {
+        width: min(720px, parent.width - 40px);
+        height: body.preferred-height;
+        background: Theme.card;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow;
+        TouchArea { }
+        body := VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: Icons.keyboard;
+                        colorize: Theme.text-2;
+                        width: 18px;
+                        height: 18px;
+                    }
+                }
+                Text {
+                    text: @tr("Keyboard shortcuts");
+                    font-size: Theme.drawer-title;
+                    font-weight: 600;
+                    color: Theme.text;
+                    horizontal-stretch: 1;
+                }
+                IconButton {
+                    icon: Icons.dismiss;
+                    clicked => { root.closed(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 24px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    Text {
+                        text: @tr("Everywhere");
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        height: 24px;
+                    }
+                    ShortcutLine { first: true; keys: ["Ctrl", "1 – 6"]; text: @tr("Go to Overview, Clean, Growth, Migrate, Software, Disks"); }
+                    ShortcutLine { keys: ["Ctrl", ","]; text: @tr("Settings"); }
+                    ShortcutLine { keys: ["F5"]; text: @tr("Scan again"); }
+                    ShortcutLine { keys: ["F1"]; text: @tr("Shortcut list (this window)"); }
+                    ShortcutLine { keys: ["Esc"]; text: @tr("Close menus and dialogs, fold the expanded item"); }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    Text {
+                        text: @tr("Clean page");
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        height: 24px;
+                    }
+                    ShortcutLine { first: true; keys: ["Ctrl", "F"]; text: @tr("Search"); }
+                    ShortcutLine { keys: ["↑↓"]; text: @tr("Move in the list"); }
+                    ShortcutLine { keys: [@tr("Space")]; text: @tr("Tick / untick"); }
+                    ShortcutLine { keys: ["→←"]; text: @tr("Expand / fold"); }
+                    ShortcutLine { keys: ["Enter"]; text: @tr("Open in Explorer"); }
+                    ShortcutLine { keys: ["Ctrl", "C"]; text: @tr("Copy path"); }
+                    ShortcutLine { keys: ["Shift", "F10"]; text: @tr("Right-click menu (or the menu key)"); }
+                    ShortcutLine { keys: ["Ctrl", "Z"]; text: @tr("Put back what just went to the Recycle Bin (while the bar is shown)"); }
+                }
+            }
+            Text {
+                text: @tr("There is no shortcut that deletes: cleaning always takes a button and a confirmation. Every button can be reached with Tab and pressed with Enter or Space.");
+                font-size: Theme.caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
