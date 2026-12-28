@@ -30,6 +30,7 @@ use crate::low_space;
 use crate::overview::{self, Plan};
 use crate::scan_job::{self, Update};
 use crate::space;
+use crate::{disks_page, growth_page, migrate_page, software_page};
 use crate::{
     history, AppSettings, AppWindow, Card, CategoryChip, DriveRow, GrowthRow, HistoryRow,
     IgnoredItem, LegendItem, PathRow, Segment, Suggestion,
@@ -49,7 +50,12 @@ const RELEASES_URL: &str = "https://github.com/GIS-Labs/diskmate/releases";
 pub mod page {
     pub const OVERVIEW: i32 = 0;
     pub const CLEAN: i32 = 1;
+    pub const GROWTH: i32 = 2;
+    pub const MIGRATE: i32 = 3;
+    pub const SOFTWARE: i32 = 4;
+    pub const DISKS: i32 = 5;
     pub const SETTINGS: i32 = 7;
+    pub const SPACE_MAP: i32 = 9;
 }
 
 /// What the cleaning done in this session added up to, for the summary
@@ -147,7 +153,7 @@ pub(crate) fn system_root() -> PathBuf {
 }
 
 /// The letter of the system drive, for its snapshots.
-fn system_letter() -> char {
+pub(crate) fn system_letter() -> char {
     system_root()
         .to_string_lossy()
         .chars()
@@ -164,6 +170,21 @@ fn free_space() -> Option<u64> {
 pub fn install(window: &AppWindow, options: Options, store: Rc<Store>) {
     let config = store.get();
     space::install(window, options.lang, config.exclude_dirs.clone());
+    let snapshots = SnapshotStore::new(options.snapshots_dir.clone(), config.snapshot_keep);
+    growth_page::install(
+        window,
+        options.lang,
+        snapshots.clone(),
+        config.exclude_dirs.clone(),
+    );
+    migrate_page::install(
+        window,
+        options.lang,
+        options.journal_dir.clone(),
+        snapshots.clone(),
+    );
+    software_page::install(window, options.lang, config.exclude_dirs.clone());
+    disks_page::install(window, options.lang, snapshots, config.exclude_dirs.clone());
     let default_destination = exec::default_migration_root(&system_root())
         .map(|p| shown_path(&p))
         .unwrap_or_default();
@@ -302,7 +323,19 @@ pub fn install(window: &AppWindow, options: Options, store: Rc<Store>) {
                     .try_fold(0u64, |sum, size| size.map(|s| sum.saturating_add(s)));
                 ask_confirmation(&w, &mut st, tasks, size);
             }
-            overview::Action::Review(i) | overview::Action::Move(i) => {
+            overview::Action::Move(i) => {
+                // A known folder (Downloads, ...) moves with the wizard,
+                // which stops at its preview; other folders on the clean
+                // page.
+                match st.findings.get(i).and_then(known_folder_of) {
+                    Some(folder) => {
+                        drop(st);
+                        migrate_page::open_preview(&w, folder);
+                    }
+                    None => reveal_finding(&w, &mut st, i),
+                }
+            }
+            overview::Action::Review(i) => {
                 reveal_finding(&w, &mut st, i);
             }
         }
@@ -311,16 +344,41 @@ pub fn install(window: &AppWindow, options: Options, store: Rc<Store>) {
     let s = store.clone();
     window.on_onboarding_done(move || s.update(|c| c.onboarded = true));
 
-    // Free space and growth are read again when the overview is shown.
+    // Free space and growth are read again when the overview is shown;
+    // the other pages read what they show when they are opened.
     let weak = window.as_weak();
     let s = state.clone();
     window.on_page_shown(move |shown| {
         let Some(w) = weak.upgrade() else { return };
-        if shown == page::OVERVIEW || shown == page::CLEAN {
-            show_disk(&w);
-            show_scan_time(&w, &lock(&s));
+        match shown {
+            page::OVERVIEW | page::CLEAN => {
+                show_disk(&w);
+                show_scan_time(&w, &lock(&s));
+            }
+            page::GROWTH => growth_page::page_shown(&w),
+            page::MIGRATE => migrate_page::page_shown(&w),
+            page::SOFTWARE => software_page::page_shown(&w),
+            page::DISKS => disks_page::page_shown(&w),
+            _ => {}
         }
     });
+
+    // "Clean" on the growth page.
+    let weak = window.as_weak();
+    let s = state.clone();
+    window.on_reveal_rule(move |id| {
+        let Some(w) = weak.upgrade() else { return };
+        let mut st = lock(&s);
+        if let Some(i) = st.findings.iter().position(|f| f.rule.id == id.as_str()) {
+            reveal_finding(&w, &mut st, i);
+        } else {
+            w.invoke_go(page::CLEAN);
+        }
+    });
+
+    let weak = window.as_weak();
+    let s = state.clone();
+    window.on_snapshots_changed(move || load_growth(&weak, &s));
 
     let weak = window.as_weak();
     let s = state;
@@ -710,7 +768,7 @@ fn install_settings(window: &AppWindow, state: &Shared, store: &Rc<Store>) {
                 state.exclude_dirs.push(dir);
                 let dirs = state.exclude_dirs.clone();
                 st.update(|c| c.exclude_dirs = dirs.clone());
-                space::set_excludes(dirs);
+                excludes_changed(dirs);
                 w.global::<AppSettings>()
                     .set_exclude_error(SharedString::new());
             }
@@ -730,7 +788,7 @@ fn install_settings(window: &AppWindow, state: &Shared, store: &Rc<Store>) {
             tracing::info!(dir = %dir.display(), "folder no longer excluded");
             let dirs = state.exclude_dirs.clone();
             st.update(|c| c.exclude_dirs = dirs.clone());
-            space::set_excludes(dirs);
+            excludes_changed(dirs);
         }
         w.global::<AppSettings>()
             .set_exclude_error(SharedString::new());
@@ -763,6 +821,8 @@ fn install_settings(window: &AppWindow, state: &Shared, store: &Rc<Store>) {
         st.update(|c| c.snapshot_keep = keep);
         let mut state = lock(&s);
         state.snapshots = SnapshotStore::new(state.snapshots.dir().to_path_buf(), keep);
+        growth_page::set_store(state.snapshots.clone());
+        disks_page::set_store(state.snapshots.clone());
         publish_settings(&w, &st, &state);
     });
 
@@ -770,6 +830,29 @@ fn install_settings(window: &AppWindow, state: &Shared, store: &Rc<Store>) {
 }
 
 /// Checks a folder typed into "Excluded folders".
+/// Tells every page that reads drives about the excluded folders.
+fn excludes_changed(dirs: Vec<PathBuf>) {
+    space::set_excludes(dirs.clone());
+    growth_page::set_excludes(dirs.clone());
+    software_page::set_excludes(dirs.clone());
+    disks_page::set_excludes(dirs);
+}
+
+/// The known folder a finding is about, when its only path is where
+/// Windows keeps that folder now.
+fn known_folder_of(f: &Finding) -> Option<diskmate_actions::KnownFolder> {
+    use diskmate_actions::{KnownFolder, KnownFolders, SystemKnownFolders};
+    let [only] = f.paths.as_slice() else {
+        return None;
+    };
+    let key = scan_job::key(&only.path);
+    KnownFolder::ALL.iter().copied().find(|&k| {
+        SystemKnownFolders
+            .location(k)
+            .is_ok_and(|p| scan_job::key(&p) == key)
+    })
+}
+
 fn parse_exclude(text: &str, existing: &[PathBuf], lang: Lang) -> Result<PathBuf, String> {
     let text = text.trim().trim_matches('"').trim();
     if text.is_empty() {
@@ -855,7 +938,7 @@ fn paths_text(f: &Finding) -> String {
         .join("\r\n")
 }
 
-fn open_folder(path: &Path) {
+pub(crate) fn open_folder(path: &Path) {
     if let Err(err) = std::process::Command::new("explorer.exe").arg(path).spawn() {
         tracing::warn!(path = %path.display(), %err, "cannot open folder");
     }
@@ -863,7 +946,7 @@ fn open_folder(path: &Path) {
 
 /// Opens a folder in Explorer, or the folder of a file with the file
 /// selected.
-fn show_in_explorer(path: &Path) {
+pub(crate) fn show_in_explorer(path: &Path) {
     if path.is_dir() {
         open_folder(path);
         return;
@@ -1949,6 +2032,13 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
                 };
                 w.set_notice(notice.into());
                 space::set_findings(&w, st.findings.iter().map(|f| f.rule.id.as_str()));
+                growth_page::set_rules(
+                    &w,
+                    st.findings
+                        .iter()
+                        .flat_map(|f| f.paths.iter().map(|p| (p.path.clone(), f.rule.id.clone())))
+                        .collect(),
+                );
                 w.set_cursor(-1);
                 refresh_results(&w, &mut st);
             }

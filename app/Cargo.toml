@@ -9,12 +9,16 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+# Local dates on the growth, software and disks pages (already built for Slint).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 diskmate-actions.workspace = true
+diskmate-drives.workspace = true
 diskmate-growth.workspace = true
 diskmate-helper.workspace = true
 diskmate-journal.workspace = true
 diskmate-rules.workspace = true
 diskmate-scan.workspace = true
+diskmate-software.workspace = true
 dirs.workspace = true
 png.workspace = true
 serde.workspace = true

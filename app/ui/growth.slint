@@ -1,0 +1,559 @@
+// Growth (docs/design/v0.3 `growth`): what grew between two snapshots of a
+// drive, the ten folders that grew most with a way to deal with each, and
+// "Take a snapshot now" for when there is nothing to compare yet. Filled
+// in by growth_page.rs through the GrowthData global.
+
+import { Theme, Icons } from "theme.slint";
+import { Button, Surface, Tag, EmptyState, PageHeading, Spinner } from "widgets.slint";
+import { DropButton, PopMenu, MenuItem, HeadText, ProgressLine, Rule } from "kit.slint";
+
+// One folder of the table.
+export struct GrowthLine {
+    path: string,
+    before: string,
+    after: string,
+    delta: string,
+    // Bar length, 0 to 1 (linear).
+    bar: float,
+    percent: string,
+    is-new: bool,
+    // 0 none ("…" menu), 1 clean, 2 migrate, 3 chat guide.
+    action: int,
+}
+
+// A point of the chart, as fractions of its box (y from the top).
+export struct ChartDot {
+    x: float,
+    y: float,
+}
+
+export global GrowthData {
+    // 0 loading, 1 no snapshot, 2 one snapshot, 3 two or more.
+    in property <int> state;
+    in property <string> note;
+    // Drive picker: the drive shown and the drives there are.
+    in property <string> drive;
+    in property <[MenuItem]> drives;
+    // Pair picker: the label on the button and the menu.
+    in property <string> pair;
+    in property <[MenuItem]> pairs;
+    in property <string> empty-title;
+    in property <string> empty-text;
+    // Figures above the table.
+    in property <string> used-delta;
+    in property <string> used-range;
+    in property <string> top-name;
+    in property <string> top-detail;
+    in property <string> new-count;
+    in property <string> new-detail;
+    // Chart of used space over the recent snapshots.
+    in property <[ChartDot]> chart-dots;
+    in property <[string]> chart-labels;
+    // The alert line, as a fraction of the chart's height; negative when
+    // off the chart.
+    in property <float> alert-y: -1;
+    in property <string> alert-label;
+    in property <[GrowthLine]> rows;
+    // Taking a snapshot.
+    in property <bool> taking;
+    in property <float> take-fraction: -1;
+    in property <string> take-title;
+    in property <string> take-detail;
+    in property <string> take-error;
+    callback take-snapshot();
+    callback cancel-snapshot();
+    callback pick-drive(int);
+    callback pick-pair(int);
+    callback row-action(int);
+    // Row, then 0 open in Explorer, 1 copy path, 2 exclude.
+    callback row-menu(int, int);
+}
+
+component Stat inherits Surface {
+    in property <string> label;
+    in property <string> value;
+    in property <string> detail;
+    in property <color> value-color: Theme.text;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 4px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-size: Theme.caption;
+            color: Theme.text-2;
+        }
+        Text {
+            text: root.value;
+            font-family: Theme.font-number;
+            font-size: Theme.stat;
+            font-weight: 600;
+            color: root.value-color;
+            overflow: elide;
+        }
+        Text {
+            text: root.detail;
+            font-size: Theme.caption;
+            color: Theme.text-3;
+            overflow: elide;
+        }
+    }
+}
+
+component Chart inherits Surface {
+    VerticalLayout {
+        padding: 14px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 6px;
+        HorizontalLayout {
+            Text {
+                text: @tr("Used space, last {} snapshots", GrowthData.chart-dots.length);
+                font-size: Theme.caption;
+                color: Theme.text-2;
+                horizontal-stretch: 1;
+            }
+            if GrowthData.alert-y >= 0: Text {
+                text: "··· " + GrowthData.alert-label;
+                font-size: Theme.caption;
+                color: Theme.caution;
+            }
+        }
+        box := Rectangle {
+            vertical-stretch: 1;
+            min-height: 40px;
+            if GrowthData.alert-y >= 0: Rectangle {
+                y: parent.height * GrowthData.alert-y;
+                height: 1px;
+                for i in 60: Rectangle {
+                    x: i * parent.width / 60;
+                    width: parent.width / 120;
+                    height: 1px;
+                    background: Theme.text-2;
+                }
+            }
+            // One path per segment, in pixels, so the line meets the dots
+            // whatever the box's shape.
+            for dot[i] in GrowthData.chart-dots: Rectangle {
+                property <ChartDot> prev: GrowthData.chart-dots[max(i - 1, 0)];
+                property <float> w: parent.width / 1px;
+                property <float> h: parent.height / 1px;
+                if i > 0: Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: parent.w;
+                    viewbox-height: parent.h;
+                    commands: "M " + parent.prev.x * parent.w + " " + parent.prev.y * parent.h
+                        + " L " + dot.x * parent.w + " " + dot.y * parent.h
+                        + " L " + dot.x * parent.w + " " + parent.h
+                        + " L " + parent.prev.x * parent.w + " " + parent.h + " Z";
+                    fill: Theme.accent.with-alpha(0.12);
+                    stroke-width: 0;
+                }
+                if i > 0: Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: parent.w;
+                    viewbox-height: parent.h;
+                    commands: "M " + parent.prev.x * parent.w + " " + parent.prev.y * parent.h
+                        + " L " + dot.x * parent.w + " " + dot.y * parent.h;
+                    fill: transparent;
+                    stroke: Theme.accent;
+                    stroke-width: 2px;
+                    stroke-line-cap: round;
+                }
+            }
+            for dot[i] in GrowthData.chart-dots: Rectangle {
+                x: parent.width * dot.x - self.width / 2;
+                y: parent.height * dot.y - self.height / 2;
+                width: i == GrowthData.chart-dots.length - 1 ? 9px : 6px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.accent;
+            }
+        }
+        Rectangle {
+            height: 14px;
+            for label[i] in GrowthData.chart-labels: Text {
+                x: GrowthData.chart-labels.length < 2 ? 0 : (parent.width - self.width) * i / (GrowthData.chart-labels.length - 1);
+                text: label;
+                font-size: Theme.caption-small;
+                color: Theme.text-3;
+            }
+        }
+    }
+}
+
+component GrowthRowView inherits Rectangle {
+    in property <GrowthLine> line;
+    in property <int> index;
+    callback act();
+    callback menu(length, length);
+    height: 46px;
+    background: row-touch.has-hover ? Theme.hover : transparent;
+    row-touch := TouchArea { }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 12px;
+        Text {
+            width: 24px;
+            text: root.index + 1;
+            font-size: Theme.caption;
+            color: Theme.text-3;
+            vertical-alignment: center;
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            Text {
+                text: root.line.path;
+                font-family: Theme.font-mono;
+                font-size: Theme.caption;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                max-width: self.preferred-width;
+            }
+            if root.line.is-new: VerticalLayout {
+                alignment: center;
+                Tag {
+                    text: @tr("New");
+                    fg: Theme.accent;
+                    fill: Theme.selected;
+                }
+            }
+            Rectangle { horizontal-stretch: 0.001; }
+        }
+        Text {
+            width: 76px;
+            text: root.line.is-new ? "—" : root.line.before;
+            font-size: Theme.caption;
+            color: Theme.text-3;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 76px;
+            text: root.line.after;
+            font-size: Theme.caption;
+            font-weight: 600;
+            color: Theme.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            width: 146px;
+            Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.track;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.line.bar, 0.04, 1);
+                    border-radius: 2px;
+                    background: Theme.caution;
+                }
+            }
+        }
+        Text {
+            width: 72px;
+            text: root.line.delta;
+            font-size: Theme.caption;
+            font-weight: 600;
+            color: Theme.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 64px;
+            text: root.line.is-new ? @tr("new") : root.line.percent;
+            font-size: Theme.caption;
+            color: Theme.text-3;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        HorizontalLayout {
+            width: 100px;
+            alignment: end;
+            if root.line.action != 0: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 28px;
+                    width: act-label.preferred-width + 24px;
+                    border-radius: 6px;
+                    background: act-touch.has-hover ? Theme.card-hover : Theme.card;
+                    border-width: 1px;
+                    border-color: Theme.stroke-strong;
+                    act-label := Text {
+                        text: root.line.action == 1 ? @tr("Go clean") : root.line.action == 2 ? @tr("Migrate") : @tr("How to move");
+                        font-size: Theme.caption;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    act-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.act(); }
+                    }
+                }
+            }
+            if root.line.action == 0: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 6px;
+                    background: more-touch.has-hover ? Theme.hover : transparent;
+                    Text {
+                        text: "···";
+                        font-size: Theme.body;
+                        color: Theme.text-2;
+                    }
+                    more-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.stroke;
+    }
+}
+
+export component GrowthPage inherits Rectangle {
+    // 0 none, 1 pair, 2 drive, 3 row menu.
+    property <int> menu;
+    property <length> menu-x;
+    property <length> menu-y;
+    property <int> menu-row;
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: Theme.page-padding;
+        padding-top: 12px;
+        padding-bottom: Theme.page-padding;
+        spacing: 16px;
+        HorizontalLayout {
+            height: 36px;
+            spacing: 10px;
+            PageHeading {
+                title: @tr("Growth");
+                note: GrowthData.note;
+            }
+            if GrowthData.state >= 1 && !GrowthData.taking: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Take a snapshot now");
+                    icon: Icons.rescan;
+                    clicked => { GrowthData.take-snapshot(); }
+                }
+            }
+            if GrowthData.state == 3: VerticalLayout {
+                alignment: center;
+                pair-button := DropButton {
+                    label: @tr("Compare");
+                    value: GrowthData.pair;
+                    clicked => {
+                        root.menu-x = self.absolute-position.x - root.absolute-position.x;
+                        root.menu-y = self.absolute-position.y - root.absolute-position.y + self.height + 4px;
+                        root.menu = root.menu == 1 ? 0 : 1;
+                    }
+                }
+            }
+            if GrowthData.drives.length > 1: VerticalLayout {
+                alignment: center;
+                DropButton {
+                    label: @tr("Drive");
+                    value: GrowthData.drive;
+                    clicked => {
+                        root.menu-x = self.absolute-position.x - root.absolute-position.x;
+                        root.menu-y = self.absolute-position.y - root.absolute-position.y + self.height + 4px;
+                        root.menu = root.menu == 2 ? 0 : 2;
+                    }
+                }
+            }
+        }
+        if GrowthData.taking || GrowthData.take-error != "": Surface {
+            HorizontalLayout {
+                padding: 14px;
+                padding-left: 16px;
+                spacing: 14px;
+                VerticalLayout {
+                    alignment: center;
+                    if GrowthData.taking: Spinner { size: 18px; }
+                    if !GrowthData.taking: Image {
+                        source: Icons.error;
+                        colorize: Theme.critical;
+                        width: 18px;
+                        height: 18px;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    alignment: center;
+                    Text {
+                        text: GrowthData.taking ? GrowthData.take-title : GrowthData.take-error;
+                        font-size: Theme.body;
+                        font-weight: 600;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    if GrowthData.taking && GrowthData.take-fraction >= 0: ProgressLine {
+                        value: GrowthData.take-fraction;
+                    }
+                    if GrowthData.taking: Text {
+                        text: GrowthData.take-detail;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        overflow: elide;
+                    }
+                }
+                if GrowthData.taking: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: @tr("Cancel");
+                        clicked => { GrowthData.cancel-snapshot(); }
+                    }
+                }
+            }
+        }
+        if GrowthData.state == 0: Rectangle {
+            vertical-stretch: 1;
+            Text {
+                text: @tr("Reading the snapshots…");
+                font-size: Theme.caption;
+                color: Theme.text-2;
+            }
+        }
+        if GrowthData.state == 1 || GrowthData.state == 2: Rectangle {
+            vertical-stretch: 1;
+            EmptyState {
+                width: min(parent.width, 520px);
+                icon: Icons.growth;
+                title: GrowthData.empty-title;
+                text: GrowthData.empty-text;
+                action: GrowthData.taking ? "" : @tr("Take a snapshot now");
+                act => { GrowthData.take-snapshot(); }
+            }
+        }
+        if GrowthData.state == 3: HorizontalLayout {
+            height: 110px;
+            spacing: 12px;
+            Stat {
+                horizontal-stretch: 1;
+                label: @tr("Used space grew by");
+                value: GrowthData.used-delta;
+                value-color: Theme.caution;
+                detail: GrowthData.used-range;
+            }
+            Stat {
+                horizontal-stretch: 1;
+                label: @tr("Grew most");
+                value: GrowthData.top-name;
+                detail: GrowthData.top-detail;
+            }
+            Stat {
+                horizontal-stretch: 1;
+                label: @tr("Big folders that appeared");
+                value: GrowthData.new-count;
+                detail: GrowthData.new-detail;
+            }
+            Chart {
+                horizontal-stretch: 1.9;
+            }
+        }
+        if GrowthData.state == 3: Surface {
+            vertical-stretch: 1;
+            clip: true;
+            VerticalLayout {
+                alignment: start;
+                HorizontalLayout {
+                    height: 36px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 12px;
+                    HeadText { width: 24px; text: "#"; }
+                    HeadText { horizontal-stretch: 1; text: @tr("Folder"); }
+                    HeadText { width: 76px; text: @tr("Before"); horizontal-alignment: right; }
+                    HeadText { width: 76px; text: @tr("Now"); horizontal-alignment: right; }
+                    HeadText { width: 146px; text: @tr("Increase"); }
+                    HeadText { width: 72px; text: ""; }
+                    HeadText { width: 64px; text: @tr("Share"); horizontal-alignment: right; }
+                    HeadText { width: 100px; text: ""; }
+                }
+                Rule { }
+                for line[i] in GrowthData.rows: GrowthRowView {
+                    line: line;
+                    index: i;
+                    act => { GrowthData.row-action(i); }
+                    menu(x, y) => {
+                        root.menu-row = i;
+                        root.menu-x = x - root.absolute-position.x - 196px;
+                        root.menu-y = y - root.absolute-position.y + 4px;
+                        root.menu = 3;
+                    }
+                }
+                if GrowthData.rows.length == 0: Text {
+                    height: 80px;
+                    text: @tr("No folder grew between these two snapshots.");
+                    font-size: Theme.caption;
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    if root.menu == 1: PopMenu {
+        width: parent.width;
+        height: parent.height;
+        items: GrowthData.pairs;
+        menu-x: root.menu-x;
+        menu-y: root.menu-y;
+        menu-width: 300px;
+        picked(i) => {
+            root.menu = 0;
+            GrowthData.pick-pair(i);
+        }
+        dismissed => { root.menu = 0; }
+    }
+    if root.menu == 2: PopMenu {
+        width: parent.width;
+        height: parent.height;
+        items: GrowthData.drives;
+        menu-x: root.menu-x;
+        menu-y: root.menu-y;
+        menu-width: 140px;
+        picked(i) => {
+            root.menu = 0;
+            GrowthData.pick-drive(i);
+        }
+        dismissed => { root.menu = 0; }
+    }
+    if root.menu == 3: PopMenu {
+        width: parent.width;
+        height: parent.height;
+        items: [
+            { text: @tr("Open in Explorer"), enabled: true },
+            { text: @tr("Copy path"), enabled: true },
+            { text: @tr("Exclude this folder"), separated: true, enabled: true },
+        ];
+        menu-x: root.menu-x;
+        menu-y: root.menu-y;
+        picked(i) => {
+            root.menu = 0;
+            GrowthData.row-menu(root.menu-row, i);
+        }
+        dismissed => { root.menu = 0; }
+    }
+}

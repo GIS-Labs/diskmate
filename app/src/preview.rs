@@ -90,6 +90,10 @@ pub fn apply(window: &AppWindow) {
     window.set_onboarding_open(false);
     disk(window);
     overview(window);
+    if let Some(shown) = crate::preview_pages::apply(window, &page) {
+        window.set_page(shown);
+        return;
+    }
     match page.as_str() {
         "overview" => window.set_page(0),
         "scanning" => scanning(window),
@@ -135,8 +139,6 @@ pub fn apply(window: &AppWindow) {
         }
         "about" => window.set_page(8),
         "history" => window.set_page(6),
-        "growth" => window.set_page(2),
-        "disks" => window.set_page(5),
         // The space map of the real system drive, read as if the button
         // had been clicked.
         "treemap-scan" => {
@@ -156,6 +158,38 @@ pub fn apply(window: &AppWindow) {
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(400_000);
             treemap(window, folders);
+        }
+        // The growth, migrate, software or disks page with this computer's
+        // data, opened as if from the navigation; `live-disks-scan` also
+        // scans the first drive other than C: (no UAC prompt).
+        p if p.starts_with("live-") => {
+            let target = match p.trim_start_matches("live-") {
+                "growth" | "growth-2" => 2,
+                "migrate" => 3,
+                "software" => 4,
+                "disks" | "disks-scan" => 5,
+                _ => 0,
+            };
+            let scan = p == "live-disks-scan";
+            // `live-growth-2`: the second drive in the drive menu.
+            let second = p == "live-growth-2";
+            let weak = window.as_weak();
+            slint::Timer::single_shot(Duration::from_millis(300), move || {
+                if let Some(w) = weak.upgrade() {
+                    w.invoke_go(target);
+                    if scan {
+                        w.global::<crate::DisksData>().invoke_scan();
+                    }
+                    if second {
+                        let weak = w.as_weak();
+                        slint::Timer::single_shot(Duration::from_millis(1500), move || {
+                            if let Some(w) = weak.upgrade() {
+                                w.global::<crate::GrowthData>().invoke_pick_drive(1);
+                            }
+                        });
+                    }
+                }
+            });
         }
         // A real scan, started as if the button had been clicked.
         "scan" => {

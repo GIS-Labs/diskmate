@@ -1,0 +1,1221 @@
+// Migration wizard (docs/design/v0.3 `migrate-1` … `migrate-5`,
+// `migrate-fail`, `migrate-chat`): move Downloads, Videos, Documents,
+// Pictures, Desktop or Music to another drive the way Explorer's
+// "Properties > Location > Move" does, with a preview, progress, rollback
+// and undo. Filled in by migrate_page.rs through the MigrateData global.
+
+import { Theme, Icons } from "theme.slint";
+import { Button, Surface, Tag, EmptyState, PageHeading, Spinner, CheckMark, Radio, Notice, LinkButton, IconTile } from "widgets.slint";
+import { StepBar, HeadText, ProgressLine, Rule } from "kit.slint";
+
+// A known folder on the system drive (step 1).
+export struct FolderPick {
+    name: string,
+    path: string,
+    files: string,
+    size: string,
+    checked: bool,
+    // 0 Downloads, 1 Videos, 2 Documents, 3 Pictures, 4 Desktop, 5 Music.
+    icon: int,
+}
+
+// A chat program's storage (step 1, right).
+export struct ChatPick {
+    name: string,
+    path: string,
+    size: string,
+}
+
+// A drive to move to (step 2).
+export struct DrivePick {
+    name: string,
+    free: string,
+    // Used part and the part the move adds, 0 to 1.
+    used: float,
+    adds: float,
+    after: string,
+    enabled: bool,
+    reason: string,
+    // 0 fixed, 1 removable, 2 network, 3 other.
+    kind: int,
+}
+
+// A folder in the preview (step 3).
+export struct MovePlan {
+    name: string,
+    from: string,
+    to: string,
+    files: string,
+    size: string,
+}
+
+// A folder while and after moving (steps 4, 5 and the failure).
+export struct MoveState {
+    name: string,
+    detail: string,
+    size: string,
+    // 0 waiting, 1 running, 2 done, 3 failed, 4 moved back, 5 untouched.
+    state: int,
+    icon: int,
+    // Where it is now, for "Open".
+    path: string,
+}
+
+export global MigrateData {
+    // 1 folders, 2 drive, 3 preview, 4 moving, 5 done, 6 failed, 7 chat guide.
+    in property <int> step: 1;
+    // Step 1
+    in property <bool> measuring;
+    in property <[FolderPick]> folders;
+    in property <[ChatPick]> chats;
+    in property <string> picked;
+    in property <bool> can-next;
+    // Step 2
+    in property <[DrivePick]> drives;
+    in property <int> drive: -1;
+    in property <string> need;
+    in property <[string]> names;
+    in property <[string]> destinations;
+    // Step 3
+    in property <bool> checking;
+    in property <string> problem;
+    in property <[MovePlan]> plans;
+    in property <string> system-free-label;
+    in property <string> system-free;
+    in property <string> target-free-label;
+    in property <string> target-free;
+    in property <string> eta;
+    in property <string> how-copy;
+    in property <string> how-files;
+    // 0 recycle bin, 1 delete.
+    in property <int> cleanup;
+    in property <string> close-hint;
+    // Step 4
+    in property <string> percent;
+    in property <string> progress;
+    in property <float> fraction;
+    in property <string> current;
+    in property <[MoveState]> states;
+    in property <string> safe-text;
+    in property <bool> cancelling;
+    // Step 5
+    in property <string> done-title;
+    in property <string> done-free;
+    in property <string> done-gain;
+    in property <string> done-note;
+    in property <bool> undoing;
+    in property <string> undo-message;
+    // Failure
+    in property <string> fail-title;
+    in property <string> fail-text;
+    // Chat guide
+    in property <string> chat-title;
+    in property <string> chat-subtitle;
+    in property <string> chat-current;
+    in property <string> chat-current-detail;
+    in property <string> chat-suggest;
+    in property <string> chat-suggest-detail;
+    in property <[string]> chat-steps;
+    in property <string> chat-caution;
+    in property <string> chat-caution-detail;
+    in property <string> chat-other;
+
+    callback toggle-folder(int);
+    callback open-chat(int);
+    callback next();
+    callback back();
+    callback cancel();
+    callback pick-drive(int);
+    callback set-destination(int, string);
+    callback set-cleanup(int);
+    callback start();
+    callback cancel-run();
+    callback undo();
+    callback finish();
+    callback open-path(string);
+    callback open-logs();
+    callback retry();
+    callback copy-suggestion();
+    callback recheck-chat();
+    callback close-chat();
+    callback go-clean();
+}
+
+// Icon of a known folder.
+component FolderIcon inherits IconTile {
+    in property <int> kind;
+    category: 3;
+    icon: kind == 0 ? Icons.download : kind == 1 ? Icons.video : kind == 2 ? Icons.document
+        : kind == 3 ? Icons.picture : kind == 4 ? Icons.desktop : Icons.music;
+}
+
+component FolderRow inherits Rectangle {
+    in property <FolderPick> item;
+    in property <bool> last;
+    callback toggled();
+    height: 59px;
+    background: root.item.checked ? Theme.hover : touch.has-hover ? Theme.pressed : transparent;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            CheckMark {
+                checked: root.item.checked;
+                clicked => { root.toggled(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            FolderIcon {
+                kind: root.item.icon;
+                size: 32px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.name;
+                font-size: Theme.body;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Text {
+                text: root.item.path;
+                font-family: Theme.font-mono;
+                font-size: Theme.caption-small;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+        }
+        Text {
+            width: 120px;
+            text: root.item.files;
+            font-size: Theme.caption;
+            color: Theme.text-2;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 90px;
+            text: root.item.size;
+            font-size: Theme.body;
+            font-weight: 600;
+            color: Theme.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    if !root.last: Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.stroke;
+    }
+}
+
+component ChatCard inherits Surface {
+    in property <ChatPick> item;
+    callback open();
+    background: Theme.hover;
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            IconTile {
+                category: 4;
+                icon: Icons.chat;
+                size: 32px;
+            }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                Text {
+                    text: root.item.name;
+                    font-size: Theme.body;
+                    font-weight: 600;
+                    color: Theme.text;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.item.size;
+                    font-size: Theme.caption;
+                    color: Theme.text-2;
+                }
+            }
+            Text {
+                text: root.item.path;
+                font-family: Theme.font-mono;
+                font-size: Theme.caption-small;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                alignment: start;
+                LinkButton {
+                    text: @tr("How to move it ›");
+                    clicked => { root.open(); }
+                }
+            }
+        }
+    }
+}
+
+component DriveCard inherits Rectangle {
+    in property <DrivePick> item;
+    in property <bool> selected;
+    callback clicked();
+    border-radius: 10px;
+    background: root.selected ? Theme.selected : Theme.card;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent : Theme.stroke;
+    opacity: root.item.enabled ? 1 : 0.62;
+    TouchArea {
+        enabled: root.item.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                border-width: root.selected ? 5px : 1px;
+                border-color: root.selected ? Theme.accent : Theme.text-2;
+                background: root.selected ? Theme.on-accent : transparent;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.item.kind == 1 ? Icons.usb : root.item.kind == 2 ? Icons.desktop : Icons.hard-drive;
+                colorize: Theme.text-2;
+                width: 18px;
+                height: 18px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                Text {
+                    text: root.item.name;
+                    font-size: Theme.body;
+                    font-weight: 600;
+                    color: Theme.text;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.item.free;
+                    font-size: Theme.caption;
+                    color: Theme.text-2;
+                }
+            }
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.track;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.item.used, 0, 1);
+                    border-radius: 3px;
+                    background: Theme.text-3;
+                }
+                if root.item.enabled && root.item.adds > 0: Rectangle {
+                    x: parent.width * clamp(root.item.used, 0, 1);
+                    width: parent.width * clamp(root.item.adds, 0.01, 1 - clamp(root.item.used, 0, 1));
+                    border-radius: 3px;
+                    background: Theme.accent;
+                }
+            }
+            Text {
+                text: root.item.enabled ? root.item.after : root.item.reason;
+                font-size: Theme.caption;
+                color: root.item.enabled ? Theme.text-2 : Theme.caution;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component Figurebox inherits Surface {
+    in property <string> label;
+    in property <string> value;
+    background: Theme.hover;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 4px;
+        Text {
+            text: root.label;
+            font-size: Theme.caption;
+            color: Theme.text-2;
+        }
+        Text {
+            text: root.value;
+            font-family: Theme.font-number;
+            font-size: Theme.drawer-title;
+            font-weight: 600;
+            color: Theme.text;
+            overflow: elide;
+        }
+    }
+}
+
+component StateRow inherits Rectangle {
+    in property <MoveState> item;
+    in property <bool> last;
+    in property <bool> compact;
+    in property <bool> openable;
+    callback open();
+    height: root.compact ? 39px : 55px;
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            width: 16px;
+            if root.item.state == 1: Spinner { size: 14px; }
+            if root.item.state == 0: Image {
+                source: Icons.clock;
+                colorize: Theme.text-3;
+                width: 14px;
+                height: 14px;
+            }
+            if root.item.state == 2 || root.item.state >= 4: Image {
+                source: Icons.check;
+                colorize: Theme.success;
+                width: 16px;
+                height: 16px;
+            }
+            if root.item.state == 3: Image {
+                source: Icons.error;
+                colorize: Theme.critical;
+                width: 16px;
+                height: 16px;
+            }
+        }
+        if !root.compact: VerticalLayout {
+            alignment: center;
+            FolderIcon {
+                kind: root.item.icon;
+                size: 32px;
+            }
+        }
+        if !root.compact: VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.name;
+                font-size: Theme.body;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Text {
+                text: root.item.detail;
+                font-size: Theme.caption;
+                color: root.item.state == 3 ? Theme.critical : Theme.text-2;
+                overflow: elide;
+            }
+        }
+        if root.compact: Text {
+            width: 64px;
+            text: root.item.name;
+            font-size: Theme.body;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        if root.compact: Text {
+            horizontal-stretch: 1;
+            text: root.item.detail;
+            font-family: root.openable ? Theme.font-mono : "";
+            font-size: Theme.caption;
+            color: root.item.state == 3 ? Theme.critical : Theme.text-2;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !root.compact: Text {
+            text: root.item.size;
+            font-size: Theme.body;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        if root.openable: VerticalLayout {
+            alignment: center;
+            LinkButton {
+                text: @tr("Open");
+                clicked => { root.open(); }
+            }
+        }
+    }
+    if !root.last: Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.stroke;
+    }
+}
+
+component Box inherits Rectangle {
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    background: Theme.hover;
+    clip: true;
+}
+
+component Title inherits Text {
+    font-size: Theme.body;
+    font-weight: 600;
+    color: Theme.text;
+}
+
+component Sub inherits Text {
+    font-size: Theme.caption;
+    color: Theme.text-2;
+    wrap: word-wrap;
+}
+
+component Mono inherits Text {
+    font-family: Theme.font-mono;
+    font-size: Theme.caption;
+    color: Theme.text;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component Step1 inherits HorizontalLayout {
+    spacing: 20px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 6px;
+        alignment: start;
+        Title { text: @tr("Folders to move off C:"); }
+        Sub { text: @tr("The same as Explorer's \"Properties → Location → Move\": the files move, the folder's location follows, programs still find it."); }
+        Rectangle { height: 6px; }
+        if MigrateData.folders.length > 0: Box {
+            VerticalLayout {
+                for item[i] in MigrateData.folders: FolderRow {
+                    item: item;
+                    last: i == MigrateData.folders.length - 1;
+                    toggled => { MigrateData.toggle-folder(i); }
+                }
+            }
+        }
+        if MigrateData.folders.length == 0: Box {
+            height: 120px;
+            Sub {
+                text: MigrateData.measuring ? @tr("Looking for the folders…") : @tr("Downloads, Videos, Documents, Pictures, Desktop and Music are all on other drives already.");
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+    if MigrateData.chats.length > 0: VerticalLayout {
+        width: 300px;
+        spacing: 6px;
+        alignment: start;
+        Title { text: @tr("Chat programs"); }
+        Sub { text: @tr("WeChat, QQ and WeCom keep their files where their own settings say. diskmate does not change that, so they never lose their chat history."); }
+        Rectangle { height: 6px; }
+        for chat[i] in MigrateData.chats: VerticalLayout {
+            padding-bottom: 10px;
+            ChatCard {
+                item: chat;
+                open => { MigrateData.open-chat(i); }
+            }
+        }
+    }
+}
+
+component Step2 inherits VerticalLayout {
+    spacing: 6px;
+    alignment: start;
+    property <length> card-h: 86px;
+    property <length> gap: 12px;
+    Title { text: @tr("Move to which drive"); }
+    Sub { text: MigrateData.need; }
+    Rectangle { height: 6px; }
+    if MigrateData.drives.length == 0: Rectangle {
+        height: 240px;
+        EmptyState {
+            icon: Icons.hard-drive;
+            title: @tr("No drive to move to");
+            text: @tr("Moving needs another local disk; network drives and USB sticks will not do. You can also clean up C: first.");
+            action: @tr("Go to the clean page");
+            act => { MigrateData.go-clean(); }
+        }
+    }
+    if MigrateData.drives.length > 0: Rectangle {
+        height: ceil(MigrateData.drives.length / 2) * (root.card-h + root.gap) - root.gap;
+        for item[i] in MigrateData.drives: DriveCard {
+            x: mod(i, 2) * (parent.width + root.gap) / 2;
+            y: floor(i / 2) * (root.card-h + root.gap);
+            width: (parent.width - root.gap) / 2;
+            height: root.card-h;
+            item: item;
+            selected: i == MigrateData.drive;
+            clicked => { MigrateData.pick-drive(i); }
+        }
+    }
+    if MigrateData.drives.length > 0: HorizontalLayout {
+        padding-top: 4px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: Icons.info;
+                colorize: Theme.text-3;
+                width: 14px;
+                height: 14px;
+            }
+        }
+        Sub { text: @tr("C: itself, network drives and removable drives cannot be the target."); }
+    }
+    if MigrateData.drive >= 0: VerticalLayout {
+        padding-top: 12px;
+        spacing: 8px;
+        Title { text: @tr("New locations"); }
+        for name[i] in MigrateData.names: HorizontalLayout {
+            spacing: 12px;
+            Text {
+                width: 64px;
+                text: name;
+                font-size: Theme.body;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                height: 32px;
+                horizontal-stretch: 1;
+                border-radius: 6px;
+                background: Theme.window-bg;
+                border-width: 1px;
+                border-color: dest.has-focus ? Theme.accent : Theme.stroke-strong;
+                dest := TextInput {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text: MigrateData.destinations[i];
+                    font-family: Theme.font-mono;
+                    font-size: Theme.caption;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    single-line: true;
+                    edited => { MigrateData.set-destination(i, self.text); }
+                }
+            }
+        }
+    }
+}
+
+component Step3 inherits VerticalLayout {
+    spacing: 12px;
+    alignment: start;
+    Title { text: @tr("Starts when you confirm"); }
+    Box {
+        VerticalLayout {
+            HorizontalLayout {
+                height: 36px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 12px;
+                HeadText { width: 64px; text: @tr("Folder"); }
+                HeadText { horizontal-stretch: 1; text: @tr("From"); }
+                HeadText { width: 16px; text: ""; }
+                HeadText { horizontal-stretch: 1; text: @tr("To"); }
+                HeadText { width: 80px; text: @tr("Files"); horizontal-alignment: right; }
+                HeadText { width: 80px; text: @tr("Size"); horizontal-alignment: right; }
+            }
+            for plan[i] in MigrateData.plans: VerticalLayout {
+                Rule { }
+                HorizontalLayout {
+                    height: 38px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 12px;
+                    Text {
+                        width: 64px;
+                        text: plan.name;
+                        font-size: Theme.body;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    Mono { horizontal-stretch: 1; text: plan.from; }
+                    Text {
+                        width: 16px;
+                        text: "→";
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        vertical-alignment: center;
+                    }
+                    Mono { horizontal-stretch: 1; text: plan.to; }
+                    Text {
+                        width: 80px;
+                        text: plan.files;
+                        font-size: Theme.caption;
+                        color: Theme.text;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        width: 80px;
+                        text: plan.size;
+                        font-size: Theme.caption;
+                        font-weight: 600;
+                        color: Theme.text;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Figurebox {
+            horizontal-stretch: 1;
+            label: MigrateData.system-free-label;
+            value: MigrateData.system-free;
+        }
+        Figurebox {
+            horizontal-stretch: 1;
+            label: MigrateData.target-free-label;
+            value: MigrateData.target-free;
+        }
+        Figurebox {
+            horizontal-stretch: 1;
+            label: @tr("Estimated time");
+            value: MigrateData.eta;
+        }
+    }
+    if MigrateData.checking: HorizontalLayout {
+        spacing: 8px;
+        Spinner { size: 14px; }
+        Sub { text: @tr("Checking the folders and the drive…"); }
+    }
+    if MigrateData.problem != "": Notice {
+        icon: Icons.warning;
+        caution: true;
+        title: MigrateData.problem;
+    }
+    VerticalLayout {
+        spacing: 4px;
+        Title { text: @tr("How it works"); }
+        Sub { text: "1. " + MigrateData.how-copy; }
+        Sub { text: "2. " + @tr("Compare file counts and sizes; go on only if they match"); }
+        Sub { text: "3. " + @tr("Change the folder's location (the same as Explorer's \"Location → Move\")"); }
+        Sub { text: "4. " + MigrateData.how-files; }
+    }
+    VerticalLayout {
+        spacing: 8px;
+        Title { text: @tr("The original files on C:"); }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Radio {
+                text: @tr("Move to the Recycle Bin");
+                checked: MigrateData.cleanup == 0;
+                clicked => { MigrateData.set-cleanup(0); }
+            }
+            VerticalLayout {
+                alignment: center;
+                Tag { text: @tr("Recommended"); }
+            }
+            Text {
+                text: @tr("C: gains the space once the Recycle Bin is emptied; you can get them back if something goes wrong");
+                font-size: Theme.caption;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Radio {
+                text: @tr("Delete");
+                checked: MigrateData.cleanup == 1;
+                clicked => { MigrateData.set-cleanup(1); }
+            }
+            Text {
+                text: @tr("Frees the space at once; only after the copy checked out");
+                font-size: Theme.caption;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component Step4 inherits VerticalLayout {
+    spacing: 12px;
+    alignment: start;
+    HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+        Text {
+            text: MigrateData.percent;
+            font-family: Theme.font-number;
+            font-size: 34px;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Text {
+            text: MigrateData.progress;
+            font-size: Theme.caption;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+    }
+    ProgressLine { value: MigrateData.fraction; }
+    Text {
+        text: MigrateData.current;
+        font-family: Theme.font-mono;
+        font-size: Theme.caption;
+        color: Theme.text-3;
+        overflow: elide;
+    }
+    Box {
+        VerticalLayout {
+            for item[i] in MigrateData.states: StateRow {
+                item: item;
+                last: i == MigrateData.states.length - 1;
+            }
+        }
+    }
+    Notice {
+        icon: Icons.shield;
+        title: @tr("The original files stay untouched until the copy checks out");
+        detail: MigrateData.safe-text;
+    }
+}
+
+component Step5 inherits VerticalLayout {
+    alignment: center;
+    spacing: 12px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: 24px;
+            background: Theme.success;
+            Image {
+                source: Icons.check;
+                colorize: Theme.dark ? #04131C : #FFFFFF;
+                width: 24px;
+                height: 24px;
+            }
+        }
+    }
+    Text {
+        text: MigrateData.done-title;
+        font-size: Theme.drawer-title + 4px;
+        font-weight: 600;
+        color: Theme.text;
+        horizontal-alignment: center;
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        Text {
+            text: MigrateData.done-free;
+            font-size: Theme.body;
+            color: Theme.text-2;
+        }
+        Text {
+            text: MigrateData.done-gain;
+            font-size: Theme.caption;
+            color: Theme.success;
+            vertical-alignment: center;
+        }
+    }
+    HorizontalLayout {
+        alignment: center;
+        Box {
+            width: 440px;
+            VerticalLayout {
+                for item[i] in MigrateData.states: StateRow {
+                    item: item;
+                    compact: true;
+                    openable: true;
+                    last: i == MigrateData.states.length - 1;
+                    open => { MigrateData.open-path(item.path); }
+                }
+            }
+        }
+    }
+    Text {
+        text: MigrateData.done-note;
+        font-size: Theme.caption;
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if MigrateData.undo-message != "": Text {
+        text: MigrateData.undo-message;
+        font-size: Theme.caption;
+        color: Theme.critical;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 10px;
+        if MigrateData.undoing: HorizontalLayout {
+            spacing: 8px;
+            Spinner { size: 14px; }
+            Sub { text: @tr("Moving the folders back…"); }
+        }
+        if !MigrateData.undoing: Button {
+            text: @tr("Undo the move");
+            icon: Icons.undo;
+            clicked => { MigrateData.undo(); }
+        }
+        if !MigrateData.undoing: Button {
+            text: @tr("Done");
+            primary: true;
+            glow: true;
+            clicked => { MigrateData.finish(); }
+        }
+    }
+}
+
+component Failed inherits VerticalLayout {
+    alignment: center;
+    spacing: 12px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: 24px;
+            background: Theme.critical-bg;
+            Image {
+                source: Icons.warning;
+                colorize: Theme.critical;
+                width: 24px;
+                height: 24px;
+            }
+        }
+    }
+    Text {
+        text: MigrateData.fail-title;
+        font-size: Theme.drawer-title + 4px;
+        font-weight: 600;
+        color: Theme.text;
+        horizontal-alignment: center;
+    }
+    HorizontalLayout {
+        alignment: center;
+        Text {
+            max-width: 520px;
+            text: MigrateData.fail-text;
+            font-size: Theme.body;
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    HorizontalLayout {
+        alignment: center;
+        Box {
+            width: 520px;
+            VerticalLayout {
+                for item[i] in MigrateData.states: StateRow {
+                    item: item;
+                    compact: true;
+                    last: i == MigrateData.states.length - 1;
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 10px;
+        padding-top: 4px;
+        Button {
+            text: @tr("View the log");
+            clicked => { MigrateData.open-logs(); }
+        }
+        Button {
+            text: @tr("Try again");
+            primary: true;
+            glow: true;
+            clicked => { MigrateData.retry(); }
+        }
+    }
+}
+
+component ChatGuide inherits VerticalLayout {
+    spacing: 14px;
+    alignment: start;
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            IconTile {
+                category: 4;
+                icon: Icons.chat;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: MigrateData.chat-title;
+                font-size: Theme.drawer-title;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Sub { text: MigrateData.chat-subtitle; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Close");
+                icon: Icons.dismiss;
+                clicked => { MigrateData.close-chat(); }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Box {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 6px;
+                Sub { text: @tr("Where it is now (found)"); }
+                Mono {
+                    text: MigrateData.chat-current;
+                    font-weight: 600;
+                }
+                Text {
+                    text: MigrateData.chat-current-detail;
+                    font-size: Theme.caption;
+                    color: Theme.text-3;
+                }
+            }
+        }
+        Box {
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                padding: 14px;
+                spacing: 10px;
+                VerticalLayout {
+                    spacing: 6px;
+                    horizontal-stretch: 1;
+                    Sub { text: @tr("Suggested new place"); }
+                    Mono {
+                        text: MigrateData.chat-suggest;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: MigrateData.chat-suggest-detail;
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                    }
+                }
+                if MigrateData.chat-suggest != "": VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: @tr("Copy");
+                        icon: Icons.copy;
+                        clicked => { MigrateData.copy-suggestion(); }
+                    }
+                }
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: 12px;
+        padding-left: 6px;
+        for line[i] in MigrateData.chat-steps: Text {
+            text: (i + 1) + ". " + line;
+            font-size: Theme.body;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+    }
+    if MigrateData.chat-caution != "": Notice {
+        icon: Icons.warning;
+        caution: true;
+        title: MigrateData.chat-caution;
+        detail: MigrateData.chat-caution-detail;
+    }
+    Text {
+        text: MigrateData.chat-other;
+        font-size: Theme.caption;
+        color: Theme.text-3;
+        wrap: word-wrap;
+    }
+}
+
+export component MigratePage inherits Rectangle {
+    property <int> bar-step: MigrateData.step == 6 ? 4 : MigrateData.step;
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: Theme.page-padding;
+        padding-top: 12px;
+        padding-bottom: Theme.page-padding;
+        spacing: 16px;
+        HorizontalLayout {
+            height: 36px;
+            PageHeading {
+                title: @tr("Migrate");
+                note: @tr("Move folders that keep growing off C:");
+            }
+        }
+        Surface {
+            vertical-stretch: 1;
+            border-radius: 12px;
+            VerticalLayout {
+                if MigrateData.step != 7: VerticalLayout {
+                    HorizontalLayout {
+                        height: 54px;
+                        padding-left: 22px;
+                        padding-right: 22px;
+                        StepBar {
+                            steps: [@tr("Folders"), @tr("Target drive"), @tr("Preview"), @tr("Move"), @tr("Done")];
+                            current: root.bar-step;
+                        }
+                    }
+                    Rule { }
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: max(self.height, body.preferred-height);
+                    body := VerticalLayout {
+                        width: parent.width;
+                        height: max(self.preferred-height, parent.height);
+                        padding: 22px;
+                        if MigrateData.step == 1: Step1 { }
+                        if MigrateData.step == 2: Step2 { }
+                        if MigrateData.step == 3: Step3 { }
+                        if MigrateData.step == 4: Step4 { }
+                        if MigrateData.step == 5: Step5 { vertical-stretch: 1; }
+                        if MigrateData.step == 6: Failed { vertical-stretch: 1; }
+                        if MigrateData.step == 7: ChatGuide { }
+                    }
+                }
+                Rule { }
+                HorizontalLayout {
+                    height: 62px;
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    spacing: 10px;
+                    if MigrateData.step == 1: Text {
+                        text: MigrateData.picked;
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                    if MigrateData.step == 2 || MigrateData.step == 3 || MigrateData.step == 7: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: MigrateData.step == 7 ? @tr("Back to the folders") : @tr("Previous");
+                            clicked => {
+                                if MigrateData.step == 7 {
+                                    MigrateData.close-chat();
+                                } else {
+                                    MigrateData.back();
+                                }
+                            }
+                        }
+                    }
+                    if MigrateData.step == 3: Text {
+                        text: MigrateData.close-hint;
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if MigrateData.step == 4: Text {
+                        text: @tr("You can minimize the window; you get a notification when it is done");
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                    if MigrateData.step == 5: Text {
+                        text: @tr("Undo moves the files back to C: and the folders to where they were; you can also undo later on the history page");
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if MigrateData.step == 6: Text {
+                        text: @tr("This failure is in the history");
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if MigrateData.step == 2 || MigrateData.step == 3: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Cancel");
+                            clicked => { MigrateData.cancel(); }
+                        }
+                    }
+                    if MigrateData.step == 1 || MigrateData.step == 2: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Next");
+                            primary: true;
+                            glow: true;
+                            enabled: MigrateData.can-next;
+                            clicked => { MigrateData.next(); }
+                        }
+                    }
+                    if MigrateData.step == 3: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Start moving");
+                            primary: true;
+                            glow: true;
+                            enabled: !MigrateData.checking && MigrateData.problem == "";
+                            clicked => { MigrateData.start(); }
+                        }
+                    }
+                    if MigrateData.step == 4: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: MigrateData.cancelling ? @tr("Moving back…") : @tr("Cancel and roll back");
+                            enabled: !MigrateData.cancelling;
+                            clicked => { MigrateData.cancel-run(); }
+                        }
+                    }
+                    if MigrateData.step == 7: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Check again");
+                            icon: Icons.rescan;
+                            clicked => { MigrateData.recheck-chat(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

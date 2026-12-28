@@ -979,13 +979,16 @@ name = "diskmate"
 version = "0.2.0-preview.2"
 dependencies = [
  "anyhow",
+ "chrono",
  "dirs",
  "diskmate-actions",
+ "diskmate-drives",
  "diskmate-growth",
  "diskmate-helper",
  "diskmate-journal",
  "diskmate-rules",
  "diskmate-scan",
+ "diskmate-software",
  "png",
  "serde",
  "slint",

@@ -3,7 +3,7 @@
 // shortcut list and the pages that come later.
 
 import { Theme, Icons } from "theme.slint";
-import { Button, PillButton, Surface, Toggle, NumberBox, IconButton, Kbd, EmptyState, PageHeading, Ring, Segment, Figure } from "widgets.slint";
+import { Button, PillButton, Surface, Toggle, NumberBox, IconButton, Kbd, Ring, Segment, Figure } from "widgets.slint";
 import { BackgroundSettings } from "background.slint";
 
 component NavButton inherits Rectangle {
@@ -128,36 +128,6 @@ export component NavRail inherits Rectangle {
                     dim: root.busy;
                     clicked => { root.go(entry.page); }
                 }
-            }
-        }
-    }
-}
-
-// Pages that GT-189 fills in.
-export component LaterPage inherits Rectangle {
-    in property <string> title;
-    in property <image> icon;
-    in property <string> text;
-    in property <string> action;
-    callback act();
-    VerticalLayout {
-        padding-left: 8px;
-        padding-right: Theme.page-padding;
-        padding-top: 12px;
-        spacing: 16px;
-        HorizontalLayout {
-            height: 36px;
-            PageHeading { title: root.title; }
-        }
-        Surface {
-            vertical-stretch: 1;
-            border-radius: 12px;
-            EmptyState {
-                icon: root.icon;
-                title: @tr("Coming in the next update");
-                text: root.text;
-                action: root.action;
-                act => { root.act(); }
             }
         }
     }
