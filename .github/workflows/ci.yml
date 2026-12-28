@@ -32,6 +32,12 @@ jobs:
           # branch can read it, and saving it took 1-4 minutes per run.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: TEMP GT-187 multi-drive measurement (reverted)
+        shell: pwsh
+        run: |
+          cargo run --release --locked -p diskmate-drives --example drives
+          cargo run --release --locked -p diskmate-drives --example drives
+
       - name: cargo fmt
         run: cargo fmt --all --check
 
