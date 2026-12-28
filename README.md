@@ -183,6 +183,7 @@ diskmate/
 │  ├─ actions/   delete, migrate, run commands, compact virtual disks
 │  ├─ journal/   operation journal and undo
 │  ├─ growth/    growth tracking: drive snapshots and comparing them
+│  ├─ drives/    other local drives: listing them, whole-drive scan, biggest files
 │  └─ helper/    diskmate-helper.exe: runs administrator actions on request
 ├─ rules/        *.toml rule files (built into the program)
 ├─ docs/         rules.md: rule file format; signing.md: code signing plan

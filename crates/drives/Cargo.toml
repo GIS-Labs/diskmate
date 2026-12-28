@@ -1,0 +1,27 @@
+[package]
+name = "diskmate-drives"
+description = "Other local drives: which drives there are, and a whole-drive scan with a usage summary, the biggest files and the tree for the space map."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+diskmate-growth.workspace = true
+diskmate-scan.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

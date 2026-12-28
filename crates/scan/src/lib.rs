@@ -16,7 +16,10 @@
 //!
 //! [`mft`] reads the same tree straight from the NTFS master file table,
 //! much faster, when the process has administrator rights.
+//!
+//! [`largest_files`] lists the biggest files of a scanned tree.
 
+mod files;
 pub mod mft;
 mod size;
 mod tree;
@@ -30,6 +33,7 @@ use std::time::{Duration, Instant};
 
 use jwalk::{ClientState, Parallelism, WalkDirGeneric};
 
+pub use files::{largest_files, LargeFile, LargestFiles};
 use size::{FileId, Sizer};
 pub use tree::{DirNode, DirTree, InvalidTree, NodeId, Usage};
 

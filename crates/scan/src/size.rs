@@ -33,7 +33,6 @@ pub(crate) fn round_up(bytes: u64, cluster_size: u64) -> u64 {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sizer {
     /// Allocation unit of the volume, in bytes.
-    #[cfg_attr(not(windows), allow(dead_code))]
     cluster_size: u64,
 }
 
@@ -43,6 +42,13 @@ impl Sizer {
         Sizer {
             cluster_size: platform::cluster_size(root).unwrap_or(4096).max(1),
         }
+    }
+
+    /// The most a file of length `logical` can take on disk: its length
+    /// rounded up to whole clusters.
+    pub(crate) fn max_allocated(&self, logical: u64) -> u64 {
+        let cluster_size = self.cluster_size.max(1);
+        logical.div_ceil(cluster_size).saturating_mul(cluster_size)
     }
 
     /// Sizes and hard links of the regular file at `path`.

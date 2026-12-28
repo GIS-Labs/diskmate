@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "app",
     "crates/actions",
+    "crates/drives",
     "crates/growth",
     "crates/helper",
     "crates/journal",
