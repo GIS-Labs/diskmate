@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate"
-version = "0.2.0-preview.2"
+version = "0.3.0-preview.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1005,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-actions"
-version = "0.2.0-preview.2"
+version = "0.3.0-preview.1"
 dependencies = [
  "diskmate-rules",
  "junction",
@@ -1018,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-drives"
-version = "0.2.0-preview.2"
+version = "0.3.0-preview.1"
 dependencies = [
  "diskmate-growth",
  "diskmate-scan",
@@ -1030,7 +1030,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-growth"
-version = "0.2.0-preview.2"
+version = "0.3.0-preview.1"
 dependencies = [
  "diskmate-scan",
  "serde",
@@ -1042,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-helper"
-version = "0.2.0-preview.2"
+version = "0.3.0-preview.1"
 dependencies = [
  "diskmate-actions",
  "diskmate-journal",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-journal"
-version = "0.2.0-preview.2"
+version = "0.3.0-preview.1"
 dependencies = [
  "diskmate-actions",
  "serde",
@@ -1070,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-rules"
-version = "0.2.0-preview.2"
+version = "0.3.0-preview.1"
 dependencies = [
  "glob",
  "serde",
@@ -1082,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-scan"
-version = "0.2.0-preview.2"
+version = "0.3.0-preview.1"
 dependencies = [
  "jwalk",
  "tempfile",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "diskmate-software"
-version = "0.2.0-preview.2"
+version = "0.3.0-preview.1"
 dependencies = [
  "diskmate-actions",
  "diskmate-rules",
