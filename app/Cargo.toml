@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 diskmate-actions.workspace = true
+diskmate-growth.workspace = true
 diskmate-helper.workspace = true
 diskmate-journal.workspace = true
 diskmate-rules.workspace = true

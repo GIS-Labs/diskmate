@@ -981,6 +981,7 @@ dependencies = [
  "anyhow",
  "dirs",
  "diskmate-actions",
+ "diskmate-growth",
  "diskmate-helper",
  "diskmate-journal",
  "diskmate-rules",
@@ -1008,6 +1009,18 @@ dependencies = [
  "trash",
  "windows-sys 0.61.2",
  "winreg",
+]
+
+[[package]]
+name = "diskmate-growth"
+version = "0.2.0-preview.1"
+dependencies = [
+ "diskmate-scan",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tracing",
 ]
 
 [[package]]

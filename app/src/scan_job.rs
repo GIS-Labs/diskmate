@@ -12,11 +12,17 @@
 //! that tree. Paths it cannot answer (files, paths behind links, drives that
 //! are not NTFS), and every path when the MFT cannot be read, are measured
 //! by walking them. A scan never shows a UAC prompt by itself.
+//!
+//! Every drive read whole from its MFT also leaves a growth-tracking
+//! snapshot ([`diskmate_growth`]). Drives measured path by path have no
+//! tree to summarise, so those scans leave none.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Instant, SystemTime};
 
+use diskmate_growth::{Limits, Snapshot, SnapshotStore};
 use diskmate_rules::{Action, Estimate, Resolved, Risk, SystemEnvironment, Usage};
 use diskmate_scan::{mft, scan, CancelToken, DirTree, ScanError, ScanOptions, ScanOutput};
 
@@ -73,9 +79,10 @@ pub struct Drive {
 }
 
 /// Runs a scan. Blocks; call it on a worker thread. Returns `None` when
-/// cancelled.
+/// cancelled. With `snapshots`, drives read whole are saved there.
 pub fn run(
     exclude_dirs: &[PathBuf],
+    snapshots: Option<&SnapshotStore>,
     cancel: &CancelToken,
     mut on_update: impl FnMut(Update),
 ) -> Option<Outcome> {
@@ -120,6 +127,9 @@ pub fn run(
 
     let mut trees = volume_trees(&paths, exclude_dirs, cancel, &mut on_update)?;
     let sizes = measure_in(&trees, &paths, exclude_dirs, cancel, &mut on_update)?;
+    if let Some(store) = snapshots {
+        save_snapshots(store, &trees, SystemTime::now());
+    }
     let lookup = |path: &Path| sizes.get(&key(path)).copied();
     let mut findings = findings::build(&resolved.evaluate(&lookup));
     if findings.iter().any(|f| f.reclaim == Reclaim::Pending) {
@@ -245,6 +255,28 @@ fn measure_in(
         current: PathBuf::new(),
     });
     Some(sizes)
+}
+
+/// Leaves a growth-tracking snapshot of every drive in `trees`. A snapshot
+/// that cannot be saved is logged; the scan goes on.
+fn save_snapshots(store: &SnapshotStore, trees: &HashMap<char, Drive>, now: SystemTime) {
+    if trees.is_empty() {
+        tracing::info!("no drive was read whole, so no growth snapshot");
+    }
+    for (&drive, read) in trees {
+        let started = Instant::now();
+        let snapshot = Snapshot::from_tree(&read.tree, drive, now, Limits::default());
+        match store.save(&snapshot) {
+            Ok(path) => tracing::info!(
+                path = %path.display(),
+                folders = snapshot.folders().len(),
+                bytes = std::fs::metadata(&path).map_or(0, |m| m.len()),
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "saved growth snapshot"
+            ),
+            Err(err) => tracing::warn!(%err, "cannot save growth snapshot"),
+        }
+    }
 }
 
 /// Trees of the drives that hold `paths`, read from their MFT where
@@ -563,6 +595,34 @@ mod tests {
         );
         assert_eq!(look_up(&trees, &me.join("file.txt")), None);
         assert_eq!(look_up(&trees, Path::new(r"D:\Users")), None);
+    }
+
+    #[test]
+    fn saves_a_snapshot_per_drive_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SnapshotStore::new(dir.path(), 10);
+        let big = diskmate_scan::Usage {
+            files: 1,
+            logical: 5 << 20,
+            allocated: 5 << 20,
+        };
+        let tree = DirTree::from_nodes(
+            Path::new(r"C:\"),
+            diskmate_scan::Usage::default(),
+            vec![(0, "Users".into(), big)],
+        )
+        .unwrap();
+        let drive = Drive {
+            tree,
+            from_mft: true,
+            elapsed: std::time::Duration::ZERO,
+        };
+        save_snapshots(&store, &HashMap::from([('C', drive)]), SystemTime::now());
+        save_snapshots(&store, &HashMap::new(), SystemTime::now());
+        let saved = store.recent('C', 10).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].path(1), r"C:\Users");
+        assert_eq!(saved[0].total().allocated, 5 << 20);
     }
 
     #[test]
