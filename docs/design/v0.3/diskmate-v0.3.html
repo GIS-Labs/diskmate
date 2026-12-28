@@ -354,7 +354,7 @@ function sparkline(w, h, pts, { stroke = 'var(--accent)', fill = true, threshold
 }
 const SUGG = [
   { c: 'personal', i: 'download', t: '把「下载」迁到 D 盘', d: '1,862 个文件，最近一周涨了 2.1 GB。迁移后文件夹位置跟着改，程序照常能找到。', gb: 23.4, act: '迁移', note: '打开迁移向导，停在预览' },
-  { c: 'dev', i: 'package', t: '清理 7 项缓存', d: 'npm、Edge、Chrome、pip 缓存和临时文件。直接删除，需要时会自动重新生成。', gb: 6.3, act: '一键清理', note: '清理后底部出现撤销条' },
+  { c: 'dev', i: 'package', t: '清理 7 项缓存', d: 'npm、Edge、Chrome、pip 缓存和临时文件。直接删除，需要时会自动重新生成。', gb: 6.3, act: '一键清理', note: '清理后底部出现清理结果提示条' },
   { c: 'personal', i: 'bin', t: '下载里的旧安装包和镜像', d: '4 个文件超过半年没打开，例如 ubuntu-24.04-desktop-amd64.iso。移到回收站，可找回。', gb: 6.1, act: '查看并清理', note: '打开清理页并展开这一项' },
 ];
 function pageOverview() {
@@ -405,13 +405,13 @@ function cleanRow(x, { expanded = false, hover = false, status = null, dis = fal
   const c = cc(x.cat), known = num(x.rec);
   const box = x.g === 'migrate' ? '<span></span>' : done ? `<span style="color:var(--success)">${ic('check', 18, 2.4)}</span>` : chk(x.on, dis);
   const tag = done ? '<span class="tag ok">已清理</span>' : x.confirmed ? '<span class="tag confirm">已确认</span>' : x.admin ? '<span class="tag neutral">需管理员</span>' : '';
-  const right = x.g === 'migrate' ? [fmt(x.occ), '可迁移'] : known ? [fmt(x.rec), done ? (x.m === 'recycle' ? '在回收站' : '已释放') : x.rec < x.occ ? `占用 ${fmt(x.occ)}` : '可释放'] : [fmt(x.occ), x.rec === null ? '占用 · 压缩后才知道' : '占用 · 需管理员估算'];
-  const tail = status === 'done' ? `<span style="color:var(--success)">${ic('check', 16, 2.4)}</span>` : status === 'run' ? spinner() : status === 'wait' ? `<span class="c3">${ic('clock', 14)}</span>` : `<span class="c3" style="${expanded ? 'transform:rotate(90deg)' : ''}">${ic('chev', 14)}</span>`;
+  const right = x.g === 'migrate' ? [fmt(x.occ), '可迁移'] : known ? [fmt(x.rec), done ? (x.m === 'recycle' ? '在回收站' : '已删除，不能撤销') : x.rec < x.occ ? `占用 ${fmt(x.occ)}` : '可释放'] : [fmt(x.occ), x.rec === null ? '占用 · 压缩后才知道' : '占用 · 需管理员估算'];
+  const tail = done ? (x.m === 'recycle' ? `<button class="btn sm" style="color:var(--accent)">${ic('undo', 14)}恢复</button>` : '<span></span>') : status === 'done' ? `<span style="color:var(--success)">${ic('check', 16, 2.4)}</span>` : status === 'run' ? spinner() : status === 'wait' ? `<span class="c3">${ic('clock', 14)}</span>` : `<span class="c3" style="${expanded ? 'transform:rotate(90deg)' : ''}">${ic('chev', 14)}</span>`;
   const exp = expanded ? `<div style="grid-column:2/-1;display:flex;flex-direction:column;gap:10px;padding:2px 0 4px">
       <div class="cap">npm 下载过的包。删掉后下次 <span class="mono">npm install</span> 会重新下载，项目本身不受影响。</div>
       <div class="paths">${[[true, 'C:\\Users\\zhou\\AppData\\Local\\npm-cache\\_cacache\\content-v2', '3 天前', '3.4 GB'], [true, 'C:\\Users\\zhou\\AppData\\Local\\npm-cache\\_cacache\\index-v5', '3 天前', '286 MB'], [true, 'C:\\Users\\zhou\\AppData\\Local\\npm-cache\\_npx', '2 周前', '104 MB'], [false, 'C:\\Users\\zhou\\AppData\\Local\\npm-cache\\_logs', '3 天前', '12 MB']].map(([on, p, a, s]) => `<div class="prow">${chk(on)}<span class="mono ell">${p}</span><span class="c3 r">${a}</span><span class="num r" style="color:var(--text-2)">${s}</span></div>`).join('')}</div>
       <div style="display:flex;align-items:center;gap:8px"><span class="cap c3" style="margin-right:auto">已选 3 / 4 个文件夹 · 右键可在资源管理器中打开、复制路径</span><button class="btn sm">在资源管理器中打开</button><button class="btn sm primary">保存勾选</button></div></div>` : '';
-  return `<div class="row card ${hover ? 'hover' : ''}" data-id="${x.id}" style="grid-template-columns:18px 36px minmax(0,1fr) 120px 118px 16px;${done ? 'opacity:.72' : ''}">
+  return `<div class="row card ${hover ? 'hover' : ''}" data-id="${x.id}" style="grid-template-columns:18px 36px minmax(0,1fr) 120px 118px ${done ? '64px' : '16px'};${done ? 'opacity:.8' : ''}">
     ${box}${tile(c, x.ic)}
     <div style="min-width:0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><b class="ell">${x.name}</b>${tag}</div>${methodHtml(x.m)}</div>
     <div class="bar"><i style="width:${barPct(x.occ)}%;background:${done ? 'var(--success)' : c};opacity:${known ? 1 : .32};${known && !done ? glow(c) : ''}"></i></div>
@@ -455,7 +455,7 @@ function pageClean({ menu = false, running = null, after = false } = {}) {
     const rows = live.filter(x => x.g === g); if (!rows.length) return '';
     return `<div class="gh"><b>${n}</b><span class="cap c3">${d}</span></div>` + rows.map(x => cleanRow(x, { expanded: !after && running == null && !menu && x.id === 'npm', hover: menu && x.id === 'thumb', status: statusOf(x.id), dis: running != null })).join('');
   }).join('');
-  const doneList = after ? `<div class="gh"><b>本次已清理</b><span class="cap c3">8 项 · 默认收起，重新扫描后不再显示；撤销后回到上面</span><span style="margin-left:auto" class="cap c3">${ic('chevd', 12)}</span></div>` + items.filter(x => cleanedIds.includes(x.id)).slice(0, 3).map(x => cleanRow({ ...x, on: false }, { done: true })).join('') : '';
+  const doneList = after ? `<div class="gh"><b>本次已清理</b><span class="cap c3">8 项 · 默认收起，重新扫描后不再显示。直接删除的不能撤销；回收站里的可单独恢复，恢复后回到上面</span><span style="margin-left:auto" class="cap c3">${ic('chevd', 12)}</span></div>` + items.filter(x => cleanedIds.includes(x.id)).filter(x => ['npm', 'edge', 'dl'].includes(x.id)).map(x => cleanRow({ ...x, on: false }, { done: true })).join('') : '';
   const btns = running != null
     ? `<button class="btn" style="flex:1">取消</button><button class="btn primary" style="flex:2" disabled>清理中…</button>`
     : `<button class="btn">${ic('refresh', 16)}重新扫描</button><button class="btn primary" style="flex:1">清理已选 ${fmt(sum(sel, x => x.rec))}</button>`;
@@ -475,7 +475,7 @@ function pageClean({ menu = false, running = null, after = false } = {}) {
       <div class="sep"></div>
       <div class="mi"><span class="i">${ic('eyeoff', 16)}</span>忽略此项，不再提示</div>
       <div class="hd" style="padding:2px 12px 8px 40px;line-height:16px">以后扫描不再列出。可在「设置 → 排除和忽略」里恢复。</div></div>` : ''}
-    ${after ? `<div class="snack"><span style="color:var(--success)">${ic('check', 18, 2.4)}</span><span>已清理 <b>${fmt(freedRec)}</b>，其中 ${fmt(freedRec - freedDel)} 在回收站</span><button class="btn sm" style="color:var(--accent)">${ic('undo', 14)}撤销</button><span class="c3" style="padding:4px">${ic('close', 14)}</span></div>` : ''}
+    ${after ? `<div class="snack"><span style="color:var(--success)">${ic('check', 18, 2.4)}</span><span>已清理 <b>${fmt(freedRec)}</b>：${fmt(freedDel)} 已直接删除（缓存，可自动重新生成），${fmt(freedRec - freedDel)} 在回收站</span><button class="btn sm" style="color:var(--accent)">${ic('undo', 14)}恢复回收站中的 ${fmt(freedRec - freedDel)}</button><span class="c3" style="padding:4px">${ic('close', 14)}</span></div>` : ''}
   </div>`, { busy: running != null, free: after ? (C.free + freedDel).toFixed(1) : C.free });
 }
 
@@ -759,7 +759,7 @@ function overlay(winHtml, extra) { return winHtml.slice(0, winHtml.lastIndexOf('
 function pageShortcuts() {
   const groups = [
     ['全局', [['Ctrl', '1 – 6', '切到概览、清理、增长、迁移、软件、磁盘'], ['Ctrl', ',', '设置'], ['F5', '', '重新扫描'], ['F1', '', '快捷键列表（这个窗口）'], ['Esc', '', '关闭菜单、对话框，收起展开的项']]],
-    ['清理页', [['Ctrl', 'F', '搜索'], ['↑ ↓', '', '在列表里移动'], ['空格', '', '勾选 / 取消'], ['→ ←', '', '展开 / 收起'], ['Enter', '', '在资源管理器中打开'], ['Ctrl', 'C', '复制路径'], ['Shift', 'F10', '右键菜单（也可按菜单键）'], ['Ctrl', 'Z', '撤销刚才的清理（撤销条还在时）']]],
+    ['清理页', [['Ctrl', 'F', '搜索'], ['↑ ↓', '', '在列表里移动'], ['空格', '', '勾选 / 取消'], ['→ ←', '', '展开 / 收起'], ['Enter', '', '在资源管理器中打开'], ['Ctrl', 'C', '复制路径'], ['Shift', 'F10', '右键菜单（也可按菜单键）'], ['Ctrl', 'Z', '恢复刚才进回收站的部分（提示条还在时）']]],
   ];
   const k = (a, b) => `<span style="display:flex;gap:4px;align-items:center"><span class="kbd">${a}</span>${b ? `<span class="kbd">${b}</span>` : ''}</span>`;
   return overlay(pageClean(), `<div class="scrim"></div>
@@ -798,8 +798,8 @@ const NOTES = {
   'clean-after': [
     ['.sumcard .infobar', '本次清理的结果留在左上角，直到重新扫描或离开本页。'],
     ['[data-id="hiber"] .chk', '剩下的项照常可选，可以继续清理。'],
-    ['.list .tag.ok', '已清理的项挪到列表底部「本次已清理」，默认收起，变淡并打勾。'],
-    ['.snack .btn', '撤销条显示 10 秒（鼠标悬停时不消失）。撤销：回收站里的文件放回原处；直接删除的缓存会自己重新生成，不需要撤销。超过 10 秒仍可在「操作记录」里撤销。'],
+    ['.list .tag.ok', '已清理的项挪到列表底部「本次已清理」，默认收起，变淡并打勾。直接删除的项写「已删除，不能撤销」；回收站里的项有「恢复」。'],
+    ['.snack .btn', '提示条分开写直接删除和回收站两部分，显示 10 秒（鼠标悬停时不消失）。按钮只恢复回收站里的部分，没有回收站部分时不显示按钮。之后仍可在「操作记录」里恢复。'],
   ],
 };
 function placeNotes() {
