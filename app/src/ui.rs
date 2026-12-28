@@ -341,6 +341,11 @@ fn update_rows<T: Clone + PartialEq + 'static>(model: &ModelRc<T>, rows: Vec<T>)
     }
 }
 
+/// Reads the system drive's free space again for the home page.
+pub fn refresh_disk(w: &AppWindow) {
+    show_disk(w);
+}
+
 /// Free and used space of the system drive, for the home page.
 fn show_disk(w: &AppWindow) {
     let space = diskmate_actions::disk_space(&system_root()).ok();

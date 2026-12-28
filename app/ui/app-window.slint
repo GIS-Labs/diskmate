@@ -9,9 +9,10 @@ import { HomePage, CategoryChip } from "scan.slint";
 import { ResultsPage, Drawer, Card, LegendItem, PathRow } from "results.slint";
 import { ExecPage, ExecRow } from "done.slint";
 import { HistoryPage, AboutPage, ConfirmDialog, ThemeMenu, HistoryRow } from "other.slint";
+import { BackgroundSettings } from "background.slint";
 import { SpacePage, MapLabel } from "space.slint";
 
-export { Theme, Segment, CategoryChip, Card, LegendItem, PathRow, ExecRow, HistoryRow, MapLabel }
+export { Theme, Segment, CategoryChip, Card, LegendItem, PathRow, ExecRow, HistoryRow, MapLabel, BackgroundSettings }
 
 component NavItem inherits Rectangle {
     in property <string> text;
@@ -226,7 +227,8 @@ export component AppWindow inherits Window {
     property <bool> dark-scheme: Theme.dark;
     init => { Palette.color-scheme = root.dark-scheme ? ColorScheme.dark : ColorScheme.light; }
 
-    function go(target: int) {
+    // Also called from Rust (tray menu, notification click).
+    public function go(target: int) {
         if root.page <= 2 {
             root.flow-page = root.page;
         }

@@ -212,9 +212,21 @@ language = "auto"
 theme = "system"
 # Directories the scanner skips.
 exclude_dirs = ['D:\data']
+# Show the notification area (tray) icon while diskmate runs.
+tray = true
+# Closing the window hides it to the tray instead of quitting.
+close_to_tray = false
+# Notify when drive C: has less than this many GB free; 0 turns it off.
+# Needs the tray icon. Free space is checked every 10 minutes.
+low_space_gb = 20
 # Growth snapshots kept per drive; older ones are deleted.
 snapshot_keep = 10
 ```
+
+Starting with Windows is off by default. When it is on, the
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `diskmate`
+starts `diskmate.exe --tray`, which shows only the tray icon. Starting
+diskmate again while it runs brings the running copy forward.
 
 ## License
 

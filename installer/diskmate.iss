@@ -93,6 +93,7 @@ Name: "{autodesktop}\diskmate"; Filename: "{app}\diskmate.exe"; Tasks: desktopic
 Filename: "{app}\diskmate.exe"; Description: "{cm:LaunchProgram,diskmate}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
+// Removes the start-with-Windows value of the user running the uninstaller.
 // diskmate keeps its data in %LOCALAPPDATA%\diskmate (see app/src/paths.rs)
 // of each user who ran it. Offer to delete the folder of the user running
 // the uninstaller (the elevated account); a silent uninstall keeps it.
@@ -102,6 +103,9 @@ var
 begin
   if CurUninstallStep <> usPostUninstall then
     exit;
+  // Starting with Windows (app/src/autostart.rs); off by default.
+  RegDeleteValue(HKEY_CURRENT_USER,
+    'Software\Microsoft\Windows\CurrentVersion\Run', 'diskmate');
   DataDir := ExpandConstant('{localappdata}\diskmate');
   if not DirExists(DataDir) then
     exit;

@@ -1,5 +1,6 @@
 //! User configuration stored in `config.toml`.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -51,7 +52,15 @@ impl Theme {
     }
 }
 
+/// Default low-space threshold: warn when the system drive has less than
+/// this many GB free.
+pub const DEFAULT_LOW_SPACE_GB: u64 = 20;
+
 /// Contents of `config.toml`. Missing fields fall back to their defaults.
+///
+/// Starting with Windows is not stored here: the `Run` registry value is the
+/// only record of it (see `autostart`), so turning it off in Task Manager or
+/// moving the program cannot leave the two out of step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -61,6 +70,14 @@ pub struct Config {
     pub theme: Theme,
     /// Directories the scanner should skip.
     pub exclude_dirs: Vec<PathBuf>,
+    /// Show the notification area (tray) icon while diskmate runs. Low-space
+    /// notifications come from this icon, so they need it on.
+    pub tray: bool,
+    /// Closing the main window hides it to the tray instead of quitting.
+    pub close_to_tray: bool,
+    /// Notify when the system drive has less than this many GB free; 0 turns
+    /// the notification off.
+    pub low_space_gb: u64,
     /// How many growth-tracking snapshots to keep per drive (at least 1).
     pub snapshot_keep: usize,
 }
@@ -72,6 +89,9 @@ impl Default for Config {
             theme: Theme::default(),
             exclude_dirs: Vec::new(),
             snapshot_keep: diskmate_growth::DEFAULT_KEEP,
+            tray: true,
+            close_to_tray: false,
+            low_space_gb: DEFAULT_LOW_SPACE_GB,
         }
     }
 }
@@ -131,6 +151,41 @@ impl Config {
     }
 }
 
+/// The config of the running app: one copy shared by everything that
+/// changes a setting, written back to `config.toml` after each change.
+pub struct Store {
+    path: PathBuf,
+    config: RefCell<Config>,
+}
+
+impl Store {
+    pub fn new(config: Config, path: PathBuf) -> Self {
+        Self {
+            path,
+            config: RefCell::new(config),
+        }
+    }
+
+    /// A copy of the current settings.
+    pub fn get(&self) -> Config {
+        self.config.borrow().clone()
+    }
+
+    /// Changes the settings and saves them. A failed save is logged; the
+    /// change still applies until diskmate exits.
+    pub fn update(&self, change: impl FnOnce(&mut Config)) {
+        let mut config = self.config.borrow_mut();
+        let before = config.clone();
+        change(&mut config);
+        if *config == before {
+            return;
+        }
+        if let Err(err) = config.save(&self.path) {
+            tracing::warn!(error = %format!("{err:#}"), "cannot save the settings");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,6 +228,24 @@ mod tests {
     }
 
     #[test]
+    fn background_defaults() {
+        // Decided for v0.3: tray on, alert below 20 GB, closing quits.
+        let config = Config::from_toml(r#"language = "en""#).unwrap();
+        assert!(config.tray);
+        assert!(!config.close_to_tray);
+        assert_eq!(config.low_space_gb, 20);
+    }
+
+    #[test]
+    fn parses_background_settings() {
+        let text = "tray = false\nclose_to_tray = true\nlow_space_gb = 0\n";
+        let config = Config::from_toml(text).unwrap();
+        assert!(!config.tray);
+        assert!(config.close_to_tray);
+        assert_eq!(config.low_space_gb, 0);
+    }
+
+    #[test]
     fn theme_indices_round_trip() {
         for theme in [Theme::System, Theme::Dark, Theme::Light] {
             assert_eq!(Theme::from_index(theme.index()), theme);
@@ -191,10 +264,24 @@ mod tests {
             language: Language::En,
             theme: Theme::Light,
             exclude_dirs: vec![PathBuf::from(r"C:\Temp\keep")],
+            tray: false,
+            close_to_tray: true,
+            low_space_gb: 50,
             snapshot_keep: 3,
         };
         let text = config.to_toml().unwrap();
         assert_eq!(Config::from_toml(&text).unwrap(), config);
+    }
+
+    #[test]
+    fn store_saves_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let store = Store::new(Config::default(), path.clone());
+        store.update(|c| c.low_space_gb = 35);
+        assert_eq!(store.get().low_space_gb, 35);
+        let saved = Config::from_toml(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.low_space_gb, 35);
     }
 
     #[test]

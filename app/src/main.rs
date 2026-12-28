@@ -1,6 +1,8 @@
 // Hide the console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
+mod background;
 mod component_store;
 mod config;
 mod elevated;
@@ -8,14 +10,17 @@ mod exec;
 mod findings;
 mod history;
 mod logging;
+mod low_space;
 mod paths;
 mod preview;
 mod scan_job;
 mod space;
+mod tray;
 mod treemap;
 mod ui;
 mod window;
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -31,7 +36,31 @@ const EXIT_AFTER_MS_ENV: &str = "DISKMATE_EXIT_AFTER_MS";
 fn main() -> Result<()> {
     let started = Instant::now();
     let _log_guard = logging::init(&paths::logs_dir()?)?;
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "diskmate starting");
+    let tray_start = autostart::tray_start(std::env::args());
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        tray_start,
+        "diskmate starting"
+    );
+
+    // One copy per session: a second start brings the first one forward.
+    let _instance = match tray::claim_instance() {
+        Ok(Some(instance)) => Some(instance),
+        Ok(None) => {
+            if tray_start {
+                tracing::info!("diskmate is already running");
+            } else if tray::wake_running_instance() {
+                tracing::info!("diskmate is already running; showed its window");
+            } else {
+                tracing::warn!("diskmate is already running, but its window was not found");
+            }
+            return Ok(());
+        }
+        Err(err) => {
+            tracing::warn!(error = %format!("{err:#}"), "running without the single-instance lock");
+            None
+        }
+    };
 
     let config_path = paths::config_file()?;
     let config = config::Config::load_or_create(&config_path)?;
@@ -65,7 +94,9 @@ fn main() -> Result<()> {
             snapshots: SnapshotStore::new(paths::snapshots_dir()?, config.snapshot_keep),
         },
     );
-    window::install(&window, config.clone(), config_path);
+    let store = Rc::new(config::Store::new(config, config_path));
+    window::install(&window, store.clone());
+    let background = background::install(&window, store, lang);
     preview::apply(&window);
 
     preview::measure(&window, started);
@@ -86,7 +117,17 @@ fn main() -> Result<()> {
         });
     }
 
-    window.run().context("UI event loop failed")?;
+    // A start with Windows shows only the tray icon, if there is one.
+    if tray_start && background.tray_enabled() {
+        tracing::info!("started in the tray");
+    } else {
+        window.show().context("cannot show the main window")?;
+    }
+    // Hiding the window to the tray must not end the loop; quitting is
+    // explicit (`background::quit`, or the timer above).
+    slint::run_event_loop_until_quit().context("UI event loop failed")?;
+    window.hide().ok();
+    drop(background);
 
     tracing::info!("diskmate exiting");
     Ok(())

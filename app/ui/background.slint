@@ -1,0 +1,22 @@
+// Settings for running in the background: the tray icon, closing to the
+// tray, starting with Windows and the low-space notification.
+//
+// Rust keeps the properties in step with config.toml and the registry
+// (app/src/background.rs). The settings page binds its controls to the
+// properties and reports changes through the callbacks; Rust then saves
+// the change, applies it and updates the properties.
+export global BackgroundSettings {
+    // Show the notification area icon while diskmate runs.
+    in property <bool> tray;
+    // Closing the window hides it to the tray instead of quitting.
+    in property <bool> close-to-tray;
+    // Start with Windows, showing only the tray icon.
+    in property <bool> autostart;
+    // Notify when the system drive has less than this many GB free; 0 is off.
+    in property <int> low-space-gb;
+
+    callback set-tray(bool);
+    callback set-close-to-tray(bool);
+    callback set-autostart(bool);
+    callback set-low-space-gb(int);
+}
