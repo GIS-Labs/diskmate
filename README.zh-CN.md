@@ -106,6 +106,7 @@ diskmate/
 │  ├─ actions/   删除、迁移、执行命令、压缩虚拟磁盘
 │  ├─ journal/   操作日志和撤销
 │  ├─ growth/    增长追踪：磁盘快照和对比
+│  ├─ drives/    其他本地盘：列出盘符、整盘扫描、最大文件
 │  └─ helper/    diskmate-helper.exe：按请求执行需要管理员权限的操作
 ├─ rules/        *.toml 规则文件（构建时打包进程序）
 ├─ docs/         rules.md：规则文件格式；signing.md：代码签名计划

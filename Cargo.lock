@@ -1014,6 +1014,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "diskmate-drives"
+version = "0.2.0-preview.2"
+dependencies = [
+ "diskmate-growth",
+ "diskmate-scan",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "diskmate-growth"
 version = "0.2.0-preview.2"
 dependencies = [

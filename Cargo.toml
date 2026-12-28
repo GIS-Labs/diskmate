@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "app",
     "crates/actions",
+    "crates/drives",
     "crates/growth",
     "crates/helper",
     "crates/journal",
@@ -20,6 +21,7 @@ publish = false
 
 [workspace.dependencies]
 diskmate-actions = { path = "crates/actions" }
+diskmate-drives = { path = "crates/drives" }
 diskmate-growth = { path = "crates/growth" }
 diskmate-helper = { path = "crates/helper" }
 diskmate-journal = { path = "crates/journal" }
