@@ -26,7 +26,10 @@ pub type MftReader<'a> = &'a mut dyn FnMut(
 pub struct ScanRequest {
     /// Folders to leave out, with everything below them.
     pub exclude_dirs: Vec<PathBuf>,
-    /// How many of the biggest files to list.
+    /// How many of the biggest files to list. On a cold disk listing them
+    /// takes seconds after a fast MFT read (9 s for a 120 GiB drive, 0.1 s
+    /// once cached); 0 skips it, so a caller can show the tree first and
+    /// call [`largest_files`] on [`DriveReport::tree`] afterwards.
     pub large_files: usize,
     /// How many of the biggest top-level folders to list in the summary.
     pub top_folders: usize,
