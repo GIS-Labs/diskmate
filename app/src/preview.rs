@@ -19,7 +19,10 @@ use diskmate_scan::{DirTree, Usage};
 use crate::findings::Category;
 use crate::scan_job::Drive;
 use crate::space::{self, RuleClass};
-use crate::{AppWindow, Card, CategoryChip, ExecRow, LegendItem, PathRow, Segment, Theme};
+use crate::{
+    AppSettings, AppWindow, BackgroundSettings, Card, CategoryChip, DriveRow, GrowthRow,
+    IgnoredItem, LegendItem, PathRow, Segment, Suggestion, Theme,
+};
 
 /// Environment variable naming the page to preview.
 pub const PREVIEW_ENV: &str = "DISKMATE_PREVIEW";
@@ -84,26 +87,60 @@ pub fn apply(window: &AppWindow) {
         return;
     };
     tracing::info!(%page, "showing sample data");
-    home(window);
+    window.set_onboarding_open(false);
+    disk(window);
+    overview(window);
     match page.as_str() {
+        "overview" => window.set_page(0),
         "scanning" => scanning(window),
-        "results" => results(window),
-        "drawer" => {
+        "clean" | "results" => {
             results(window);
-            drawer(window);
+            expanded(window);
         }
-        "done" => done(window),
-        // The results page after "Done" on the finish page.
-        "after" => after(window),
-        "menu" => {
+        "clean-menu" => {
             results(window);
+            window.set_context_kind(1);
+            window.set_context_x(766.0);
+            window.set_context_y(446.0);
+            window.set_context_open(true);
+        }
+        "clean-running" => running(window),
+        "clean-after" => after(window),
+        // Clean page states: no scan yet, nothing found for a search.
+        "clean-empty" => {
+            window.set_page(1);
+            window.set_has_scan(false);
+        }
+        "clean-search" => {
+            results(window);
+            window.set_search(s("steam"));
+            window.set_filtered(true);
+            window.set_cards(model(Vec::new()));
+        }
+        "settings" => settings(window),
+        p if p.starts_with("onboard-") => {
+            window.set_page(0);
+            let step = p.trim_start_matches("onboard-").parse().unwrap_or(1);
+            window.set_onboarding_step(step - 1);
+            window.set_onboarding_open(true);
+        }
+        "shortcuts" => {
+            results(window);
+            expanded(window);
+            window.set_shortcuts_open(true);
+        }
+        "theme-menu" => {
+            window.set_page(0);
             window.set_menu_open(true);
         }
-        "about" => window.set_page(3),
+        "about" => window.set_page(8),
+        "history" => window.set_page(6),
+        "growth" => window.set_page(2),
+        "disks" => window.set_page(5),
         // The space map of the real system drive, read as if the button
         // had been clicked.
         "treemap-scan" => {
-            window.set_page(5);
+            window.set_page(9);
             let weak = window.as_weak();
             slint::Timer::single_shot(Duration::from_millis(500), move || {
                 if let Some(w) = weak.upgrade() {
@@ -190,19 +227,95 @@ pub fn snapshot(window: &AppWindow, path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn home(w: &AppWindow) {
-    w.set_free_number(s("311"));
+/// The design's system drive: 237 GB, 41.2 GB free.
+fn disk(w: &AppWindow) {
+    w.set_free_number(s("41.2"));
     w.set_free_unit(s("GB"));
-    w.set_disk_used(s("165 GB"));
-    w.set_disk_total(s("476 GB"));
+    w.set_free_gb(41.2);
+    w.set_disk_used(s("195.8 GB"));
+    w.set_disk_total(s("237 GB"));
     w.set_disk_segments(model(vec![Segment {
         start: 0.0,
-        length: 165.0 / 476.0,
+        length: 195.8 / 237.0,
         category: -1,
     }]));
+    w.set_drives(model(vec![
+        DriveRow {
+            name: s("D: 数据"),
+            free: s("612 GB"),
+            used: 0.35,
+        },
+        DriveRow {
+            name: s("E: 工作"),
+            free: s("88.5 GB"),
+            used: 0.82,
+        },
+    ]));
+}
+
+fn overview(w: &AppWindow) {
+    w.set_has_scan(true);
+    w.set_scanned_at(s("上次扫描：2 小时前"));
+    w.set_scanned(s("C 盘 · 扫描于2 小时前 · 13 项"));
+    w.set_growth_known(true);
+    w.set_growth_week(s("+5.9 GB"));
+    w.set_growth_forecast(s("按这个速度，约 4 周后剩余低于 20 GB（提醒线）。"));
+    let (line, area) = crate::overview::chart(&[180, 183, 184, 186, 189, 196]);
+    w.set_chart_line(line.into());
+    w.set_chart_area(area.into());
+    w.set_growth_note(s("和7 天前的扫描对比"));
+    let row = |path: &str, delta: &str, bar| GrowthRow {
+        path: s(path),
+        delta: s(delta),
+        bar,
+    };
+    w.set_growth_top(model(vec![
+        row(r"C:\Users\zhou\Downloads", "+2.1 GB", 1.0),
+        row(r"C:\Users\zhou\AppData\Local\Docker\wsl", "+1.4 GB", 0.67),
+        row(
+            r"C:\Users\zhou\AppData\Local\ms-playwright",
+            "+980 MB",
+            0.46,
+        ),
+    ]));
+    let item = |kind, title: &str, detail: &str, size: &str, category, icon| Suggestion {
+        kind,
+        title: s(title),
+        detail: s(detail),
+        size: s(size),
+        category,
+        icon,
+    };
+    w.set_suggestions(model(vec![
+        item(
+            2,
+            "把「微信聊天文件」迁到其他盘",
+            "微信收发的文件、图片和视频。迁移后原位置留下链接，微信照常能找到。",
+            "9.6 GB",
+            4,
+            4,
+        ),
+        item(
+            0,
+            "清理 7 项缓存",
+            "npm 缓存、Edge 缓存、Chrome 缓存、pip 缓存 等。缓存直接删除，需要时会自动重新生成。",
+            "6.3 GB",
+            2,
+            5,
+        ),
+        item(
+            1,
+            "下载文件夹里的大文件",
+            "超过 500 MB 或半年没有打开过的下载文件，移到回收站，可找回。",
+            "6.1 GB",
+            3,
+            9,
+        ),
+    ]));
 }
 
 fn scanning(w: &AppWindow) {
+    w.set_page(1);
     w.set_scanning(true);
     w.set_resolving(false);
     w.set_scan_progress(0.62);
@@ -238,7 +351,7 @@ type Row = (
     f32,
 );
 
-const SAFE: [Row; 8] = [
+const SAFE: [Row; 7] = [
     ("npm 缓存", 2, 5, 1, true, "3.8 GB", 0, "", 3.8),
     ("Edge 缓存", 1, 1, 1, true, "1.1 GB", 0, "", 1.1),
     ("Chrome 缓存", 1, 1, 1, true, "687 MB", 0, "", 0.67),
@@ -246,19 +359,8 @@ const SAFE: [Row; 8] = [
     ("缩略图缓存", 0, 6, 1, true, "231 MB", 0, "", 0.23),
     ("崩溃转储", 0, 7, 1, true, "146 MB", 0, "", 0.14),
     ("用户临时文件", 0, 8, 1, true, "38 MB", 0, "", 0.04),
-    (
-        "Windows 更新下载缓存",
-        0,
-        9,
-        1,
-        false,
-        "8.5 MB",
-        0,
-        "",
-        0.01,
-    ),
 ];
-const CONFIRM: [Row; 3] = [
+const CONFIRM: [Row; 4] = [
     (
         "系统组件存储（WinSxS）",
         0,
@@ -292,34 +394,47 @@ const CONFIRM: [Row; 3] = [
         "7.5 GB",
         7.5,
     ),
+    ("休眠文件", 0, 12, 3, false, "6.4 GB", 0, "", 6.4),
 ];
-const MIGRATE: [Row; 1] = [("微信文件", 4, 4, 5, false, "9.6 GB", 5, "", 9.6)];
+const MIGRATE: [Row; 2] = [
+    ("微信聊天文件", 4, 4, 5, false, "8.4 GB", 5, "", 8.4),
+    ("QQ 聊天文件", 4, 4, 5, false, "1.2 GB", 5, "", 1.2),
+];
+
+fn sample_card(id: usize, header: i32, row: &Row, group: i32) -> Card {
+    let &(name, category, icon, how, checked, size, size_kind, used, gb) = row;
+    Card {
+        id: id as i32,
+        header,
+        hidden: false,
+        name: s(name),
+        category,
+        icon,
+        how,
+        checkable: how != 5,
+        checked,
+        confirmed: group == 1 && checked,
+        admin: how == 3 && name.contains("WinSxS"),
+        size: s(size),
+        size_kind,
+        used: s(used),
+        bar: (gb / 17.3f32).sqrt(),
+        state: 0,
+        note: s(""),
+        run: 0,
+        restorable: false,
+        expanded: false,
+        top: 0.0,
+    }
+}
 
 fn results(w: &AppWindow) {
     w.set_page(1);
     let mut cards = Vec::new();
     for (group, rows) in [(0, &SAFE[..]), (1, &CONFIRM[..]), (2, &MIGRATE[..])] {
-        for (i, &(name, category, icon, how, checked, size, size_kind, used, gb)) in
-            rows.iter().enumerate()
-        {
-            cards.push(Card {
-                id: cards.len() as i32,
-                header: if i == 0 { group } else { -1 },
-                name: s(name),
-                category,
-                icon,
-                how,
-                checkable: how != 5,
-                checked,
-                confirmed: group == 1 && checked,
-                admin: how != 5 && (name.starts_with("Windows") || name.contains("WinSxS")),
-                size: s(size),
-                size_kind,
-                used: s(used),
-                bar: (gb / 17.3f32).sqrt(),
-                state: 0,
-                note: s(""),
-            });
+        for (i, row) in rows.iter().enumerate() {
+            let header = if i == 0 { group } else { -1 };
+            cards.push(sample_card(cards.len(), header, row, group));
         }
     }
     w.set_cards(model(cards));
@@ -330,7 +445,7 @@ fn results(w: &AppWindow) {
     w.set_chosen_count(8);
     w.set_chosen_direct(s("6.3 GB"));
     w.set_chosen_recycled(s("6.1 GB"));
-    w.set_unknown_names(s("WinSxS、Docker"));
+    w.set_unknown_names(s(""));
     w.set_runnable(true);
     w.set_result_segments(segments([0.415, 1.8, 4.05, 6.1, 0.0], 1.0));
     let legend = |category, value: &str, migrate| LegendItem {
@@ -345,21 +460,34 @@ fn results(w: &AppWindow) {
         legend(3, "6.1 GB", false),
         legend(4, "9.6 GB", true),
     ]));
+    w.set_ignored(model(vec![
+        IgnoredItem {
+            id: s("docker-vdisk"),
+            name: s("Docker Desktop 虚拟磁盘"),
+        },
+        IgnoredItem {
+            id: s("hibernation-file"),
+            name: s("休眠文件"),
+        },
+    ]));
 }
 
-fn drawer(w: &AppWindow) {
-    w.set_drawer_name(s("下载文件夹里的大文件"));
-    w.set_drawer_category(3);
-    w.set_drawer_icon(9);
-    w.set_drawer_group(1);
-    w.set_drawer_how(2);
-    w.set_drawer_used(s("7.5 GB"));
-    w.set_drawer_chosen(s("6.1 GB"));
-    w.set_drawer_explain(s("超过 500 MB 或半年没有打开过的下载文件。安装包、镜像这类下载完就用不上的可以删；里面也可能有你自己的资料，请逐个看过再勾选。"));
+/// The npm cache expanded in place, three of its four folders ticked.
+fn expanded(w: &AppWindow) {
+    let cards = w.get_cards();
+    if let Some(mut card) = cards.row_data(0) {
+        card.expanded = true;
+        cards.set_row_data(0, card);
+    }
+    w.set_drawer_group(0);
+    w.set_drawer_explain(s(
+        "npm 下载过的包。删掉后下次 npm install 会重新下载，项目本身不受影响。",
+    ));
     w.set_drawer_per_path(true);
     w.set_drawer_actionable(true);
     w.set_drawer_runnable(true);
     w.set_drawer_checked_count(3);
+    w.set_drawer_chosen(s("可释放 3.8 GB"));
     let row = |path: &str, age: &str, size: &str, checked| PathRow {
         path: s(path),
         age: s(age),
@@ -369,78 +497,162 @@ fn drawer(w: &AppWindow) {
     };
     w.set_drawer_paths(model(vec![
         row(
-            r"C:\Users\zhou\Downloads\ubuntu-24.04-desktop-amd64.iso",
-            "8 个月前",
-            "5.8 GB",
+            r"C:\Users\zhou\AppData\Local\npm-cache\_cacache\content-v2",
+            "3 天前",
+            "3.4 GB",
             true,
         ),
         row(
-            r"C:\Users\zhou\Downloads\项目资料-2025.zip",
-            "2 个月前",
-            "1.4 GB",
+            r"C:\Users\zhou\AppData\Local\npm-cache\_cacache\index-v5",
+            "3 天前",
+            "286 MB",
+            true,
+        ),
+        row(
+            r"C:\Users\zhou\AppData\Local\npm-cache\_npx",
+            "2 周前",
+            "104 MB",
+            true,
+        ),
+        row(
+            r"C:\Users\zhou\AppData\Local\npm-cache\_logs",
+            "3 天前",
+            "12 MB",
             false,
         ),
-        row(
-            r"C:\Users\zhou\Downloads\WeChatSetup.exe",
-            "1 年前",
-            "212 MB",
-            true,
-        ),
-        row(
-            r"C:\Users\zhou\Downloads\VSCodeUserSetup-x64.exe",
-            "7 个月前",
-            "96 MB",
-            true,
-        ),
     ]));
-    w.set_drawer_open(true);
 }
 
-fn done(w: &AppWindow) {
-    w.set_page(2);
-    let row = |name: &str, category, icon, message: &str, freed: &str, recycled| ExecRow {
-        name: s(name),
+/// Cleaning in place: four done, one running, three waiting.
+fn running(w: &AppWindow) {
+    results(w);
+    let cards = w.get_cards();
+    let mut ticked = 0;
+    for i in 0..cards.row_count() {
+        let Some(mut card) = cards.row_data(i) else {
+            continue;
+        };
+        if card.checked {
+            card.run = match ticked {
+                0..=3 => 3,
+                4 => 2,
+                _ => 1,
+            };
+            if ticked < 4 {
+                card.state = 1;
+            }
+            ticked += 1;
+            cards.set_row_data(i, card);
+        }
+    }
+    w.set_exec_running(true);
+    w.set_exec_progress(0.58);
+    w.set_exec_done(4);
+    w.set_exec_total(8);
+}
+
+/// The clean page after cleaning: what was cleaned in the last group, the
+/// success note in the summary and the result bar at the bottom.
+fn after(w: &AppWindow) {
+    w.set_page(1);
+    let mut cards = Vec::new();
+    for (n, row) in CONFIRM.iter().enumerate() {
+        if row.0.starts_with("下载") {
+            continue;
+        }
+        let mut card = sample_card(cards.len(), if n == 0 { 1 } else { -1 }, row, 1);
+        if row.0 == "休眠文件" {
+            card.checked = true;
+            card.confirmed = true;
+        }
+        cards.push(card);
+    }
+    for (n, row) in MIGRATE.iter().enumerate() {
+        cards.push(sample_card(
+            cards.len(),
+            if n == 0 { 2 } else { -1 },
+            row,
+            2,
+        ));
+    }
+    let cleaned: Vec<&Row> = SAFE
+        .iter()
+        .chain(CONFIRM.iter().filter(|r| r.0.starts_with("下载")))
+        .collect();
+    for (n, row) in cleaned.iter().enumerate() {
+        let mut card = sample_card(cards.len(), if n == 0 { 3 } else { -1 }, row, 0);
+        card.checked = false;
+        card.checkable = false;
+        card.confirmed = false;
+        card.state = 1;
+        card.size_kind = 6;
+        card.restorable = row.3 == 2;
+        card.note = s(if row.3 == 2 {
+            "3 个文件已移到回收站"
+        } else {
+            "已直接删除"
+        });
+        cards.push(card);
+    }
+    w.set_cards(model(cards));
+    w.set_cleaned_open(true);
+    w.set_cleaned_count(8);
+    w.set_any_results(true);
+    w.set_chosen_number(s("6.4"));
+    w.set_chosen_unit(s("GB"));
+    w.set_chosen(s("6.4 GB"));
+    w.set_chosen_count(1);
+    w.set_chosen_direct(s("6.4 GB"));
+    w.set_chosen_recycled(s("0 B"));
+    w.set_runnable(true);
+    w.set_result_segments(segments([6.4, 0.0, 0.0, 0.0, 0.0], 1.0));
+    let legend = |category, value: &str, migrate| LegendItem {
         category,
-        icon,
-        status: 2,
-        message: s(message),
-        freed: s(freed),
-        recycled,
+        value: s(value),
+        migrate,
     };
-    w.set_exec_rows(model(vec![
-        row("npm 缓存", 2, 5, "已删除", "3.8 GB", false),
-        row(
-            "Edge 缓存",
-            1,
-            1,
-            "已删除，3 个正在使用的文件已跳过",
-            "1.1 GB",
-            false,
-        ),
-        row("Chrome 缓存", 1, 1, "已删除", "687 MB", false),
-        row("pip 缓存", 2, 5, "已删除", "248 MB", false),
-        row("缩略图缓存", 0, 6, "已删除", "231 MB", false),
-        row("崩溃转储", 0, 7, "已删除", "146 MB", false),
-        row("用户临时文件", 0, 8, "已删除", "38 MB", false),
-        row(
-            "下载文件夹里的大文件",
-            3,
-            9,
-            "3 个文件已移到回收站",
-            "6.1 GB",
-            true,
-        ),
+    w.set_legend(model(vec![
+        legend(0, "6.4 GB", false),
+        legend(1, "0 B", false),
+        legend(2, "0 B", false),
+        legend(3, "0 B", false),
+        legend(4, "9.6 GB", true),
     ]));
-    w.set_exec_done(8);
-    w.set_exec_progress(1.0);
-    w.set_exec_segments(segments([0.415, 1.8, 4.05, 0.0, 0.0], 1.0));
-    w.set_exec_freed_value(6.3);
-    w.set_exec_freed_unit(s("GB"));
-    w.set_exec_recycled(s("6.1 GB"));
-    w.set_exec_free_before(s("311 GB"));
-    w.set_exec_free_after(s("317.3 GB"));
-    w.set_exec_free_change(s("+6.3 GB"));
-    w.set_exec_running(false);
+    w.set_free_number(s("47.5"));
+    w.set_free_gb(47.5);
+    w.set_session(s("本次已清理 12.4 GB"));
+    w.set_session_detail(s("C 盘剩余 41.2 GB → 47.5 GB · 6.1 GB 在回收站"));
+    w.set_toast_text(s(
+        "已清理 12.4 GB：6.3 GB 已直接删除（缓存，可自动重新生成），6.1 GB 在回收站",
+    ));
+    w.set_toast_restore(s("恢复回收站中的 6.1 GB"));
+    w.set_toast_shown(true);
+}
+
+fn settings(w: &AppWindow) {
+    w.set_page(7);
+    let settings = w.global::<AppSettings>();
+    settings.set_exclude_dirs(model(vec![
+        s(r"D:\Projects\datasets"),
+        s(r"C:\Users\zhou\VirtualBox VMs"),
+    ]));
+    settings.set_ignored(model(vec![
+        IgnoredItem {
+            id: s("docker-vdisk"),
+            name: s("Docker Desktop 虚拟磁盘"),
+        },
+        IgnoredItem {
+            id: s("hibernation-file"),
+            name: s("休眠文件"),
+        },
+    ]));
+    settings.set_version(s("0.3.0"));
+    settings.set_snapshot_keep(10);
+    let background = w.global::<BackgroundSettings>();
+    background.set_tray(true);
+    background.set_close_to_tray(true);
+    background.set_autostart(false);
+    background.set_low_space_gb(20);
 }
 
 /// Folders of the made-up drive: path under `C:\`, size in GB, and the
@@ -704,7 +916,7 @@ fn treemap(w: &AppWindow, folders: usize) {
     if let Ok(path) = std::env::var(MAP_PATH_ENV) {
         space::go_into(w, path.split(['/', '\\']));
     }
-    w.set_page(5);
+    w.set_page(9);
     if let Ok(name) = std::env::var(MAP_HOVER_ENV) {
         // Once the map has its size and is drawn.
         let weak = w.as_weak();
@@ -714,87 +926,4 @@ fn treemap(w: &AppWindow, folders: usize) {
             }
         });
     }
-}
-
-/// The results page once the cleaning of the finish page above is done:
-/// what was cleaned moved to the last group, Edge cache kept with what
-/// is left, the rest as it was.
-fn after(w: &AppWindow) {
-    results(w);
-    let cards = w.get_cards();
-    // Each row with its group, read from the headings before they move.
-    let mut group = -1;
-    let rows: Vec<(Card, i32)> = (0..cards.row_count())
-        .filter_map(|i| cards.row_data(i))
-        .map(|card| {
-            if card.header >= 0 {
-                group = card.header;
-            }
-            (card, group)
-        })
-        .collect();
-    let (done, left): (Vec<_>, Vec<_>) = rows
-        .into_iter()
-        .partition(|(card, _)| card.checked && card.name.as_str() != "Edge 缓存");
-    let mut cards = Vec::new();
-    let mut previous = -1;
-    for (mut card, group) in left {
-        if card.name.as_str() == "Edge 缓存" {
-            card.checked = false;
-            card.state = 2;
-            card.note = s("已直接删除，释放 1.0 GB。3 个文件正在使用，已跳过。");
-            card.size = s("96 MB");
-            card.bar = (0.09f32 / 17.3).sqrt();
-        }
-        card.header = if group != previous { group } else { -1 };
-        previous = group;
-        cards.push(card);
-    }
-    for (i, (mut card, _)) in done.into_iter().enumerate() {
-        card.header = if i == 0 { 3 } else { -1 };
-        card.checkable = false;
-        card.checked = false;
-        card.confirmed = false;
-        card.state = 1;
-        card.size_kind = 6;
-        card.bar = 0.0;
-        card.note = s(if card.how == 2 {
-            "已移到回收站 6.1 GB。"
-        } else {
-            "已直接删除。"
-        });
-        cards.push(card);
-    }
-    for (i, card) in cards.iter_mut().enumerate() {
-        card.id = i as i32;
-    }
-    w.set_cards(model(cards));
-    w.set_chosen_number(s("0"));
-    w.set_chosen_unit(s("B"));
-    w.set_chosen(s("0 B"));
-    w.set_chosen_count(0);
-    w.set_chosen_direct(s("0 B"));
-    w.set_chosen_recycled(s("0 B"));
-    w.set_runnable(false);
-    w.set_result_segments(model(
-        (0..5)
-            .map(|category| Segment {
-                start: 0.0,
-                length: 0.0,
-                category,
-            })
-            .collect(),
-    ));
-    let legend = |category, value: &str, migrate| LegendItem {
-        category,
-        value: s(value),
-        migrate,
-    };
-    w.set_legend(model(vec![
-        legend(0, "0 B", false),
-        legend(1, "0 B", false),
-        legend(2, "0 B", false),
-        legend(3, "0 B", false),
-        legend(4, "9.6 GB", true),
-    ]));
 }

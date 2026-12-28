@@ -1,55 +1,21 @@
-// diskmate main window, design C of docs/design/README.md. Every
-// user-visible string goes through @tr(); the Chinese translation is in
-// app/lang/zh_CN/LC_MESSAGES/diskmate.po.
+// diskmate main window: the v0.3 frame of docs/design/v0.3 (navigation
+// rail, pages, toasts and dialogs) in the colours of design C
+// (docs/design/README.md). Every user-visible string goes through @tr();
+// the Chinese translation is in app/lang/zh_CN/LC_MESSAGES/diskmate.po.
 
 import { Palette } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { Ring, Segment } from "widgets.slint";
+import { Ring, Segment, EmptyState } from "widgets.slint";
 import { HomePage, CategoryChip } from "scan.slint";
-import { ResultsPage, Drawer, Card, LegendItem, PathRow } from "results.slint";
-import { ExecPage, ExecRow } from "done.slint";
+import { ResultsPage, Card, LegendItem, PathRow, IgnoredItem } from "results.slint";
 import { HistoryPage, AboutPage, ConfirmDialog, ThemeMenu, HistoryRow } from "other.slint";
 import { BackgroundSettings } from "background.slint";
 import { SpacePage, MapLabel } from "space.slint";
+import { OverviewPage, DriveRow, Suggestion, GrowthRow } from "overview.slint";
+import { SettingsPage, AppSettings } from "settings.slint";
+import { NavRail, LaterPage, Toast, ContextMenu, Onboarding, Shortcuts, Pages } from "shell.slint";
 
-export { Theme, Segment, CategoryChip, Card, LegendItem, PathRow, ExecRow, HistoryRow, MapLabel, BackgroundSettings }
-
-component NavItem inherits Rectangle {
-    in property <string> text;
-    in property <image> icon;
-    in property <bool> current;
-    in property <bool> enabled: true;
-    callback clicked();
-    height: 32px;
-    border-radius: 5px;
-    background: root.current || (touch.has-hover && root.enabled) ? Theme.hover : transparent;
-    opacity: root.enabled ? 1 : 0.45;
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 8px;
-        VerticalLayout {
-            alignment: center;
-            Image {
-                source: root.icon;
-                colorize: root.current ? Theme.text : Theme.text-2;
-                width: 16px;
-                height: 16px;
-            }
-        }
-        Text {
-            text: root.text;
-            font-size: Theme.body;
-            font-weight: root.current ? 600 : 400;
-            color: root.current ? Theme.text : Theme.text-2;
-            vertical-alignment: center;
-        }
-    }
-    touch := TouchArea {
-        enabled: root.enabled;
-        clicked => { root.clicked(); }
-    }
-}
+export { Theme, Segment, CategoryChip, Card, LegendItem, PathRow, IgnoredItem, HistoryRow, MapLabel, BackgroundSettings, AppSettings, DriveRow, Suggestion, GrowthRow, Pages }
 
 component CaptionButton inherits Rectangle {
     in property <image> icon;
@@ -71,7 +37,7 @@ component CaptionButton inherits Rectangle {
 export component AppWindow inherits Window {
     title: "diskmate";
     icon: @image-url("icons/app.svg");
-    // Our own title bar replaces the system one (see TitleBar below).
+    // Our own title bar replaces the system one (see the title bar below).
     no-frame: true;
     preferred-width: 1280px;
     preferred-height: 800px;
@@ -81,16 +47,24 @@ export component AppWindow inherits Window {
     // A font with Chinese glyphs that ships with every Windows 10/11.
     default-font-family: "Microsoft YaHei UI";
 
-    // 0 home and scan, 1 results, 2 cleaning and finish, 3 about, 4 history,
-    // 5 space map
+    // See Pages in shell.slint.
     in-out property <int> page: 0;
-    // The cleaning page to go back to from History or About.
-    property <int> flow-page: 0;
     in property <string> version;
     in property <bool> window-maximized;
     in-out property <bool> menu-open;
 
-    // Home and scan page
+    // The system drive, for the title bar, the overview and the guide.
+    in property <string> free-number;
+    in property <string> free-unit;
+    in property <string> disk-used;
+    in property <string> disk-total;
+    in property <[Segment]> disk-segments;
+    // Free space on C: in GB; negative when unknown.
+    in property <float> free-gb: -1;
+    // Free space is below the alert line.
+    out property <bool> low-space: BackgroundSettings.low-space-gb > 0 && root.free-gb >= 0 && root.free-gb < BackgroundSettings.low-space-gb;
+
+    // Scan in progress (shown on the clean page)
     in property <bool> scanning;
     in property <bool> resolving;
     in property <float> scan-progress;
@@ -100,13 +74,21 @@ export component AppWindow inherits Window {
     in property <string> scan-error;
     in property <[Segment]> scan-segments;
     in property <[CategoryChip]> chips;
-    in property <string> free-number;
-    in property <string> free-unit;
-    in property <string> disk-used;
-    in property <string> disk-total;
-    in property <[Segment]> disk-segments;
 
-    // Results page
+    // Overview
+    in property <bool> has-scan;
+    in property <string> scanned-at;
+    in property <bool> growth-known;
+    in property <string> growth-week;
+    in property <string> growth-forecast;
+    in property <string> chart-line;
+    in property <string> chart-area;
+    in property <[GrowthRow]> growth-top;
+    in property <string> growth-note;
+    in property <[DriveRow]> drives;
+    in property <[Suggestion]> suggestions;
+
+    // Clean page
     in property <string> chosen-number;
     in property <string> chosen-unit;
     in property <string> chosen;
@@ -121,15 +103,24 @@ export component AppWindow inherits Window {
     in property <[LegendItem]> legend;
     in property <int> filter: -1;
     in property <string> notice;
+    in property <string> scanned;
+    in-out property <string> search;
+    in property <int> sort;
+    in property <[bool]> categories: [true, true, true, true, true];
+    in property <[bool]> risks: [true, true, true];
+    in property <[IgnoredItem]> ignored;
+    in property <bool> filtered;
+    in property <bool> all-safe-cleaned;
+    in property <bool> cleaned-open;
+    in property <int> cleaned-count;
+    in property <string> session;
+    in property <string> session-detail;
+    in-out property <int> cursor: -1;
+    // Asks the clean page to focus its search box (Ctrl+F).
+    property <int> search-request;
 
-    // Details drawer
-    in-out property <bool> drawer-open;
-    in property <string> drawer-name;
-    in property <int> drawer-category;
-    in property <int> drawer-icon;
+    // The expanded item
     in property <int> drawer-group;
-    in property <int> drawer-how;
-    in property <string> drawer-used;
     in property <string> drawer-chosen;
     in property <string> drawer-explain;
     in property <string> drawer-command;
@@ -139,6 +130,30 @@ export component AppWindow inherits Window {
     in property <int> drawer-checked-count;
     in property <[PathRow]> drawer-paths;
     in-out property <string> drawer-destination;
+
+    // Cleaning in place
+    in property <bool> exec-running;
+    in property <float> exec-progress;
+    in property <int> exec-done;
+    in property <int> exec-total;
+    in property <bool> exec-needs-admin;
+
+    // The cleaning result bar at the bottom
+    in-out property <bool> toast-shown;
+    in property <string> toast-text;
+    in property <string> toast-restore;
+    out property <bool> toast-hovered: toast.hovered;
+
+    // Right-click menu: 1 an item, 2 one of its files.
+    in-out property <bool> context-open;
+    in property <int> context-kind;
+    in property <length> context-x;
+    in property <length> context-y;
+
+    // First start guide and shortcut list
+    in-out property <bool> onboarding-open;
+    in-out property <int> onboarding-step;
+    in-out property <bool> shortcuts-open;
 
     // Space map (see SpacePage)
     in property <int> map-state;
@@ -167,21 +182,6 @@ export component AppWindow inherits Window {
     in-out property <bool> confirm-open;
     in property <string> confirm-message;
 
-    // Cleaning and finish page
-    in property <bool> exec-running;
-    in property <float> exec-progress;
-    in property <[ExecRow]> exec-rows;
-    in property <int> exec-done;
-    in property <[Segment]> exec-segments;
-    in property <float> exec-freed-value;
-    in property <string> exec-freed-unit;
-    in property <string> exec-recycled;
-    in property <int> exec-skipped;
-    in property <string> exec-free-before;
-    in property <string> exec-free-after;
-    in property <string> exec-free-change;
-    in property <bool> exec-needs-admin;
-
     // History page
     in property <[HistoryRow]> history-rows;
     in property <bool> history-busy;
@@ -189,16 +189,37 @@ export component AppWindow inherits Window {
 
     callback start-scan();
     callback cancel-scan();
+    // A page was opened (see `go`).
+    callback page-shown(int);
     callback open-card(int);
+    callback collapse-card();
     callback toggle-card(int);
     callback set-filter(int);
     callback path-toggled(int, bool);
     callback clean();
+    callback cancel-clean();
     callback drawer-accept();
-    callback drawer-cancel();
     callback confirm-accepted();
     callback restart-admin();
     callback open-history();
+    callback search-edited(string);
+    callback set-sort(int);
+    callback toggle-category(int);
+    callback toggle-risk(int);
+    callback clear-filters();
+    callback restore-ignored(string);
+    callback card-menu(int, length, length);
+    callback path-menu(int, length, length);
+    callback context-picked(int);
+    callback open-folder(int);
+    callback copy-path(int);
+    callback restore-card(int);
+    callback retry-card(int);
+    callback toggle-cleaned();
+    callback move-cursor(int);
+    callback toast-restore-clicked();
+    callback suggestion(int);
+    callback onboarding-done();
     callback map-read();
     callback map-cancel();
     callback map-up();
@@ -210,8 +231,8 @@ export component AppWindow inherits Window {
     callback map-clicked(length, length);
     callback undo(string);
     callback open-logs();
-    callback finish();
-    // Theme picked in the appearance menu (Theme.mode values).
+    // Theme picked in the appearance menu or on the settings page
+    // (Theme.mode values).
     callback theme-picked(int);
     // Window handling for the custom title bar.
     callback start-drag();
@@ -222,266 +243,508 @@ export component AppWindow inherits Window {
     // 3 north-west, 4 south, 5 south-east, 6 south-west, 7 west.
     callback start-resize(int);
 
+    property <bool> busy: root.scanning || root.exec-running;
+
     // std-widgets (scroll bars) follow the chosen theme too.
     changed dark-scheme => { Palette.color-scheme = root.dark-scheme ? ColorScheme.dark : ColorScheme.light; }
     property <bool> dark-scheme: Theme.dark;
-    init => { Palette.color-scheme = root.dark-scheme ? ColorScheme.dark : ColorScheme.light; }
+    init => {
+        Palette.color-scheme = root.dark-scheme ? ColorScheme.dark : ColorScheme.light;
+        keys.focus();
+    }
 
     // Also called from Rust (tray menu, notification click).
     public function go(target: int) {
-        if root.page <= 2 {
-            root.flow-page = root.page;
-        }
-        root.drawer-open = false;
         root.menu-open = false;
-        if target <= 2 {
-            root.page = root.flow-page;
-        } else {
-            root.page = target;
-            if target == 4 {
-                root.open-history();
+        root.context-open = false;
+        root.page = target;
+        if target == 6 {
+            root.open-history();
+        }
+        root.page-shown(target);
+        keys.focus();
+    }
+
+    // Puts `text` on the clipboard (through a hidden text field, which has
+    // the clipboard access).
+    public function copy-text(text: string) {
+        clip.text = text;
+        clip.select-all();
+        clip.copy();
+        clip.clear-selection();
+        keys.focus();
+    }
+
+    function pick(theme: int) {
+        Theme.mode = theme;
+        root.theme-picked(theme);
+    }
+
+    clip := TextInput {
+        x: 0;
+        y: 0;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        read-only: true;
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            // Dialogs first: Esc closes them, the rest waits.
+            if event.text == Key.Escape {
+                if root.context-open || root.menu-open || root.shortcuts-open {
+                    root.context-open = false;
+                    root.menu-open = false;
+                    root.shortcuts-open = false;
+                } else if root.confirm-open {
+                    root.confirm-open = false;
+                } else if root.page == 1 {
+                    root.collapse-card();
+                }
+                keys.focus();
+                return accept;
+            }
+            if event.text == Key.F1 {
+                root.shortcuts-open = !root.shortcuts-open;
+                return accept;
+            }
+            if root.confirm-open || root.onboarding-open {
+                return reject;
+            }
+            if event.text == Key.F5 {
+                if !root.busy {
+                    root.go(1);
+                    root.start-scan();
+                }
+                return accept;
+            }
+            if event.modifiers.control {
+                if event.text == "1" { root.go(0); return accept; }
+                if event.text == "2" { root.go(1); return accept; }
+                if event.text == "3" { root.go(2); return accept; }
+                if event.text == "4" { root.go(3); return accept; }
+                if event.text == "5" { root.go(4); return accept; }
+                if event.text == "6" { root.go(5); return accept; }
+                if event.text == "," { root.go(7); return accept; }
+                if event.text == "f" || event.text == "F" {
+                    if root.page != 1 {
+                        root.go(1);
+                    }
+                    root.search-request += 1;
+                    return accept;
+                }
+                if (event.text == "z" || event.text == "Z") && root.toast-shown && root.toast-restore != "" {
+                    root.toast-restore-clicked();
+                    return accept;
+                }
+            }
+            if root.page != 1 || root.cards.length == 0 {
+                return reject;
+            }
+            if event.text == Key.UpArrow {
+                root.move-cursor(-1);
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                root.move-cursor(1);
+                return accept;
+            }
+            if root.cursor < 0 || root.cursor >= root.cards.length {
+                return reject;
+            }
+            if event.text == " " {
+                root.toggle-card(root.cards[root.cursor].id);
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                if !root.cards[root.cursor].expanded {
+                    root.open-card(root.cards[root.cursor].id);
+                }
+                return accept;
+            }
+            if event.text == Key.LeftArrow {
+                root.collapse-card();
+                return accept;
+            }
+            if event.text == Key.Return {
+                root.open-folder(root.cards[root.cursor].id);
+                return accept;
+            }
+            if event.modifiers.control && (event.text == "c" || event.text == "C") {
+                root.copy-path(root.cards[root.cursor].id);
+                return accept;
+            }
+            if event.text == Key.Menu || (event.modifiers.shift && event.text == Key.F10) {
+                root.card-menu(root.cards[root.cursor].id, root.width / 2, root.height / 2);
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            // Title bar: icon, name, free space on C:, drag area, appearance,
+            // window buttons.
+            Rectangle {
+                height: Theme.titlebar-height;
+                drag := TouchArea {
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                            root.start-drag();
+                        }
+                    }
+                    double-clicked => { root.toggle-maximize(); }
+                }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    spacing: 0px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        padding-right: 18px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("icons/app.svg");
+                                width: 20px;
+                                height: 20px;
+                            }
+                        }
+                        Text {
+                            text: "diskmate";
+                            font-size: Theme.body;
+                            font-weight: 600;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: root.disk-total != "" ? @tr("{} {} free on C:", root.free-number, root.free-unit) : "";
+                        font-size: Theme.caption;
+                        color: root.low-space ? Theme.caution : Theme.text-3;
+                        vertical-alignment: center;
+                    }
+                    // Free space: the drag area underneath shows through.
+                    Rectangle { horizontal-stretch: 1; }
+                    CaptionButton {
+                        icon: Icons.theme;
+                        clicked => { root.menu-open = !root.menu-open; }
+                    }
+                    Rectangle { width: 8px; }
+                    CaptionButton {
+                        icon: Icons.minimize;
+                        clicked => { root.minimize(); }
+                    }
+                    CaptionButton {
+                        icon: root.window-maximized ? Icons.restore : Icons.maximize;
+                        clicked => { root.toggle-maximize(); }
+                    }
+                    CaptionButton {
+                        icon: Icons.dismiss;
+                        danger: true;
+                        clicked => { root.close-window(); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                NavRail {
+                    page: root.page;
+                    busy: root.busy;
+                    low: root.low-space;
+                    go(target) => { root.go(target); }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    if root.page == 0: OverviewPage {
+                        width: parent.width;
+                        height: parent.height;
+                        free-number: root.free-number;
+                        free-unit: root.free-unit;
+                        used: root.disk-used;
+                        total: root.disk-total;
+                        disk-segments: root.disk-segments;
+                        low: root.low-space;
+                        has-scan: root.has-scan;
+                        scanned: root.scanned-at;
+                        busy: root.busy;
+                        growth-known: root.growth-known;
+                        growth-week: root.growth-week;
+                        growth-forecast: root.growth-forecast;
+                        chart-line: root.chart-line;
+                        chart-area: root.chart-area;
+                        growth-top: root.growth-top;
+                        growth-note: root.growth-note;
+                        drives: root.drives;
+                        suggestions: root.suggestions;
+                        alert-on: BackgroundSettings.low-space-gb > 0;
+                        threshold: BackgroundSettings.low-space-gb;
+                        rescan => {
+                            root.go(1);
+                            root.start-scan();
+                        }
+                        suggestion(i) => { root.suggestion(i); }
+                        open-growth => { root.go(2); }
+                        open-disks => { root.go(5); }
+                        open-settings => { root.go(7); }
+                        enable-alert => { BackgroundSettings.set-low-space-gb(20); }
+                    }
+                    if root.page == 1 && root.scanning: HomePage {
+                        width: parent.width;
+                        height: parent.height;
+                        scanning: true;
+                        resolving: root.resolving;
+                        progress: root.scan-progress;
+                        found-number: root.scan-found-number;
+                        found-unit: root.scan-found-unit;
+                        current: root.scan-current;
+                        scan-segments: root.scan-segments;
+                        chips: root.chips;
+                        cancel => { root.cancel-scan(); }
+                    }
+                    if root.page == 1 && !root.scanning && !root.has-scan: EmptyState {
+                        width: parent.width;
+                        height: parent.height;
+                        icon: root.scan-error != "" ? Icons.error : Icons.broom;
+                        tone: root.scan-error != "" ? 3 : 0;
+                        title: root.scan-error != "" ? @tr("The scan did not finish") : @tr("No scan results yet");
+                        text: root.scan-error != "" ? root.scan-error : @tr("Scanning only reads files and takes about 10 to 30 seconds.");
+                        action: root.scan-error != "" ? @tr("Scan again") : @tr("Start scan");
+                        action-2: root.scan-error != "" ? @tr("View log") : "";
+                        act => { root.start-scan(); }
+                        act-2 => { root.open-logs(); }
+                    }
+                    if root.page == 1 && !root.scanning && root.has-scan: ResultsPage {
+                        width: parent.width;
+                        height: parent.height;
+                        chosen-number: root.chosen-number;
+                        chosen-unit: root.chosen-unit;
+                        chosen: root.chosen;
+                        chosen-count: root.chosen-count;
+                        direct: root.chosen-direct;
+                        recycled: root.chosen-recycled;
+                        unknown-names: root.unknown-names;
+                        runnable: root.runnable;
+                        cards: root.cards;
+                        any-results: root.any-results;
+                        segments: root.result-segments;
+                        legend: root.legend;
+                        filter: root.filter;
+                        notice: root.notice;
+                        scanned: root.scanned;
+                        search <=> root.search;
+                        sort: root.sort;
+                        categories: root.categories;
+                        risks: root.risks;
+                        ignored: root.ignored;
+                        filtered: root.filtered;
+                        all-safe-cleaned: root.all-safe-cleaned;
+                        busy: root.exec-running;
+                        progress: root.exec-progress;
+                        done-count: root.exec-done;
+                        total-count: root.exec-total;
+                        session: root.session;
+                        session-detail: root.session-detail;
+                        needs-admin: root.exec-needs-admin;
+                        cleaned-open: root.cleaned-open;
+                        cleaned-count: root.cleaned-count;
+                        cursor: root.cursor;
+                        focus-request: root.search-request;
+                        detail-explain: root.drawer-explain;
+                        detail-command: root.drawer-command;
+                        detail-per-path: root.drawer-per-path;
+                        detail-actionable: root.drawer-actionable;
+                        detail-runnable: root.drawer-runnable;
+                        detail-checked-count: root.drawer-checked-count;
+                        detail-chosen: root.drawer-chosen;
+                        detail-paths: root.drawer-paths;
+                        detail-group: root.drawer-group;
+                        detail-destination <=> root.drawer-destination;
+                        open-card(id) => { root.open-card(id); }
+                        toggle-card(id) => { root.toggle-card(id); }
+                        set-filter(c) => { root.set-filter(c); }
+                        clean => { root.clean(); }
+                        cancel => { root.cancel-clean(); }
+                        rescan => { root.start-scan(); }
+                        search-edited(text) => { root.search-edited(text); }
+                        set-sort(kind) => { root.set-sort(kind); }
+                        toggle-category(c) => { root.toggle-category(c); }
+                        toggle-risk(r) => { root.toggle-risk(r); }
+                        clear-filters => { root.clear-filters(); }
+                        restore-ignored(id) => { root.restore-ignored(id); }
+                        card-menu(id, x, y) => { root.card-menu(id, x, y); }
+                        path-menu(i, x, y) => { root.path-menu(i, x, y); }
+                        path-toggled(i, on) => { root.path-toggled(i, on); }
+                        detail-accept => { root.drawer-accept(); }
+                        open-folder(id) => { root.open-folder(id); }
+                        restore-card(id) => { root.restore-card(id); }
+                        retry-card(id) => { root.retry-card(id); }
+                        toggle-cleaned => { root.toggle-cleaned(); }
+                        restart-admin => { root.restart-admin(); }
+                        cursor-moved(i) => { root.cursor = i; }
+                        search-done => { keys.focus(); }
+                    }
+                    if root.page == 2: LaterPage {
+                        width: parent.width;
+                        height: parent.height;
+                        title: @tr("Growth");
+                        icon: Icons.growth;
+                        text: @tr("The ten folders that grew the most since the last scan, with a way to deal with each. Until then, the overview shows the top three.");
+                        action: @tr("Back to overview");
+                        act => { root.go(0); }
+                    }
+                    if root.page == 3: LaterPage {
+                        width: parent.width;
+                        height: parent.height;
+                        title: @tr("Migrate");
+                        icon: Icons.migrate;
+                        text: @tr("A step-by-step move of Downloads, Documents, Pictures and other folders to another drive. Until then, chat folders can be moved from the clean page.");
+                        action: @tr("Go to the clean page");
+                        act => { root.go(1); }
+                    }
+                    if root.page == 4: LaterPage {
+                        width: parent.width;
+                        height: parent.height;
+                        title: @tr("Software");
+                        icon: Icons.apps;
+                        text: @tr("Installed programs by the space they take, and what uninstalled programs left behind.");
+                    }
+                    if root.page == 5: LaterPage {
+                        width: parent.width;
+                        height: parent.height;
+                        title: @tr("Disks");
+                        icon: Icons.hard-drive;
+                        text: @tr("The other local drives with their largest folders and files. The space map of C: is already here.");
+                        action: @tr("Open the space map");
+                        act => { root.page = 9; }
+                    }
+                    if root.page == 6: HistoryPage {
+                        width: parent.width;
+                        height: parent.height;
+                        rows: root.history-rows;
+                        busy: root.history-busy;
+                        message: root.history-message;
+                        undo(id) => { root.undo(id); }
+                        refresh => { root.open-history(); }
+                    }
+                    if root.page == 7: SettingsPage {
+                        width: parent.width;
+                        height: parent.height;
+                        theme-picked(mode) => { root.pick(mode); }
+                        open-about => { root.page = 8; }
+                    }
+                    if root.page == 8: AboutPage {
+                        width: parent.width;
+                        height: parent.height;
+                        version: root.version;
+                        back => { root.page = 7; }
+                        open-logs => { root.open-logs(); }
+                    }
+                    if root.page == 9: SpacePage {
+                        width: parent.width;
+                        height: parent.height;
+                        state: root.map-state;
+                        progress: root.map-progress;
+                        current: root.map-current;
+                        message: root.map-message;
+                        summary: root.map-summary;
+                        focus-size: root.map-focus-size;
+                        crumbs: root.map-crumbs;
+                        map: root.map-image;
+                        labels: root.map-labels;
+                        busy: root.busy;
+                        hover: root.map-hover;
+                        hover-x: root.map-hover-x;
+                        hover-y: root.map-hover-y;
+                        hover-w: root.map-hover-w;
+                        hover-h: root.map-hover-h;
+                        tip-x: root.map-tip-x;
+                        tip-y: root.map-tip-y;
+                        tip-path: root.map-tip-path;
+                        tip-size: root.map-tip-size;
+                        tip-rule: root.map-tip-rule;
+                        tip-category: root.map-tip-category;
+                        tip-hint: root.map-tip-hint;
+                        read => { root.map-read(); }
+                        cancel => { root.map-cancel(); }
+                        up => { root.map-up(); }
+                        crumb(i) => { root.map-crumb(i); }
+                        rule(c) => { root.map-rule(c); }
+                        resized(w, h, dark) => { root.map-resized(w, h, dark); }
+                        hovered(x, y) => { root.map-hovered(x, y); }
+                        left => { root.map-left(); }
+                        clicked(x, y) => { root.map-clicked(x, y); }
+                    }
+                    toast := Toast {
+                        visible: root.toast-shown;
+                        x: (parent.width - self.width) / 2;
+                        y: parent.height - self.height - 20px;
+                        text: root.toast-text;
+                        restore: root.toast-restore;
+                        busy: root.busy;
+                        restore-clicked => { root.toast-restore-clicked(); }
+                        closed => {
+                            root.toast-shown = false;
+                            keys.focus();
+                        }
+                    }
+                }
             }
         }
     }
 
-    VerticalLayout {
-        // Title bar: icon, name, navigation, drag area, appearance, window
-        // buttons, all in one row.
-        Rectangle {
-            height: Theme.titlebar-height;
-            drag := TouchArea {
-                pointer-event(event) => {
-                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                        root.start-drag();
-                    }
-                }
-                double-clicked => { root.toggle-maximize(); }
-            }
-            HorizontalLayout {
-                padding-left: 16px;
-                spacing: 0px;
-                HorizontalLayout {
-                    spacing: 10px;
-                    padding-right: 24px;
-                    VerticalLayout {
-                        alignment: center;
-                        Image {
-                            source: @image-url("icons/app.svg");
-                            width: 20px;
-                            height: 20px;
-                        }
-                    }
-                    Text {
-                        text: "diskmate";
-                        font-size: Theme.body;
-                        font-weight: 600;
-                        color: Theme.text;
-                        vertical-alignment: center;
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 4px;
-                    alignment: start;
-                    padding-top: 8px;
-                    padding-bottom: 8px;
-                    NavItem {
-                        text: @tr("Clean");
-                        icon: Icons.broom;
-                        current: root.page <= 2;
-                        clicked => { root.go(0); }
-                    }
-                    NavItem {
-                        text: @tr("Space map");
-                        icon: Icons.treemap;
-                        current: root.page == 5;
-                        clicked => { root.go(5); }
-                    }
-                    NavItem {
-                        text: @tr("History");
-                        icon: Icons.history;
-                        current: root.page == 4;
-                        enabled: !root.exec-running && !root.scanning;
-                        clicked => { root.go(4); }
-                    }
-                    NavItem {
-                        text: @tr("About");
-                        icon: Icons.info;
-                        current: root.page == 3;
-                        enabled: !root.exec-running;
-                        clicked => { root.go(3); }
-                    }
-                }
-                // Free space: the drag area underneath shows through.
-                Rectangle { horizontal-stretch: 1; }
-                CaptionButton {
-                    icon: Icons.theme;
-                    clicked => { root.menu-open = !root.menu-open; }
-                }
-                Rectangle { width: 8px; }
-                CaptionButton {
-                    icon: Icons.minimize;
-                    clicked => { root.minimize(); }
-                }
-                CaptionButton {
-                    icon: root.window-maximized ? Icons.restore : Icons.maximize;
-                    clicked => { root.toggle-maximize(); }
-                }
-                CaptionButton {
-                    icon: Icons.dismiss;
-                    danger: true;
-                    clicked => { root.close-window(); }
-                }
-            }
+    if root.confirm-open: ConfirmDialog {
+        width: parent.width;
+        height: parent.height;
+        message: root.confirm-message;
+        accepted => {
+            root.confirm-open = false;
+            root.confirm-accepted();
+            keys.focus();
         }
-        Rectangle {
-            vertical-stretch: 1;
-            if root.page == 0: HomePage {
-                width: parent.width;
-                height: parent.height;
-                scanning: root.scanning;
-                resolving: root.resolving;
-                progress: root.scan-progress;
-                found-number: root.scan-found-number;
-                found-unit: root.scan-found-unit;
-                current: root.scan-current;
-                free-number: root.free-number;
-                free-unit: root.free-unit;
-                used: root.disk-used;
-                total: root.disk-total;
-                disk-segments: root.disk-segments;
-                scan-segments: root.scan-segments;
-                chips: root.chips;
-                error: root.scan-error;
-                start => { root.start-scan(); }
-                cancel => { root.cancel-scan(); }
-            }
-            if root.page == 1: ResultsPage {
-                width: parent.width;
-                height: parent.height;
-                chosen-number: root.chosen-number;
-                chosen-unit: root.chosen-unit;
-                chosen: root.chosen;
-                chosen-count: root.chosen-count;
-                direct: root.chosen-direct;
-                recycled: root.chosen-recycled;
-                unknown-names: root.unknown-names;
-                runnable: root.runnable;
-                cards: root.cards;
-                any-results: root.any-results;
-                segments: root.result-segments;
-                legend: root.legend;
-                filter: root.filter;
-                notice: root.notice;
-                open-card(id) => { root.open-card(id); }
-                toggle-card(id) => { root.toggle-card(id); }
-                set-filter(c) => { root.set-filter(c); }
-                clean => { root.clean(); }
-                rescan => { root.start-scan(); }
-            }
-            if root.page == 2: ExecPage {
-                width: parent.width;
-                height: parent.height;
-                running: root.exec-running;
-                progress: root.exec-progress;
-                rows: root.exec-rows;
-                done-count: root.exec-done;
-                segments: root.exec-segments;
-                freed-value: root.exec-freed-value;
-                freed-unit: root.exec-freed-unit;
-                recycled: root.exec-recycled;
-                skipped: root.exec-skipped;
-                free-before: root.exec-free-before;
-                free-after: root.exec-free-after;
-                free-change: root.exec-free-change;
-                needs-admin: root.exec-needs-admin;
-                restart-admin => { root.restart-admin(); }
-                open-history => { root.go(4); }
-                done => { root.finish(); }
-            }
-            if root.page == 4: HistoryPage {
-                width: parent.width;
-                height: parent.height;
-                rows: root.history-rows;
-                busy: root.history-busy;
-                message: root.history-message;
-                undo(id) => { root.undo(id); }
-                refresh => { root.open-history(); }
-                back => { root.go(0); }
-            }
-            if root.page == 5: SpacePage {
-                width: parent.width;
-                height: parent.height;
-                state: root.map-state;
-                progress: root.map-progress;
-                current: root.map-current;
-                message: root.map-message;
-                summary: root.map-summary;
-                focus-size: root.map-focus-size;
-                crumbs: root.map-crumbs;
-                map: root.map-image;
-                labels: root.map-labels;
-                busy: root.scanning || root.exec-running;
-                hover: root.map-hover;
-                hover-x: root.map-hover-x;
-                hover-y: root.map-hover-y;
-                hover-w: root.map-hover-w;
-                hover-h: root.map-hover-h;
-                tip-x: root.map-tip-x;
-                tip-y: root.map-tip-y;
-                tip-path: root.map-tip-path;
-                tip-size: root.map-tip-size;
-                tip-rule: root.map-tip-rule;
-                tip-category: root.map-tip-category;
-                tip-hint: root.map-tip-hint;
-                read => { root.map-read(); }
-                cancel => { root.map-cancel(); }
-                up => { root.map-up(); }
-                crumb(i) => { root.map-crumb(i); }
-                rule(c) => { root.map-rule(c); }
-                resized(w, h, dark) => { root.map-resized(w, h, dark); }
-                hovered(x, y) => { root.map-hovered(x, y); }
-                left => { root.map-left(); }
-                clicked(x, y) => { root.map-clicked(x, y); }
-            }
-            if root.page == 3: AboutPage {
-                width: parent.width;
-                height: parent.height;
-                version: root.version;
-                back => { root.go(0); }
-                open-logs => { root.open-logs(); }
-            }
-            if root.drawer-open && root.page == 1: Drawer {
-                width: parent.width;
-                height: parent.height;
-                name: root.drawer-name;
-                category: root.drawer-category;
-                icon: root.drawer-icon;
-                group: root.drawer-group;
-                how: root.drawer-how;
-                used: root.drawer-used;
-                chosen: root.drawer-chosen;
-                explain: root.drawer-explain;
-                command: root.drawer-command;
-                per-path: root.drawer-per-path;
-                actionable: root.drawer-actionable;
-                runnable: root.drawer-runnable;
-                checked-count: root.drawer-checked-count;
-                paths: root.drawer-paths;
-                destination <=> root.drawer-destination;
-                close => { root.drawer-cancel(); }
-                path-toggled(i, on) => { root.path-toggled(i, on); }
-                accepted => { root.drawer-accept(); }
-            }
-            if root.confirm-open: ConfirmDialog {
-                width: parent.width;
-                height: parent.height;
-                message: root.confirm-message;
-                accepted => {
-                    root.confirm-open = false;
-                    root.confirm-accepted();
-                }
-                rejected => { root.confirm-open = false; }
-            }
+        rejected => {
+            root.confirm-open = false;
+            keys.focus();
+        }
+    }
+    if root.onboarding-open: Onboarding {
+        width: parent.width;
+        height: parent.height;
+        step <=> root.onboarding-step;
+        free-number: root.free-number;
+        free-unit: root.free-unit;
+        disk-segments: root.disk-segments;
+        finished => {
+            root.onboarding-open = false;
+            root.onboarding-done();
+            keys.focus();
+        }
+        scan => {
+            root.go(1);
+            root.start-scan();
+        }
+    }
+    if root.shortcuts-open: Shortcuts {
+        width: parent.width;
+        height: parent.height;
+        closed => {
+            root.shortcuts-open = false;
+            keys.focus();
+        }
+    }
+    if root.context-open: ContextMenu {
+        width: parent.width;
+        height: parent.height;
+        kind: root.context-kind;
+        menu-x: root.context-x;
+        menu-y: root.context-y;
+        picked(action) => {
+            root.context-open = false;
+            root.context-picked(action);
+            keys.focus();
+        }
+        dismissed => {
+            root.context-open = false;
+            keys.focus();
         }
     }
     if root.menu-open: ThemeMenu {
@@ -489,9 +752,9 @@ export component AppWindow inherits Window {
         height: parent.height;
         mode: Theme.mode;
         picked(mode) => {
-            Theme.mode = mode;
             root.menu-open = false;
-            root.theme-picked(mode);
+            root.pick(mode);
+            keys.focus();
         }
         dismissed => { root.menu-open = false; }
     }

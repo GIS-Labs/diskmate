@@ -1,0 +1,534 @@
+// Overview, the first page (docs/design/v0.3 `overview`): the system
+// drive, how fast it grows, the other drives and the three suggestions
+// that free the most space.
+
+import { Theme, Icons } from "theme.slint";
+import { Ring, Segment, Button, IconTile, Surface, Figure, EmptyState, PageHeading, LinkButton } from "widgets.slint";
+
+// Another local drive, in the "Other drives" card.
+export struct DriveRow {
+    name: string,
+    free: string,
+    // Used part, 0 to 1.
+    used: float,
+}
+
+// One suggestion: what to do, how much it frees, one button.
+export struct Suggestion {
+    // 0 clean safe items now, 1 look at an item and clean it, 2 move an
+    // item to another drive.
+    kind: int,
+    title: string,
+    detail: string,
+    size: string,
+    category: int,
+    // See Icons.item.
+    icon: int,
+}
+
+// A folder that grew, for "Grew most this week".
+export struct GrowthRow {
+    path: string,
+    delta: string,
+    // Bar length, 0 to 1.
+    bar: float,
+}
+
+component SuggestionCard inherits Surface {
+    in property <Suggestion> item;
+    in property <bool> busy;
+    in property <bool> first;
+    callback act();
+    height: 72px;
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            IconTile {
+                category: root.item.category;
+                icon: Icons.item(root.item.icon);
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.title;
+                font-size: Theme.body;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.detail;
+                font-size: Theme.caption;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 0px;
+            Text {
+                text: root.item.size;
+                font-family: Theme.font-number;
+                font-size: 18px;
+                font-weight: 600;
+                color: Theme.text;
+                horizontal-alignment: right;
+            }
+            Text {
+                text: root.item.kind == 2 ? @tr("can be moved off C:") : @tr("can be freed");
+                font-size: Theme.caption-small;
+                color: Theme.text-3;
+                horizontal-alignment: right;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                width: 104px;
+                text: root.item.kind == 0 ? @tr("Clean now") : root.item.kind == 1 ? @tr("Review") : @tr("Move");
+                primary: root.first;
+                glow: root.first;
+                enabled: !root.busy;
+                clicked => { root.act(); }
+            }
+        }
+    }
+}
+
+export component OverviewPage inherits Rectangle {
+    in property <string> free-number;
+    in property <string> free-unit;
+    in property <string> used;
+    in property <string> total;
+    in property <[Segment]> disk-segments;
+    // Below the alert line.
+    in property <bool> low;
+    in property <bool> has-scan;
+    in property <string> scanned;
+    in property <bool> busy;
+    // Growth over the last week, from the snapshots.
+    in property <bool> growth-known;
+    in property <string> growth-week;
+    in property <string> growth-forecast;
+    in property <string> chart-line;
+    in property <string> chart-area;
+    in property <[GrowthRow]> growth-top;
+    in property <string> growth-note;
+    in property <[DriveRow]> drives;
+    in property <[Suggestion]> suggestions;
+    in property <bool> alert-on;
+    in property <int> threshold;
+    callback rescan();
+    callback suggestion(int);
+    callback open-growth();
+    callback open-disks();
+    callback open-settings();
+    callback enable-alert();
+
+    property <bool> narrow: root.width < Theme.wide-breakpoint;
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: Theme.page-padding;
+        padding-top: 12px;
+        padding-bottom: Theme.page-padding;
+        spacing: 16px;
+        HorizontalLayout {
+            height: 36px;
+            PageHeading {
+                title: @tr("Overview");
+                note: root.scanned;
+            }
+            Button {
+                text: @tr("Scan again");
+                icon: Icons.rescan;
+                enabled: !root.busy;
+                clicked => { root.rescan(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 1;
+            // Left: the system drive and the other drives.
+            VerticalLayout {
+                width: root.narrow ? 280px : 340px;
+                spacing: 16px;
+                alignment: start;
+                Surface {
+                    border-radius: 12px;
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 14px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Ring {
+                                size: 200px;
+                                thickness: 12px;
+                                segments: root.disk-segments;
+                                gaps: false;
+                                caution: root.low;
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text {
+                                        text: @tr("Free on C:");
+                                        font-size: Theme.caption;
+                                        color: Theme.text-2;
+                                        horizontal-alignment: center;
+                                    }
+                                    Figure {
+                                        number: root.free-number;
+                                        unit: root.free-unit;
+                                        color: root.low ? Theme.caution : Theme.text;
+                                    }
+                                    Text {
+                                        text: root.total != "" ? @tr("Used {} / {}", root.used, root.total) : "";
+                                        font-size: Theme.caption;
+                                        color: Theme.text-3;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.stroke;
+                        }
+                        HorizontalLayout {
+                            Text {
+                                text: @tr("Last week");
+                                font-size: Theme.caption;
+                                color: Theme.text-2;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: root.growth-known ? root.growth-week : "—";
+                                font-size: Theme.caption;
+                                font-weight: 600;
+                                color: Theme.caution;
+                            }
+                        }
+                        if root.growth-known: Rectangle {
+                            height: 56px;
+                            Path {
+                                width: parent.width;
+                                height: parent.height;
+                                viewbox-width: 292;
+                                viewbox-height: 56;
+                                commands: root.chart-area;
+                                fill: Theme.accent.with-alpha(0.12);
+                                stroke-width: 0;
+                            }
+                            Path {
+                                width: parent.width;
+                                height: parent.height;
+                                viewbox-width: 292;
+                                viewbox-height: 56;
+                                commands: root.chart-line;
+                                fill: transparent;
+                                stroke: Theme.accent;
+                                stroke-width: 2px;
+                            }
+                        }
+                        Text {
+                            text: root.growth-forecast;
+                            font-size: Theme.caption;
+                            color: Theme.text-2;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                if root.drives.length > 0: Surface {
+                    border-radius: 12px;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            Text {
+                                text: @tr("Other drives");
+                                font-size: Theme.body;
+                                font-weight: 600;
+                                color: Theme.text;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: @tr("Where folders can move to");
+                                font-size: Theme.caption;
+                                color: Theme.text-3;
+                            }
+                        }
+                        for drive in root.drives: Rectangle {
+                            height: 36px;
+                            border-radius: 6px;
+                            background: drive-touch.has-hover ? Theme.hover : transparent;
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                padding-right: 4px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        source: Icons.hard-drive;
+                                        colorize: Theme.text-2;
+                                        width: 16px;
+                                        height: 16px;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 4px;
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: drive.name;
+                                        font-size: Theme.caption;
+                                        color: Theme.text;
+                                    }
+                                    Rectangle {
+                                        height: 3px;
+                                        border-radius: 1.5px;
+                                        background: Theme.track;
+                                        Rectangle {
+                                            x: 0;
+                                            width: parent.width * clamp(drive.used, 0, 1);
+                                            border-radius: 1.5px;
+                                            background: Theme.text-3;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: @tr("{} free", drive.free);
+                                    font-size: Theme.caption;
+                                    color: Theme.text-2;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            drive-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.open-disks(); }
+                            }
+                        }
+                    }
+                }
+            }
+            // Right: suggestions, growth, the alert.
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: @tr("Suggestions");
+                        font-size: Theme.group;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: @tr("Largest first, each done with one button");
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+                if !root.has-scan: Surface {
+                    height: 220px;
+                    EmptyState {
+                        icon: Icons.lightbulb;
+                        title: @tr("No scan results yet");
+                        text: @tr("After a scan, the three suggestions that free the most space show here.");
+                        action: @tr("Start scan");
+                        act => { root.rescan(); }
+                    }
+                }
+                if root.has-scan && root.suggestions.length == 0: Surface {
+                    height: 160px;
+                    EmptyState {
+                        icon: Icons.check;
+                        tone: 1;
+                        title: @tr("Nothing to suggest");
+                        text: @tr("The last scan found nothing worth cleaning or moving.");
+                    }
+                }
+                for item[i] in root.suggestions: SuggestionCard {
+                    item: item;
+                    busy: root.busy;
+                    first: i == 0;
+                    act => { root.suggestion(i); }
+                }
+                HorizontalLayout {
+                    padding-top: 10px;
+                    spacing: 8px;
+                    Text {
+                        text: @tr("Grew most this week");
+                        font-size: Theme.group;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: root.growth-note;
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    if root.growth-top.length > 0: LinkButton {
+                        text: @tr("All 10 ›");
+                        clicked => { root.open-growth(); }
+                    }
+                }
+                if root.growth-top.length == 0: Surface {
+                    height: 64px;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: Icons.growth;
+                                colorize: Theme.text-3;
+                                width: 16px;
+                                height: 16px;
+                            }
+                        }
+                        Text {
+                            text: @tr("Nothing to compare yet. Each scan that reads the whole drive keeps a summary; after the next one, the folders that grew show here.");
+                            font-size: Theme.caption;
+                            color: Theme.text-2;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+                if root.growth-top.length > 0: Surface {
+                    VerticalLayout {
+                        for row[i] in root.growth-top: Rectangle {
+                            height: 39px;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 16px;
+                                Text {
+                                    text: row.path;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.caption;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 160px;
+                                        height: 4px;
+                                        border-radius: 2px;
+                                        Rectangle {
+                                            x: 0;
+                                            width: parent.width * clamp(row.bar, 0.04, 1);
+                                            border-radius: 2px;
+                                            background: Theme.caution;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    width: 80px;
+                                    text: row.delta;
+                                    font-size: Theme.body;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if i > 0: Rectangle {
+                                y: 0;
+                                height: 1px;
+                                background: Theme.stroke;
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    padding-top: 4px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: Icons.info;
+                            colorize: Theme.text-3;
+                            width: 12px;
+                            height: 12px;
+                        }
+                    }
+                    Text {
+                        text: @tr("Every item, move and leftover is on the pages on the left. Suggestions come from the last scan and never run by themselves.");
+                        font-size: Theme.caption;
+                        color: Theme.text-3;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                Surface {
+                    height: 66px;
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        spacing: 14px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: Icons.alert;
+                                colorize: root.low && root.alert-on ? Theme.caution : Theme.text-2;
+                                width: 18px;
+                                height: 18px;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: root.alert-on ? @tr("Low-space alert is on") : @tr("Low-space alert is off");
+                                font-size: Theme.body;
+                                font-weight: 600;
+                                color: Theme.text;
+                            }
+                            Text {
+                                text: root.alert-on ? @tr("When C: has less than {} GB free, the tray shows a Windows notification. Free space is read every 10 minutes; nothing is scanned.", root.threshold)
+                                    : @tr("Turn it on to get a Windows notification before C: fills up.");
+                                font-size: Theme.caption;
+                                color: Theme.text-2;
+                                overflow: elide;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: root.alert-on ? @tr("Settings") : @tr("Turn on");
+                                primary: !root.alert-on;
+                                clicked => {
+                                    if root.alert-on {
+                                        root.open-settings();
+                                    } else {
+                                        root.enable-alert();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

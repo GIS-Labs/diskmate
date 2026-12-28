@@ -250,6 +250,11 @@ pub fn set_data(w: &AppWindow, data: Data) {
     w.set_map_state(READY);
 }
 
+/// Folders the next reading of the drive skips (changed in Settings).
+pub fn set_excludes(dirs: Vec<PathBuf>) {
+    with_map(|m| m.exclude_dirs = dirs);
+}
+
 /// Rules that found something in the last scan.
 pub fn set_findings<'a>(w: &AppWindow, ids: impl IntoIterator<Item = &'a str>) {
     let ids: HashSet<String> = ids.into_iter().map(str::to_string).collect();

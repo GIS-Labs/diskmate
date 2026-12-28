@@ -80,6 +80,11 @@ pub struct Config {
     pub low_space_gb: u64,
     /// How many growth-tracking snapshots to keep per drive (at least 1).
     pub snapshot_keep: usize,
+    /// Rules the user chose to ignore ("Ignore, don't show again"): their
+    /// findings are not listed, ticked or suggested.
+    pub ignored_rules: Vec<String>,
+    /// The first-start guide was shown (finished or skipped).
+    pub onboarded: bool,
 }
 
 impl Default for Config {
@@ -92,6 +97,8 @@ impl Default for Config {
             tray: true,
             close_to_tray: false,
             low_space_gb: DEFAULT_LOW_SPACE_GB,
+            ignored_rules: Vec::new(),
+            onboarded: false,
         }
     }
 }
@@ -246,6 +253,13 @@ mod tests {
     }
 
     #[test]
+    fn older_files_show_the_guide_and_ignore_nothing() {
+        let config = Config::from_toml(r#"language = "en""#).unwrap();
+        assert!(config.ignored_rules.is_empty());
+        assert!(!config.onboarded);
+    }
+
+    #[test]
     fn theme_indices_round_trip() {
         for theme in [Theme::System, Theme::Dark, Theme::Light] {
             assert_eq!(Theme::from_index(theme.index()), theme);
@@ -268,6 +282,8 @@ mod tests {
             close_to_tray: true,
             low_space_gb: 50,
             snapshot_keep: 3,
+            ignored_rules: vec!["npm-cache".into()],
+            onboarded: true,
         };
         let text = config.to_toml().unwrap();
         assert_eq!(Config::from_toml(&text).unwrap(), config);

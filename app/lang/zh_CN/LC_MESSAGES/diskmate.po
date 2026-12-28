@@ -10,8 +10,26 @@ msgstr ""
 
 
 
+msgid "A note before it is full"
+msgstr "快满时提醒你"
+
+msgid "A step-by-step move of Downloads, Documents, Pictures and other folders to another drive. Until then, chat folders can be moved from the clean page."
+msgstr "把下载、文档、图片等文件夹一步步迁到其他盘。在此之前，聊天文件可以在清理页迁移。"
+
+msgid "A Windows notification when C: has less free than this; it comes again only after the space went back up and down"
+msgstr "C 盘剩余低于这个值时弹 Windows 通知，回升后再降下来才会再提醒"
+
 msgid "About"
 msgstr "关于"
+
+msgid "About 10 to 30 seconds. When the whole drive can be read, a summary is kept, so next time you can see which folders grow."
+msgstr "大约 10 到 30 秒。能读到整个 C 盘时会保存一份摘要，下次就能看到哪些文件夹在涨。"
+
+msgid "About 2 MB each, kept on this computer"
+msgstr "每次约 2 MB，存在本机"
+
+msgid "Add"
+msgstr "添加"
 
 msgid "Add to cleaning"
 msgstr "加入清理"
@@ -19,14 +37,32 @@ msgstr "加入清理"
 msgid "Add to cleaning ({} items)"
 msgstr "加入清理（{} 项）"
 
+msgid "Added with \"Ignore, don't show again\" on the clean page"
+msgstr "在清理页右键「忽略此项，不再提示」加入"
+
+msgid "After a scan, the three suggestions that free the most space show here."
+msgstr "扫描后这里会给出能腾出最多空间的 3 条建议。"
+
+msgid "Alerts and tray"
+msgstr "提醒和托盘"
+
+msgid "All"
+msgstr "全部"
+
+msgid "All 10 ›"
+msgstr "全部 10 个 ›"
+
 msgid "An open-source tool that explains what is using space on your Windows C: drive and helps you clean it up safely."
 msgstr "开源的 Windows C 盘清理工具：说明每项占用是什么、能不能删，帮你安全地清理。"
 
-msgid "Another {} went to the Recycle Bin and can be restored"
-msgstr "另有 {} 已移到回收站，可找回"
-
 msgid "Appearance"
 msgstr "外观"
+
+msgid "Appearance and language"
+msgstr "外观和语言"
+
+msgid "Applies after diskmate restarts"
+msgstr "切换后重启 diskmate 生效"
 
 msgid "Area follows the space used. Click a block to go in; blocks covered by a cleaning rule have Details to review and clean them."
 msgstr "面积按实际占用。点击色块进入下一层；属于清理规则的色块点「详情」查看和处理"
@@ -37,8 +73,8 @@ msgstr "扫描或清理结束后可用。"
 msgid "Back"
 msgstr "返回"
 
-msgid "Back in the list, everything ticked is cleaned together."
-msgstr "选好后回到列表一起清理"
+msgid "Back to overview"
+msgstr "回到概览"
 
 msgid "Better moved"
 msgstr "建议迁移"
@@ -49,14 +85,32 @@ msgstr "建议迁移"
 msgid "Browser"
 msgstr "浏览器"
 
+msgid "C: has less free than"
+msgstr "C 盘剩余低于"
+
 msgid "Caches and temporary files, rebuilt when needed"
 msgstr "缓存和临时文件，需要时会自动重新生成"
+
+msgid "can be freed"
+msgstr "可释放"
+
+msgid "can be moved"
+msgstr "可迁移"
+
+msgid "can be moved off C:"
+msgstr "可从 C 盘移走"
 
 msgid "Cancel"
 msgstr "取消"
 
+msgid "Category"
+msgstr "分类"
+
 msgid "Chat"
 msgstr "聊天"
+
+msgid "Check for updates"
+msgstr "检查更新"
 
 msgid "Checking which rules apply to this computer…"
 msgstr "正在检查哪些规则适用于这台电脑…"
@@ -67,20 +121,41 @@ msgstr "Chrome、Edge 的缓存"
 msgid "Clean"
 msgstr "清理"
 
+msgid "Clean now"
+msgstr "一键清理"
+
+msgid "Clean page"
+msgstr "清理页"
+
 msgid "Clean selected {}"
 msgstr "清理已选 {}"
 
 msgid "Cleaned"
 msgstr "已清理"
 
+msgid "cleaned"
+msgstr "已清理"
+
+msgid "Cleaned this time"
+msgstr "本次已清理"
+
 msgid "Cleaning"
 msgstr "正在清理"
+
+msgid "Cleaning and moving are kept in History"
+msgstr "清理和迁移都记在操作记录"
 
 msgid "Cleaning…"
 msgstr "正在清理…"
 
-msgid "Close"
-msgstr "关闭"
+msgid "Clear filters"
+msgstr "清除筛选"
+
+msgid "Close menus and dialogs, fold the expanded item"
+msgstr "关闭菜单、对话框，收起展开的项"
+
+msgid "Coming in the next update"
+msgstr "下一个版本推出"
 
 msgid "Compacted a virtual disk"
 msgstr "压缩虚拟磁盘"
@@ -91,6 +166,9 @@ msgstr "压缩虚拟磁盘，数据不变"
 msgid "Confirmed"
 msgstr "已确认"
 
+msgid "Copy path"
+msgstr "复制路径"
+
 msgid "Dark"
 msgstr "深色"
 
@@ -100,17 +178,26 @@ msgstr "直接删除，可重新生成"
 msgid "Deleted permanently"
 msgstr "彻底删除"
 
+msgid "deleted, cannot be undone"
+msgstr "已删除，不能撤销"
+
 msgid "Details"
 msgstr "详情"
 
 msgid "Development"
 msgstr "开发"
 
+msgid "diskmate can stay in the notification area and look at the free space every 10 minutes, using next to nothing."
+msgstr "diskmate 可以留在任务栏通知区域，每 10 分钟看一眼剩余空间，几乎不占资源。"
+
+msgid "diskmate is built with Slint, a toolkit for native user interfaces."
+msgstr "diskmate 的界面使用 Slint 构建。"
+
+msgid "Disks"
+msgstr "磁盘"
+
 msgid "Done"
 msgstr "完成"
-
-msgid "Done in this session; scan again to measure everything afresh"
-msgstr "本次已处理；想重新统计请点「重新扫描」"
 
 msgid "Each item says what it is and whether it can go. Caches are deleted directly; your own files go to the Recycle Bin first."
 msgstr "每一项都说明是什么、能不能删。缓存直接清掉，个人文件先进回收站。"
@@ -118,14 +205,26 @@ msgstr "每一项都说明是什么、能不能删。缓存直接清掉，个人
 msgid "Every folder becomes a block sized by the space it takes, coloured by the cleaning rule that covers it. Only reads, changes nothing."
 msgstr "每个文件夹是一个色块，面积按占用的空间，颜色按覆盖它的清理规则。只读取，不改动任何文件。"
 
+msgid "Every item, move and leftover is on the pages on the left. Suggestions come from the last scan and never run by themselves."
+msgstr "全部清理项、迁移和软件残留在左侧各页里。建议只来自上次扫描，不会自动执行。"
+
+msgid "Everywhere"
+msgstr "全局"
+
+msgid "Excluded and ignored"
+msgstr "排除和忽略"
+
+msgid "Excluded folders"
+msgstr "排除的文件夹"
+
+msgid "Expand / fold"
+msgstr "展开 / 收起"
+
 msgid "Explained only, not cleaned automatically"
 msgstr "只作说明，不自动处理"
 
 msgid "Failed"
 msgstr "失败"
-
-msgid "Files (ticked {} / {})"
-msgstr "文件（已选 {} / {}）"
 
 msgid "Follow Windows"
 msgstr "跟随系统"
@@ -133,29 +232,59 @@ msgstr "跟随系统"
 msgid "For example D:\\diskmate-migrated"
 msgstr "例如 D:\\diskmate-migrated"
 
+msgid "for the keyboard shortcuts at any time"
+msgstr "随时查看快捷键"
+
 msgid "Found so far"
 msgstr "已发现可释放"
 
 msgid "Free on C:"
 msgstr "C 盘剩余"
 
-msgid "Freed"
-msgstr "已释放"
-
 msgid "Freed directly"
 msgstr "直接释放"
 
-msgid "Freed when ticked"
-msgstr "勾选后可释放"
+msgid "Get it back"
+msgstr "能找回"
+
+msgid "Go to Overview, Clean, Growth, Migrate, Software, Disks"
+msgstr "切到概览、清理、增长、迁移、软件、磁盘"
+
+msgid "Go to the clean page"
+msgstr "去清理页"
+
+msgid "Grew most this week"
+msgstr "最近一周涨得最多"
+
+msgid "Growth"
+msgstr "增长"
+
+msgid "Growth records"
+msgstr "增长记录"
 
 msgid "History"
 msgstr "操作记录"
 
-msgid "History and undo"
-msgstr "操作记录和撤销"
+msgid "Hover to see the free space on C:; right-click for a menu"
+msgstr "悬停显示 C 盘剩余，右键有菜单"
 
 msgid "Icons: Fluent UI System Icons by Microsoft (MIT)."
 msgstr "图标：Microsoft 的 Fluent UI System Icons（MIT 许可）。"
+
+msgid "Ignore, don't show again"
+msgstr "忽略此项，不再提示"
+
+msgid "Ignored cleaning items"
+msgstr "已忽略的清理项"
+
+msgid "Ignored items are no longer listed"
+msgstr "忽略的项不再列出"
+
+msgid "in the Recycle Bin"
+msgstr "在回收站"
+
+msgid "Installed programs by the space they take, and what uninstalled programs left behind."
+msgstr "已装软件按占用排序，以及卸载后留下的残留。"
 
 msgid "Interrupted"
 msgstr "未完成"
@@ -163,11 +292,26 @@ msgstr "未完成"
 msgid "Items moved to the Recycle Bin and migrated folders can be undone. Items deleted directly, commands and compacted disks cannot."
 msgstr "移到回收站的项目和迁移过的文件夹可以撤销；直接删除的项目、运行的命令和压缩虚拟磁盘不能撤销。"
 
+msgid "Keep the last scans"
+msgstr "保留最近几次扫描"
+
+msgid "Keyboard shortcuts"
+msgstr "快捷键"
+
+msgid "Language"
+msgstr "语言"
+
 msgid "Large and old files in Downloads and your user folder"
 msgstr "下载文件夹和用户文件夹里的大文件、旧文件"
 
-msgid "Largest first"
-msgstr "按大小排序"
+msgid "Largest first, each done with one button"
+msgstr "按能腾出的空间排序，每条一键执行"
+
+msgid "Last week"
+msgstr "最近一周"
+
+msgid "Later scans no longer list it. Restore it in Settings → Excluded and ignored."
+msgstr "以后扫描不再列出。可在「设置 → 排除和忽略」里恢复。"
 
 msgid "Licensed under MIT or Apache-2.0. Source code: https://github.com/GIS-Labs/diskmate"
 msgstr "按 MIT 或 Apache-2.0 协议开源。源代码：https://github.com/GIS-Labs/diskmate"
@@ -175,16 +319,46 @@ msgstr "按 MIT 或 Apache-2.0 协议开源。源代码：https://github.com/GIS
 msgid "Light"
 msgstr "浅色"
 
+msgid "Look first"
+msgstr "先看后动"
+
+msgid "Low-space alert"
+msgstr "低空间提醒"
+
+msgid "Low-space alert is off"
+msgstr "低空间提醒已关闭"
+
+msgid "Low-space alert is on"
+msgstr "低空间提醒已开启"
+
+msgid "Migrate"
+msgstr "迁移"
+
 msgid "Migrated"
 msgstr "迁移"
+
+msgid "Minimize to the tray when the window is closed"
+msgstr "关闭窗口时最小化到托盘"
+
+msgid "MIT / Apache-2.0 · reads data on this computer only, never goes online"
+msgstr "MIT / Apache-2.0 · 只读取本机数据，不联网"
 
 msgid "Move"
 msgstr "迁移"
 
+msgid "Move in the list"
+msgstr "在列表里移动"
+
 msgid "Move to"
 msgstr "迁移到"
 
+msgid "move {}"
+msgstr "迁移 {}"
+
 msgid "Moved"
+msgstr "已迁移"
+
+msgid "moved"
 msgstr "已迁移"
 
 msgid "Moved to another drive, a link stays"
@@ -196,12 +370,6 @@ msgstr "移到回收站"
 msgid "Moved to the Recycle Bin, can be restored"
 msgstr "移到回收站，可找回"
 
-msgid "Moved when ticked"
-msgstr "勾选后迁移"
-
-msgid "Moving starts right away, after you confirm."
-msgstr "确认后立即开始迁移"
-
 msgid "Needs admin"
 msgstr "需管理员"
 
@@ -211,14 +379,29 @@ msgstr "需要管理员权限。开始前请退出 Docker Desktop，或运行 ws
 msgid "Needs confirming"
 msgstr "需要确认"
 
+msgid "Needs the notification area icon"
+msgstr "需要先打开通知区域图标"
+
 msgid "Needs your decision"
 msgstr "需要确认"
+
+msgid "Next"
+msgstr "下一步"
+
+msgid "No scan results yet"
+msgstr "还没有扫描结果"
+
+msgid "None. Right-click an item on the clean page to ignore it."
+msgstr "没有。在清理页右键某一项可以忽略它。"
 
 msgid "Not covered by a rule"
 msgstr "未归类"
 
-msgid "Not moved to the Recycle Bin: the space is freed at once; this cannot be undone."
-msgstr "不进回收站，空间立即释放；不能撤销。"
+msgid "Not fully cleaned"
+msgstr "没清理完"
+
+msgid "Nothing found for \"{}\""
+msgstr "没有找到「{}」"
 
 msgid "Nothing has been done yet."
 msgstr "还没有任何操作。"
@@ -226,20 +409,59 @@ msgstr "还没有任何操作。"
 msgid "Nothing is done automatically for this item."
 msgstr "这一项不会自动处理"
 
+msgid "Nothing matches the filters"
+msgstr "没有符合筛选的项"
+
+msgid "Nothing on C: is safe to clean any more"
+msgstr "C 盘没有可以放心清理的了"
+
 msgid "Nothing to clean was found."
 msgstr "没有发现可以清理的内容。"
+
+msgid "Nothing to compare yet. Each scan that reads the whole drive keeps a summary; after the next one, the folders that grew show here."
+msgstr "还没有可以对比的记录。读到整个 C 盘的扫描会保存一份摘要，再扫一次后这里会列出涨得最多的文件夹。"
+
+msgid "Nothing to suggest"
+msgstr "没有建议"
+
+msgid "npm, pip, Gradle, Maven and NuGet caches, node_modules, Docker and WSL disks"
+msgstr "npm、pip、Gradle、Maven、NuGet 缓存，node_modules，Docker 和 WSL 虚拟磁盘"
+
+msgid "Off"
+msgstr "关"
+
+msgid "Off by default; you can turn it on later in Settings"
+msgstr "默认关，可以以后在设置里开"
+
+msgid "Off: × quits diskmate"
+msgstr "关掉后点 × 直接退出"
+
+msgid "On"
+msgstr "开"
 
 msgid "Only reads, changes nothing. System32 and Program Files are never touched."
 msgstr "只读取，不改动任何文件；System32、Program Files 永远不会处理"
 
+msgid "Open in Explorer"
+msgstr "在资源管理器中打开"
+
 msgid "Open log folder"
 msgstr "打开日志文件夹"
+
+msgid "Open the space map"
+msgstr "打开色块图"
+
+msgid "Other drives"
+msgstr "其他磁盘"
+
+msgid "Overview"
+msgstr "概览"
 
 msgid "Partly cleaned"
 msgstr "部分完成"
 
-msgid "Paths ({})"
-msgstr "路径（{}）"
+msgid "Paste a folder path, e.g. D:\\Projects\\datasets"
+msgstr "粘贴文件夹路径，例如 D:\\Projects\\datasets"
 
 msgid "Personal"
 msgstr "个人"
@@ -247,8 +469,14 @@ msgstr "个人"
 msgid "Preparing…"
 msgstr "准备中…"
 
+msgid "Press"
+msgstr "按"
+
 msgid "Protected"
 msgstr "受保护"
+
+msgid "Put back what just went to the Recycle Bin (while the bar is shown)"
+msgstr "恢复刚才进回收站的部分（提示条还在时）"
 
 msgid "Ran a command"
 msgstr "运行命令"
@@ -265,11 +493,29 @@ msgstr "先看说明，点开详情后再勾选"
 msgid "Refresh"
 msgstr "刷新"
 
+msgid "Remove"
+msgstr "移除"
+
 msgid "Restart as administrator"
 msgstr "以管理员身份重启"
 
-msgid "Results"
-msgstr "清理结果"
+msgid "Restart diskmate as administrator to clean them."
+msgstr "以管理员身份重启 diskmate 后可以清理。"
+
+msgid "Restore"
+msgstr "恢复"
+
+msgid "Retry"
+msgstr "重试"
+
+msgid "Review"
+msgstr "查看并清理"
+
+msgid "Right-click menu (or the menu key)"
+msgstr "右键菜单（也可按菜单键）"
+
+msgid "Risk"
+msgstr "风险"
 
 msgid "Running"
 msgstr "进行中"
@@ -286,8 +532,29 @@ msgstr "保存勾选"
 msgid "Scan again"
 msgstr "重新扫描"
 
+msgid "Scan again in a few days to see whether new caches have built up."
+msgstr "过几天再扫一次，看看有没有新的缓存。"
+
 msgid "Scanned {}%"
 msgstr "已扫描 {}%"
+
+msgid "Scanning only reads files and takes about 10 to 30 seconds."
+msgstr "扫描只读取文件，大约 10 到 30 秒。"
+
+msgid "Scanning only reads; nothing is changed"
+msgstr "扫描只读取，不改动文件"
+
+msgid "scans"
+msgstr "次"
+
+msgid "Search"
+msgstr "搜索"
+
+msgid "Search names or paths"
+msgstr "搜索名称或路径"
+
+msgid "See what fills up your C: drive and whether each item can go; move folders that keep growing; get a note before it is full."
+msgstr "看清 C 盘被什么占满，说明每一项能不能删；把会持续变大的文件夹搬走；快满时提醒你。"
 
 msgid "See what is filling up your C: drive"
 msgstr "看看 C 盘被什么占满了"
@@ -298,8 +565,44 @@ msgstr "看看 C 盘的空间都用在了哪里"
 msgid "Selected to free"
 msgstr "已选可释放"
 
-msgid "Space map"
-msgstr "空间分布"
+msgid "Settings"
+msgstr "设置"
+
+msgid "Shortcut list (this window)"
+msgstr "快捷键列表（这个窗口）"
+
+msgid "Show an icon in the notification area"
+msgstr "在任务栏通知区域显示图标"
+
+msgid "Show details"
+msgstr "展开详情"
+
+msgid "Shows a Windows notification"
+msgstr "弹 Windows 通知"
+
+msgid "Size"
+msgstr "大小"
+
+msgid "Skip"
+msgstr "跳过"
+
+msgid "Skipped when scanning; not shown on the growth and drive pages either"
+msgstr "扫描时跳过，也不会出现在增长和磁盘页"
+
+msgid "Software"
+msgstr "软件"
+
+msgid "Some"
+msgstr "部分"
+
+msgid "Some items need administrator rights"
+msgstr "有些项需要管理员权限"
+
+msgid "Sort"
+msgstr "排序"
+
+msgid "Space"
+msgstr "空格"
 
 msgid "Start"
 msgstr "开始"
@@ -310,26 +613,56 @@ msgstr "开始清理？"
 msgid "Start scan"
 msgstr "开始扫描"
 
+msgid "Start with Windows"
+msgstr "开机时启动"
+
+msgid "Starts only the tray icon; the window stays closed"
+msgstr "只启动托盘，不弹出主窗口"
+
+msgid "Suggestions"
+msgstr "建议"
+
 msgid "System"
 msgstr "系统"
 
 msgid "Temporary files, update caches, crash dumps, thumbnails, WinSxS, hibernation file"
 msgstr "临时文件、更新缓存、崩溃转储、缩略图、WinSxS、休眠文件"
 
-msgid "The ticked folders move to the folder below; a link in the old place keeps programs working."
-msgstr "勾选的文件夹迁移到下面的文件夹，原位置留下链接，程序照常能用。"
+msgid "The last scan found nothing worth cleaning or moving."
+msgstr "上次扫描没有发现值得清理或迁移的项。"
 
-msgid "This space is only freed once the Recycle Bin is emptied."
-msgstr "清空回收站后才会腾出这部分空间。"
+msgid "The other local drives with their largest folders and files. The space map of C: is already here."
+msgstr "其他本地磁盘的占用、大文件。C 盘的色块图已经可以在这里打开。"
 
-msgid "Ticked files can be restored from the Recycle Bin or from History."
-msgstr "勾选的文件可以在回收站或「操作记录」里恢复。"
+msgid "The scan did not finish"
+msgstr "扫描没有完成"
+
+msgid "The ten folders that grew the most since the last scan, with a way to deal with each. Until then, the overview shows the top three."
+msgstr "对比上次扫描，涨得最多的 10 个文件夹，每行给出处理入口。在此之前，概览里显示前 3 个。"
+
+msgid "There is no shortcut that deletes: cleaning always takes a button and a confirmation. Every button can be reached with Tab and pressed with Enter or Space."
+msgstr "没有「一键删除」快捷键：清理始终要点按钮并确认。所有按钮都能用 Tab 走到，Enter 或空格触发。"
+
+msgid "Tick / untick"
+msgstr "勾选 / 取消"
+
+msgid "Ticked {} / {} · {} · right-click to open in Explorer or copy the path"
+msgstr "已选 {} / {} · {} · 右键可在资源管理器中打开、复制路径"
 
 msgid "To the Recycle Bin, can be restored"
 msgstr "进回收站，可找回"
 
 msgid "Try again"
 msgstr "重试"
+
+msgid "Try another word, or clear the category and risk filters. Ignored items are not searched."
+msgstr "试试别的关键词，或者清除分类和风险筛选。已忽略的项不参与搜索。"
+
+msgid "Turn it on to get a Windows notification before C: fills up."
+msgstr "开启后，C 盘快满时会弹 Windows 通知。"
+
+msgid "Turn on"
+msgstr "开启"
 
 msgid "Undo"
 msgstr "撤销"
@@ -339,51 +672,6 @@ msgstr "已撤销"
 
 msgid "Used {} / {}"
 msgstr "已用 {} / {}"
-
-msgid "Uses"
-msgstr "占用"
-
-msgid "Waiting"
-msgstr "等待"
-
-msgid "WeChat, WeCom and QQ files"
-msgstr "微信、企业微信、QQ 的文件"
-
-msgid "What {} can free is only known afterwards; not counted"
-msgstr "{} 的可回收量执行后才知道，不计入"
-
-msgid "With administrator rights this takes seconds; otherwise every folder is read in turn, which can take a few minutes."
-msgstr "有管理员权限时几秒就能读完；否则要逐个文件夹读取，可能需要几分钟。"
-
-msgid "Your own data; move it to another drive, a link keeps the old path working"
-msgstr "你自己的数据，迁到其他盘，原路径留链接还能用"
-
-msgid "can be freed"
-msgstr "可释放"
-
-msgid "can be moved"
-msgstr "可迁移"
-
-msgid "cleaned"
-msgstr "已清理"
-
-msgid "diskmate is built with Slint, a toolkit for native user interfaces."
-msgstr "diskmate 的界面使用 Slint 构建。"
-
-msgid "freed"
-msgstr "已释放"
-
-msgid "in the Recycle Bin"
-msgstr "在回收站"
-
-msgid "move {}"
-msgstr "迁移 {}"
-
-msgid "moved"
-msgstr "已迁移"
-
-msgid "npm, pip, Gradle, Maven and NuGet caches, node_modules, Docker and WSL disks"
-msgstr "npm、pip、Gradle、Maven、NuGet 缓存，node_modules，Docker 和 WSL 虚拟磁盘"
 
 msgid "uses {}"
 msgstr "占用 {}"
@@ -397,11 +685,56 @@ msgstr "占用 · 压缩后才知道"
 msgid "uses · known afterwards"
 msgstr "占用 · 执行后才知道"
 
-msgid "{} / {} finished"
-msgstr "{} / {} 项完成"
+msgid "View log"
+msgstr "查看日志"
 
-msgid "{} files in use were skipped; close the programs using them and clean again."
-msgstr "{} 个正在使用的文件已跳过，关闭占用它们的程序后可以再清理一次。"
+msgid "WeChat, WeCom and QQ files"
+msgstr "微信、企业微信、QQ 的文件"
+
+msgid "Welcome to diskmate"
+msgstr "欢迎使用 diskmate"
+
+msgid "What is left needs your decision or a move. Scan again in a few days to see whether new caches have built up."
+msgstr "剩下的需要你确认或迁移。过几天再扫一次，看看有没有新的缓存。"
+
+msgid "What {} can free is only known afterwards; not counted"
+msgstr "{} 的可回收量执行后才知道，不计入"
+
+msgid "When C: has less than {} GB free, the tray shows a Windows notification. Free space is read every 10 minutes; nothing is scanned."
+msgstr "C 盘剩余低于 {} GB 时，托盘弹 Windows 通知。每 10 分钟只读一次剩余空间，不扫描。"
+
+msgid "Where folders can move to"
+msgstr "迁移目标看这里"
+
+msgid "With administrator rights this takes seconds; otherwise every folder is read in turn, which can take a few minutes."
+msgstr "有管理员权限时几秒就能读完；否则要逐个文件夹读取，可能需要几分钟。"
+
+msgid "Your first scan"
+msgstr "做第一次扫描"
+
+msgid "Your own data; programs keep working after it moves to another drive"
+msgstr "你自己的数据，移到其他盘后程序照常能用"
+
+msgid "Your own files go to the Recycle Bin first"
+msgstr "个人文件先进回收站"
+
+msgid "{} / {} items"
+msgstr "{} / {} 项"
+
+msgid "{} free"
+msgstr "剩余 {}"
+
+msgid "{} ignored"
+msgstr "已忽略 {} 项"
 
 msgid "{} items"
 msgstr "{} 项"
+
+msgid "{} items · gone after the next scan. Direct deletions cannot be undone; Recycle Bin items can be restored one by one and return above"
+msgstr "{} 项 · 重新扫描后不再显示。直接删除的不能撤销；回收站里的可单独恢复，恢复后回到上面"
+
+msgid "{} {} free on C:"
+msgstr "C 盘剩余 {} {}"
+
+msgid "{} · right-click to open in Explorer or copy the path"
+msgstr "{} · 右键可在资源管理器中打开、复制路径"

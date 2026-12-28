@@ -11,6 +11,7 @@ mod findings;
 mod history;
 mod logging;
 mod low_space;
+mod overview;
 mod paths;
 mod preview;
 mod scan_job;
@@ -24,7 +25,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use diskmate_growth::SnapshotStore;
 use diskmate_rules::Lang;
 
 slint::include_modules!();
@@ -84,19 +84,20 @@ fn main() -> Result<()> {
         tracing::warn!(locale, %err, "cannot select the UI translation");
     }
     tracing::info!(?lang, "UI language");
+    let store = Rc::new(config::Store::new(config, config_path));
+    // Background first: the overview reads its low-space threshold.
+    let background = background::install(&window, store.clone(), lang);
     ui::install(
         &window,
         ui::Options {
             lang,
-            exclude_dirs: config.exclude_dirs.clone(),
             logs_dir: paths::logs_dir()?,
             journal_dir: paths::journal_dir()?,
-            snapshots: SnapshotStore::new(paths::snapshots_dir()?, config.snapshot_keep),
+            snapshots_dir: paths::snapshots_dir()?,
         },
+        store.clone(),
     );
-    let store = Rc::new(config::Store::new(config, config_path));
-    window::install(&window, store.clone());
-    let background = background::install(&window, store, lang);
+    window::install(&window, store);
     preview::apply(&window);
 
     preview::measure(&window, started);

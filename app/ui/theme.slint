@@ -29,6 +29,8 @@ export global Theme {
     out property <color> success: dark ? #6CCB5F : #0F7B0F;
     out property <color> caution: dark ? #FCE100 : #9D5D00;
     out property <color> caution-bg: dark ? #433A14 : #FFF4CE;
+    out property <color> success-bg: dark ? #1E3A1C : #DFF6DD;
+    out property <color> critical-bg: dark ? #442726 : #FDE7E9;
     out property <color> critical: dark ? #FF99A4 : #C42B1C;
     out property <color> shadow: dark ? #00000073 : #00000024;
     out property <color> close-hover: #C42B1C;
@@ -62,6 +64,8 @@ export global Theme {
     out property <length> hero-large: 56px;
 
     out property <length> titlebar-height: 48px;
+    out property <length> nav-width: 76px;
+    out property <length> page-title: 20px;
     out property <length> page-padding: 24px;
     out property <length> wide-breakpoint: 1100px;
     out property <length> content-max: 1480px;
@@ -104,6 +108,25 @@ export global Icons {
     out property <image> rescan: @image-url("icons/rescan.svg");
     out property <image> treemap: @image-url("icons/treemap.svg");
     out property <image> arrow-up: @image-url("icons/arrow-up.svg");
+    out property <image> home: @image-url("icons/home.svg");
+    out property <image> growth: @image-url("icons/growth.svg");
+    out property <image> apps: @image-url("icons/apps.svg");
+    out property <image> settings: @image-url("icons/settings.svg");
+    out property <image> search: @image-url("icons/search.svg");
+    out property <image> eye-off: @image-url("icons/eye-off.svg");
+    out property <image> filter: @image-url("icons/filter.svg");
+    out property <image> sort: @image-url("icons/sort.svg");
+    out property <image> alert: @image-url("icons/alert.svg");
+    out property <image> desktop: @image-url("icons/desktop.svg");
+    out property <image> power: @image-url("icons/power.svg");
+    out property <image> globe: @image-url("icons/globe.svg");
+    out property <image> copy: @image-url("icons/copy.svg");
+    out property <image> keyboard: @image-url("icons/keyboard.svg");
+    out property <image> folder-open: @image-url("icons/folder-open.svg");
+    out property <image> add: @image-url("icons/add.svg");
+    out property <image> undo: @image-url("icons/undo.svg");
+    out property <image> chevron-down: @image-url("icons/chevron-down.svg");
+    out property <image> lightbulb: @image-url("icons/lightbulb.svg");
 
     // Icon of a category (same order as Theme.category).
     public pure function category(index: int) -> image {
