@@ -58,6 +58,18 @@ pub struct Outcome {
     pub findings: Vec<Finding>,
     /// Problems with rule files.
     pub rule_errors: Vec<String>,
+    /// The whole system drive, when it was read from its MFT; the space
+    /// map shows it without reading the drive again.
+    pub drive: Option<Drive>,
+}
+
+/// A whole drive read for the space map.
+#[derive(Debug, Clone)]
+pub struct Drive {
+    pub tree: DirTree,
+    /// Read from the master file table rather than by walking folders.
+    pub from_mft: bool,
+    pub elapsed: std::time::Duration,
 }
 
 /// Runs a scan. Blocks; call it on a worker thread. Returns `None` when
@@ -106,7 +118,8 @@ pub fn run(
     // in turn. The sort is stable: within a category the rule order stays.
     paths.sort_by_key(|t| t.category.index());
 
-    let sizes = measure(&paths, exclude_dirs, cancel, &mut on_update)?;
+    let mut trees = volume_trees(&paths, exclude_dirs, cancel, &mut on_update)?;
+    let sizes = measure_in(&trees, &paths, exclude_dirs, cancel, &mut on_update)?;
     let lookup = |path: &Path| sizes.get(&key(path)).copied();
     let mut findings = findings::build(&resolved.evaluate(&lookup));
     if findings.iter().any(|f| f.reclaim == Reclaim::Pending) {
@@ -137,10 +150,12 @@ pub fn run(
         findings = findings.len(),
         "scan finished"
     );
+    let drive = system_drive().and_then(|letter| trees.remove(&letter));
     Some(Outcome {
         findings,
         resolved: Arc::new(resolved),
         rule_errors,
+        drive,
     })
 }
 
@@ -153,14 +168,26 @@ struct Target {
     category: Category,
 }
 
+#[cfg(test)]
 fn measure(
     paths: &[Target],
     exclude_dirs: &[PathBuf],
     cancel: &CancelToken,
     on_update: &mut impl FnMut(Update),
 ) -> Option<HashMap<String, Usage>> {
-    let excluded: Vec<String> = exclude_dirs.iter().map(|d| key(d)).collect();
     let trees = volume_trees(paths, exclude_dirs, cancel, on_update)?;
+    measure_in(&trees, paths, exclude_dirs, cancel, on_update)
+}
+
+/// Sizes of `paths`, looked up in `trees` where they have them.
+fn measure_in(
+    trees: &HashMap<char, Drive>,
+    paths: &[Target],
+    exclude_dirs: &[PathBuf],
+    cancel: &CancelToken,
+    on_update: &mut impl FnMut(Update),
+) -> Option<HashMap<String, Usage>> {
+    let excluded: Vec<String> = exclude_dirs.iter().map(|d| key(d)).collect();
     let mut sizes = HashMap::new();
     let mut found = 0u64;
     let mut by_category = [0u64; Category::COUNT];
@@ -183,7 +210,7 @@ fn measure(
         if excluded.iter().any(|e| inside(&k, e)) {
             continue;
         }
-        let measured = match look_up(&trees, path) {
+        let measured = match look_up(trees, path) {
             Some(usage) => Ok(usage),
             None => measure_one(path, exclude_dirs, cancel, |current| {
                 on_update(Update::Measuring {
@@ -227,7 +254,7 @@ fn volume_trees(
     exclude_dirs: &[PathBuf],
     cancel: &CancelToken,
     on_update: &mut impl FnMut(Update),
-) -> Option<HashMap<char, DirTree>> {
+) -> Option<HashMap<char, Drive>> {
     let mut drives: Vec<char> = paths.iter().filter_map(|t| drive_of(&t.path)).collect();
     let first_category = paths.first().map_or(Category::ALL[0], |t| t.category);
     drives.sort_unstable();
@@ -256,7 +283,14 @@ fn volume_trees(
                     files = output.tree.node(output.tree.root()).total.files,
                     "read the drive from its MFT"
                 );
-                trees.insert(letter, output.tree);
+                trees.insert(
+                    letter,
+                    Drive {
+                        tree: output.tree,
+                        from_mft: true,
+                        elapsed: output.elapsed,
+                    },
+                );
             }
             Err(why) => {
                 if cancel.is_cancelled() {
@@ -285,6 +319,50 @@ fn read_mft(
     }
 }
 
+/// Reads all of the drive at `root` for the space map: from its MFT when
+/// diskmate or a running helper has administrator rights, by walking its
+/// folders otherwise. Never shows a UAC prompt.
+pub fn read_drive(
+    root: &Path,
+    exclude_dirs: &[PathBuf],
+    cancel: &CancelToken,
+    mut on_progress: impl FnMut(&diskmate_scan::Progress),
+) -> Result<Drive, ScanError> {
+    let mut options = ScanOptions::new(root);
+    options.exclude_dirs = exclude_dirs.to_vec();
+    options.progress_interval = std::time::Duration::from_millis(50);
+    match read_mft(&options, cancel, &mut on_progress) {
+        Ok(output) => {
+            return Ok(Drive {
+                tree: output.tree,
+                from_mft: true,
+                elapsed: output.elapsed,
+            })
+        }
+        Err(why) => {
+            if cancel.is_cancelled() {
+                return Err(ScanError::Cancelled);
+            }
+            tracing::info!(drive = %root.display(), %why, "reading the drive by walking its folders");
+        }
+    }
+    let output = scan(&options, cancel, on_progress)?;
+    Ok(Drive {
+        tree: output.tree,
+        from_mft: false,
+        elapsed: output.elapsed,
+    })
+}
+
+/// Letter of the drive Windows is installed on.
+fn system_drive() -> Option<char> {
+    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+    drive_of(Path::new(&format!(
+        "{}\\",
+        drive.trim_end_matches(['\\', '/'])
+    )))
+}
+
 /// The drive letter of an absolute path such as `C:\Users`.
 fn drive_of(path: &Path) -> Option<char> {
     let text = path.to_str()?;
@@ -296,13 +374,30 @@ fn drive_of(path: &Path) -> Option<char> {
 
 /// The size of `path` from the MFT tree of its drive, if that tree has it
 /// as a directory.
-fn look_up(trees: &HashMap<char, DirTree>, path: &Path) -> Option<Usage> {
-    let tree = trees.get(&drive_of(path)?)?;
+fn look_up(trees: &HashMap<char, Drive>, path: &Path) -> Option<Usage> {
+    let tree = &trees.get(&drive_of(path)?)?.tree;
     let total = tree.node(tree.find(path)?).total;
     Some(Usage {
         logical: total.logical,
         allocated: total.allocated,
     })
+}
+
+/// On-disk size of a path after an action ran on it: 0 when it is gone,
+/// `None` when it cannot be measured.
+pub fn size_now(path: &Path, exclude_dirs: &[PathBuf]) -> Option<u64> {
+    match std::fs::symlink_metadata(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Some(0),
+        Err(_) => return None,
+        Ok(_) => {}
+    }
+    match measure_one(path, exclude_dirs, &CancelToken::new(), |_| {}) {
+        Ok(usage) => Some(usage.allocated),
+        Err(err) => {
+            tracing::debug!(path = %path.display(), %err, "cannot measure again");
+            None
+        }
+    }
 }
 
 /// Size of a file or a directory tree.
@@ -341,7 +436,7 @@ fn measure_one(
 
 /// Case-insensitive comparison key with `\` separators and no trailing
 /// separator.
-fn key(path: &Path) -> String {
+pub(crate) fn key(path: &Path) -> String {
     path.to_string_lossy()
         .replace('/', "\\")
         .trim_end_matches('\\')
@@ -370,6 +465,16 @@ mod tests {
         assert!(inside(r"c:\a\b", r"c:\a"));
         assert!(inside(r"c:\a", r"c:\a"));
         assert!(!inside(r"c:\ab", r"c:\a"));
+    }
+
+    #[test]
+    fn sizes_after_an_action_count_what_is_gone_as_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("d")).unwrap();
+        std::fs::write(dir.path().join("f"), vec![0u8; 100]).unwrap();
+        assert_eq!(size_now(&dir.path().join("gone"), &[]), Some(0));
+        assert_eq!(size_now(&dir.path().join("f"), &[]), Some(100));
+        assert!(size_now(&dir.path().join("d"), &[]).is_some());
     }
 
     #[test]
@@ -442,7 +547,12 @@ mod tests {
         ];
         let tree =
             DirTree::from_nodes(Path::new(r"C:\"), diskmate_scan::Usage::default(), nodes).unwrap();
-        let trees = HashMap::from([('C', tree)]);
+        let drive = Drive {
+            tree,
+            from_mft: true,
+            elapsed: std::time::Duration::ZERO,
+        };
+        let trees = HashMap::from([('C', drive)]);
         let me = Path::new(r"C:\").join("Users").join("me");
         assert_eq!(
             look_up(&trees, &me),

@@ -265,7 +265,7 @@ fn copy_back(from: &Path, to: &Path, expected: Size) -> Result<Size> {
 }
 
 /// `\\?\C:\x` → `C:\x`, so link targets compare equal to plain paths.
-fn strip_verbatim(path: &Path) -> PathBuf {
+pub(crate) fn strip_verbatim(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     match text.strip_prefix(r"\\?\") {
         Some(rest) if !rest.starts_with("UNC\\") => PathBuf::from(rest),
@@ -274,7 +274,7 @@ fn strip_verbatim(path: &Path) -> PathBuf {
 }
 
 #[cfg(windows)]
-fn link_target(link: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn link_target(link: &Path) -> std::io::Result<PathBuf> {
     match junction::get_target(link) {
         Ok(target) => Ok(target),
         Err(_) => fs::read_link(link),
@@ -282,7 +282,7 @@ fn link_target(link: &Path) -> std::io::Result<PathBuf> {
 }
 
 #[cfg(not(windows))]
-fn link_target(link: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn link_target(link: &Path) -> std::io::Result<PathBuf> {
     fs::read_link(link)
 }
 

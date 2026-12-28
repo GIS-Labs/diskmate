@@ -23,6 +23,7 @@ use crate::findings::{
     format_bytes, shown_path, split_bytes, ActionKind, Category, Finding, Group, Reclaim,
 };
 use crate::scan_job::{self, Update};
+use crate::space;
 use crate::{
     history, AppWindow, Card, CategoryChip, ExecRow, HistoryRow, LegendItem, PathRow, Segment,
 };
@@ -73,7 +74,7 @@ pub struct Options {
 }
 
 /// The drive Windows is installed on, e.g. `C:\`.
-fn system_root() -> PathBuf {
+pub(crate) fn system_root() -> PathBuf {
     let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
     PathBuf::from(format!("{}\\", drive.trim_end_matches(['\\', '/'])))
 }
@@ -84,6 +85,7 @@ fn free_space() -> Option<u64> {
 
 /// Wires up the callbacks of `window`.
 pub fn install(window: &AppWindow, options: Options) {
+    space::install(window, options.lang, options.exclude_dirs.clone());
     let default_destination = exec::default_migration_root(&system_root())
         .map(|p| shown_path(&p))
         .unwrap_or_default();
@@ -149,8 +151,13 @@ pub fn install(window: &AppWindow, options: Options) {
         let Some(f) = st.findings.get_mut(i) else {
             return;
         };
-        // An item that needs confirming is ticked from its details.
-        if f.group == Group::Confirm && !f.confirmed && !f.selected {
+        if f.cleaned() {
+            return;
+        }
+        // An item that needs confirming is ticked from its details, and so
+        // is one whose paths are all unticked (left from an earlier clean).
+        let nothing_ticked = f.kind.per_path() && f.chosen_paths().is_empty();
+        if !f.selected && (nothing_ticked || f.group == Group::Confirm && !f.confirmed) {
             open_drawer(&w, &mut st, i);
             return;
         }
@@ -253,13 +260,36 @@ pub fn install(window: &AppWindow, options: Options) {
     let s = state.clone();
     window.on_confirm_accepted(move || start_actions(&weak, &s));
 
+    // "Details" on the space map: the rule's details on the results page.
+    let weak = window.as_weak();
+    let s = state.clone();
+    window.on_map_rule(move |class| {
+        let Some(w) = weak.upgrade() else { return };
+        let Some(id) = space::rule_id(class) else {
+            return;
+        };
+        let mut st = lock(&s);
+        if let Some(i) = st.findings.iter().position(|f| f.rule.id == id) {
+            w.set_page(1);
+            open_drawer(&w, &mut st, i);
+        }
+    });
+
     window.on_restart_admin(restart_as_admin);
 
+    // After cleaning, back to the results with what is left, so that the
+    // rest can be cleaned without a new scan.
     let weak = window.as_weak();
+    let s = state.clone();
     window.on_finish(move || {
-        if let Some(w) = weak.upgrade() {
-            show_disk(&w);
+        let Some(w) = weak.upgrade() else { return };
+        show_disk(&w);
+        let st = lock(&s);
+        if st.findings.is_empty() {
             w.set_page(0);
+        } else {
+            refresh_results(&w, &st);
+            w.set_page(1);
         }
     });
 
@@ -399,6 +429,9 @@ fn chips(scan: Option<(&[u64; Category::COUNT], Category, bool)>) -> Vec<Categor
         .collect()
 }
 
+/// Group index of the items cleaned in this session, shown last.
+const CLEANED_GROUP: i32 = 3;
+
 /// Group index used by the results list: safe, needs confirming, better
 /// moved, in the order the list shows them.
 fn ui_group(group: Group) -> i32 {
@@ -457,6 +490,17 @@ fn cleans(f: &Finding) -> bool {
     f.selected && f.kind != ActionKind::Migrate && f.runnable()
 }
 
+/// How the last cleaning ended, as `Card.state` in the UI: 0 not cleaned
+/// yet, 1 cleaned, 2 partly cleaned (something is left), 3 failed.
+fn run_state(f: &Finding) -> i32 {
+    match &f.last_run {
+        None => 0,
+        Some(_) if f.cleaned() => 1,
+        Some(run) if run.status == exec::Status::Failed => 3,
+        Some(_) => 2,
+    }
+}
+
 /// Space a ticked finding frees, when known.
 fn chosen_known(f: &Finding) -> u64 {
     if cleans(f) {
@@ -477,7 +521,11 @@ fn card(f: &Finding, id: usize, header: i32, max_total: u64, elevated: bool, lan
             _ => None,
         }
     };
+    let state = run_state(f);
+    let removed = f.last_run.as_ref().map_or(0, |run| run.removed);
     let (size, size_kind) = match frees {
+        _ if state == 1 && f.kind == ActionKind::Migrate => (removed, 7),
+        _ if state == 1 => (removed, 6),
         _ if f.kind == ActionKind::Migrate => (f.total, 5),
         Some(_) if !f.actionable => (f.total, 0),
         Some(bytes) if bytes < f.total => (bytes, 1),
@@ -500,7 +548,9 @@ fn card(f: &Finding, id: usize, header: i32, max_total: u64, elevated: bool, lan
         category: f.category().index() as i32,
         icon: item_icon(f),
         how: how(f),
-        checkable: f.actionable && !matches!(f.kind, ActionKind::Migrate | ActionKind::None),
+        checkable: f.actionable
+            && state != 1
+            && !matches!(f.kind, ActionKind::Migrate | ActionKind::None),
         checked: f.selected,
         confirmed: f.group == Group::Confirm && f.confirmed && f.selected,
         admin: f.rule.admin && !elevated,
@@ -508,6 +558,13 @@ fn card(f: &Finding, id: usize, header: i32, max_total: u64, elevated: bool, lan
         size_kind,
         used: format_bytes(f.total).into(),
         bar,
+        state,
+        note: f
+            .last_run
+            .as_ref()
+            .map(|run| run.message.as_str())
+            .unwrap_or_default()
+            .into(),
     }
 }
 
@@ -516,13 +573,22 @@ fn refresh_results(w: &AppWindow, st: &State) {
     let elevated = diskmate_actions::is_elevated();
     let max_total = st.findings.iter().map(|f| f.total).max().unwrap_or(0);
     let mut cards = Vec::new();
-    for group in [Group::Safe, Group::Confirm, Group::Migrate] {
+    // What was cleaned in this session goes last, in a group of its own.
+    let groups = [Group::Safe, Group::Confirm, Group::Migrate]
+        .map(|g| (Some(g), ui_group(g)))
+        .into_iter()
+        .chain([(None, CLEANED_GROUP)]);
+    for (group, ui) in groups {
         let mut first = true;
         for (i, f) in st.findings.iter().enumerate() {
-            if f.group != group || st.filter.is_some_and(|c| c != f.category()) {
+            let in_group = match group {
+                Some(g) => f.group == g && !f.cleaned(),
+                None => f.cleaned(),
+            };
+            if !in_group || st.filter.is_some_and(|c| c != f.category()) {
                 continue;
             }
-            let header = if first { ui_group(group) } else { -1 };
+            let header = if first { ui } else { -1 };
             first = false;
             cards.push(card(f, i, header, max_total, elevated, st.lang));
         }
@@ -579,7 +645,7 @@ fn refresh_results(w: &AppWindow, st: &State) {
     let unknown: Vec<String> = st
         .findings
         .iter()
-        .filter(|f| f.actionable && f.chosen_size().is_none())
+        .filter(|f| f.actionable && !f.cleaned() && f.chosen_size().is_none())
         .map(|f| short_name(f.rule.name.get(st.lang)))
         .collect();
     let separator = if st.lang == Lang::Zh { "、" } else { ", " };
@@ -651,7 +717,7 @@ fn open_drawer(w: &AppWindow, st: &mut State, i: usize) {
         _ => SharedString::new(),
     });
     w.set_drawer_per_path(f.kind.per_path());
-    w.set_drawer_actionable(f.actionable && f.kind != ActionKind::None);
+    w.set_drawer_actionable(f.actionable && f.kind != ActionKind::None && !f.cleaned());
     let now = SystemTime::now();
     w.set_drawer_paths(model(
         f.paths.iter().map(|p| path_row(p, lang, now)).collect(),
@@ -805,7 +871,7 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
     std::thread::spawn(move || {
         let mut last = Instant::now() - Duration::from_secs(1);
         let progress_weak = weak.clone();
-        let outcome = scan_job::run(&excludes, &cancel, |update| {
+        let mut outcome = scan_job::run(&excludes, &cancel, |update| {
             // At most 20 updates a second reach the UI thread; the last
             // measurement and the start of the analysis always do.
             let must_show = matches!(update, Update::Measuring { fraction, .. } if fraction >= 1.0)
@@ -851,7 +917,16 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
                 }
             });
         });
+        // The whole drive, when the scan read it from its MFT, for the
+        // space map; colouring it takes a moment, so it is done here.
+        let map = outcome.as_mut().and_then(|o| {
+            let drive = o.drive.take()?;
+            Some(space::Data::build(drive, &o.resolved, lang))
+        });
         let _ = weak.upgrade_in_event_loop(move |w| {
+            if let Some(map) = map {
+                space::set_data(&w, map);
+            }
             let mut st = lock(&state);
             st.busy = false;
             st.cancel = None;
@@ -883,6 +958,7 @@ fn start_scan(weak: &Weak<AppWindow>, state: &Shared) {
                         }
                     };
                     w.set_notice(notice.into());
+                    space::set_findings(&w, st.findings.iter().map(|f| f.rule.id.as_str()));
                     refresh_results(&w, &st);
                     w.set_page(1);
                 }
@@ -918,6 +994,7 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
     let tasks = std::mem::take(&mut st.pending);
     let lang = st.lang;
     let journal_dir = st.journal_dir.clone();
+    let exclude_dirs = st.exclude_dirs.clone();
     let looks: Vec<(Category, i32)> = tasks
         .iter()
         .map(|task| {
@@ -989,6 +1066,7 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
                 "action finished"
             );
             totals.add(&outcome);
+            record_outcome(&state, task, &outcome, &exclude_dirs);
             let slot = &mut freed_by_category[looks[i].0.index()];
             *slot = slot.saturating_add(outcome.freed);
             needs_admin |= outcome.needs_admin;
@@ -1014,7 +1092,11 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
         }
         let after = free_space();
         let _ = weak.upgrade_in_event_loop(move |w| {
-            lock(&state).busy = false;
+            let mut st = lock(&state);
+            st.busy = false;
+            // The results page behind the finish page shows what is left.
+            refresh_results(&w, &st);
+            drop(st);
             let (number, unit) = split_bytes(totals.freed);
             w.set_exec_freed_value(number.parse().unwrap_or(0.0));
             w.set_exec_freed_unit(unit.into());
@@ -1036,6 +1118,30 @@ fn start_actions(weak: &Weak<AppWindow>, state: &Shared) {
             w.set_exec_running(false);
         });
     });
+}
+
+/// Writes what a task did back into its finding, measuring its paths again
+/// when the action works per path. Runs on the worker thread.
+fn record_outcome(state: &Shared, task: &Task, outcome: &exec::Outcome, exclude_dirs: &[PathBuf]) {
+    let per_path = matches!(task.action, Action::Delete | Action::Migrate);
+    let remaining: Vec<(PathBuf, Option<u64>)> =
+        if per_path && outcome.status != exec::Status::Failed {
+            task.paths
+                .iter()
+                .map(|p| (p.clone(), scan_job::size_now(p, exclude_dirs)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+    let mut st = lock(state);
+    if let Some(f) = st.findings.iter_mut().find(|f| f.rule.id == task.rule_id) {
+        f.record_run(
+            outcome.status,
+            outcome.removed(),
+            outcome.message.clone(),
+            &remaining,
+        );
+    }
 }
 
 /// Starts a new elevated copy of diskmate (after the UAC prompt) and closes
