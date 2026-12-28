@@ -47,7 +47,8 @@ impl Sizer {
     /// The most a file of length `logical` can take on disk: its length
     /// rounded up to whole clusters.
     pub(crate) fn max_allocated(&self, logical: u64) -> u64 {
-        round_up(logical, self.cluster_size)
+        let cluster_size = self.cluster_size.max(1);
+        logical.div_ceil(cluster_size).saturating_mul(cluster_size)
     }
 
     /// Sizes and hard links of the regular file at `path`.

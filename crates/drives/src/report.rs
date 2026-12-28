@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use diskmate_growth::{Limits, Snapshot, SnapshotStore};
 use diskmate_scan::{
-    largest_files, scan, CancelToken, DirTree, LargeFile, Progress, ScanError, ScanOptions,
+    largest_files, scan, CancelToken, DirTree, LargestFiles, Progress, ScanError, ScanOptions,
     ScanOutput, Skipped, Usage,
 };
 
@@ -98,8 +98,9 @@ pub struct DriveReport {
     /// Folders and files the scan could not read.
     pub skipped: Vec<Skipped>,
     pub summary: Summary,
-    /// Biggest files, biggest first.
-    pub large_files: Vec<LargeFile>,
+    /// Biggest files, biggest first, with the folders that could not be
+    /// listed to find them.
+    pub large_files: LargestFiles,
     /// Time spent listing the biggest files.
     pub large_files_elapsed: Duration,
     /// Where the growth snapshot was saved, or why it was not. `None` when
@@ -228,7 +229,7 @@ pub fn scan_drive(
         read_elapsed,
         skipped,
         summary,
-        large_files: large.files,
+        large_files: large,
         large_files_elapsed,
         snapshot,
     })
@@ -322,6 +323,7 @@ mod tests {
         assert_eq!(report.summary.top_folders[1].usage.files, 2);
         let files: Vec<_> = report
             .large_files
+            .files
             .iter()
             .map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();

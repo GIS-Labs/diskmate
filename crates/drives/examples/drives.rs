@@ -98,8 +98,10 @@ fn main() {
                 .map_or(String::new(), |why| format!(" (no MFT: {why})"))
         );
         println!(
-            "large files: {:.2} s",
-            report.large_files_elapsed.as_secs_f64()
+            "large files: {:.2} s, {} folders listed, {} files opened",
+            report.large_files_elapsed.as_secs_f64(),
+            report.large_files.dirs_read,
+            report.large_files.files_opened,
         );
         println!(
             "scanned:     {} files, {} folders, {:.1} GiB on disk; used {}, unaccounted {}",
@@ -119,7 +121,7 @@ fn main() {
             );
         }
         println!("biggest files:");
-        for f in report.large_files.iter().take(10) {
+        for f in report.large_files.files.iter().take(10) {
             println!("  {:>8.2} GiB  {}", gib(f.allocated), f.path.display());
         }
         if let Some(snapshot) = &report.snapshot {
