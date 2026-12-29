@@ -3,7 +3,7 @@
 //! figures, so that the app and docs/design/v0.3 can be compared page by
 //! page. Nothing is read or changed.
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{
     AppLine, AppWindow, ChartDot, ChatPick, DiskCard, DiskFile, DiskFolder, DisksData, DrivePick,
@@ -68,6 +68,19 @@ pub fn apply(w: &AppWindow, page: &str) -> Option<i32> {
         "software-leftovers" => {
             software(w);
             w.global::<SoftwareData>().set_tab(1);
+            Some(4)
+        }
+        // A program being uninstalled, and the note after another one was.
+        "software-uninstall" => {
+            software(w);
+            let data = w.global::<SoftwareData>();
+            if let Some(mut line) = data.get_apps().row_data(1) {
+                line.uninstalling = true;
+                data.get_apps().set_row_data(1, line);
+            }
+            data.set_message(s("已卸载「Docker Desktop」，发现 2 个可能的残留"));
+            data.set_message_ok(true);
+            data.set_message_link(s("查看卸载残留"));
             Some(4)
         }
         "disks" => {
@@ -516,6 +529,7 @@ fn software(w: &AppWindow) {
             bar,
             letter: s(letter),
             hue,
+            uninstalling: false,
         }
     };
     data.set_apps(model(vec![
