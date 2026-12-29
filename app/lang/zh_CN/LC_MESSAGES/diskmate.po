@@ -67,8 +67,8 @@ msgstr "外观和语言"
 msgid "Applies after diskmate restarts"
 msgstr "切换后重启 diskmate 生效"
 
-msgid "Area follows the space used. Click a block to go in; blocks covered by a cleaning rule have Details to review and clean them."
-msgstr "面积按实际占用。点击色块进入下一层；属于清理规则的色块点「详情」查看和处理"
+msgid "Authorize and read again"
+msgstr "授权并重新读取"
 
 msgid "Available once the scan or the cleaning has finished."
 msgstr "扫描或清理结束后可用。"
@@ -178,6 +178,12 @@ msgstr "正在清理"
 msgid "Cleaning and moving are kept in History"
 msgstr "清理和迁移都记在操作记录"
 
+msgid "Cleaning rule"
+msgstr "清理规则覆盖（可清理）"
+
+msgid "Cleaning rule: {}"
+msgstr "清理规则：{}"
+
 msgid "Cleaning…"
 msgstr "正在清理…"
 
@@ -229,9 +235,6 @@ msgstr "彻底删除"
 msgid "deleted, cannot be undone"
 msgstr "已删除，不能撤销"
 
-msgid "Details"
-msgstr "详情"
-
 msgid "Development"
 msgstr "开发"
 
@@ -265,8 +268,8 @@ msgstr "估算"
 msgid "Estimated time"
 msgstr "预计用时"
 
-msgid "Every folder becomes a block sized by the space it takes, coloured by the cleaning rule that covers it. Only reads, changes nothing."
-msgstr "每个文件夹是一个色块，面积按占用的空间，颜色按覆盖它的清理规则。只读取，不改动任何文件。"
+msgid "Every folder becomes a block sized by the space it takes, coloured by the kind of files in it. Only reads, changes nothing."
+msgstr "每个文件夹画成一个色块，面积按占用空间，颜色按里面的文件类型。只读取，不改动任何文件。"
 
 msgid "Every item, move and leftover is on the pages on the left. Suggestions come from the last scan and never run by themselves."
 msgstr "全部清理项、迁移和软件残留在左侧各页里。建议只来自上次扫描，不会自动执行。"
@@ -297,6 +300,9 @@ msgstr "文件数"
 
 msgid "Folder"
 msgstr "文件夹"
+
+msgid "Folder on screen"
+msgstr "当前文件夹"
 
 msgid "Folders"
 msgstr "选文件夹"
@@ -336,6 +342,9 @@ msgstr "能找回"
 
 msgid "Go clean"
 msgstr "去清理"
+
+msgid "Go in"
+msgstr "进入"
 
 msgid "Go to Overview, Clean, Growth, Migrate, Software, Disks"
 msgstr "切到概览、清理、增长、迁移、软件、磁盘"
@@ -426,6 +435,9 @@ msgstr "以后扫描不再列出。可在「设置 → 排除和忽略」里恢�
 
 msgid "Leftovers"
 msgstr "卸载残留"
+
+msgid "Levels"
+msgstr "显示层数"
 
 msgid "Licensed under MIT or Apache-2.0. Source code: https://github.com/GIS-Labs/diskmate"
 msgstr "按 MIT 或 Apache-2.0 协议开源。源代码：https://github.com/GIS-Labs/diskmate"
@@ -561,9 +573,6 @@ msgstr "还没有扫描结果"
 
 msgid "None. Right-click an item on the clean page to ignore it."
 msgstr "没有。在清理页右键某一项可以忽略它。"
-
-msgid "Not covered by a rule"
-msgstr "未归类"
 
 msgid "Not fully cleaned"
 msgstr "没清理完"
@@ -712,6 +721,9 @@ msgstr "重试"
 msgid "Review"
 msgstr "查看并清理"
 
+msgid "Review and clean"
+msgstr "去清理"
+
 msgid "Right-click menu (or the menu key)"
 msgstr "右键菜单（也可按菜单键）"
 
@@ -775,6 +787,9 @@ msgstr "看看 C 盘被什么占满了"
 msgid "See where the space on C: goes"
 msgstr "看看 C 盘的空间都用在了哪里"
 
+msgid "Selected"
+msgstr "选中项"
+
 msgid "Selected to free"
 msgstr "已选可释放"
 
@@ -792,6 +807,9 @@ msgstr "在任务栏通知区域显示图标"
 
 msgid "Show details"
 msgstr "展开详情"
+
+msgid "Show in Explorer"
+msgstr "在资源管理器中打开"
 
 msgid "Shows a Windows notification"
 msgstr "弹 Windows 通知"

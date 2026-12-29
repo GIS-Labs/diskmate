@@ -47,7 +47,7 @@ diskmate 是开源的 Windows C 盘清理工具：说明每项占用是什么、
   <img src="docs/screenshots/software-light.jpg" alt="软件页">
 </picture>
 
-**空间分布（色块图）**：整盘的色块图，每个文件夹是一块，面积按实际占用，颜色按覆盖它的清理规则。点色块进入下一层，属于清理规则的色块可以打开详情处理。从“磁盘”页打开。
+**空间分布（色块图）**：整盘的色块图，每个文件夹是一块，面积按实际占用，颜色按里面的文件类型（视频、图片、安装包、程序、缓存……），清理规则覆盖的部分加描边。默认显示 2 层（滑块可调到 5 层）；单击色块在右侧看详情和最大的 10 项，双击或点带斜纹的块进入下一层。从“磁盘”页打开。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/space-map-dark.jpg">

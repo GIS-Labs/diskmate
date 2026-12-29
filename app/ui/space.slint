@@ -1,13 +1,13 @@
-// Space map: a treemap of the whole system drive ("空间分布" in
+// Space map: a treemap of a whole drive ("空间分布" in
 // docs/design/README.md). The blocks are one image drawn by the Rust side
-// (app/src/treemap.rs); this file adds the names, the hover outline, the
-// tooltip, the breadcrumbs and the legend.
+// (app/src/treemap.rs); this file adds the names, the outlines, the
+// tooltip, the breadcrumbs, the details panel and the legend.
 
 import { Theme, Icons } from "theme.slint";
 import { Button, PillButton, Spinner, Surface } from "widgets.slint";
-import { Names } from "scan.slint";
 
-// Name of a block, in logical pixels relative to the map.
+// Name and size of a block, in logical pixels relative to the map. The
+// name is already shortened to fit.
 export struct MapLabel {
     x: length,
     y: length,
@@ -17,8 +17,85 @@ export struct MapLabel {
     header: bool,
     name: string,
     size: string,
-    // Rule class with a "Details" link, -1 for none.
-    rule: int,
+}
+
+// One kind of file in the selection's bar.
+export struct MapShare {
+    // Kind index (Theme.kind).
+    kind: int,
+    // Part of the bar, 0 to 1.
+    share: float,
+    text: string,
+}
+
+// One of the biggest items in the details panel.
+export struct MapRow {
+    name: string,
+    size: string,
+    // Length of its bar, 0 to 1 (the biggest is 1).
+    bar: float,
+    // Kind index, -1 for none.
+    kind: int,
+    // A cleaning rule starts here.
+    cleanable: bool,
+    selected: bool,
+}
+
+// The details panel, the levels shown and the hint about faster reading.
+// Filled in by app/src/space.rs.
+export global MapPanel {
+    in-out property <int> depth: 2;
+    in property <int> max-depth: 5;
+    // Names of the kinds of files, by index.
+    in property <[string]> kind-names;
+    // "This time every folder was read in turn...", empty when read fast.
+    in property <string> walk-note;
+    in property <bool> authorizing;
+
+    // The selected block (or the folder in focus when nothing is).
+    in property <string> name;
+    in property <string> path;
+    in property <string> size;
+    in property <string> time;
+    in property <int> file-kind: -1;
+    in property <[MapShare]> shares;
+    // The parts of `shares` named under the bar (as many as fit).
+    in property <[MapShare]> legend;
+    in property <string> rule;
+    in property <int> category: -1;
+    // Rule class for "Clean", -1 when the last scan found nothing for it.
+    in property <int> clean-class: -1;
+    in property <bool> can-enter;
+    in property <bool> can-open;
+    in property <bool> is-focus: true;
+    in property <string> list-title;
+    in property <[MapRow]> rows;
+
+    // Outline of the selected block on the map.
+    in property <bool> sel;
+    in property <length> sel-x;
+    in property <length> sel-y;
+    in property <length> sel-w;
+    in property <length> sel-h;
+    // Outline of the block of the list row under the mouse.
+    in property <bool> mark;
+    in property <length> mark-x;
+    in property <length> mark-y;
+    in property <length> mark-w;
+    in property <length> mark-h;
+
+    // More lines of the tooltip.
+    in property <string> tip-time;
+    in property <string> tip-kind;
+    in property <int> tip-file-kind: -1;
+
+    callback depth-changed(int);
+    callback double-clicked(length, length);
+    callback row-hovered(int);
+    callback row-clicked(int);
+    callback enter();
+    callback open();
+    callback authorize();
 }
 
 component IconButton inherits Rectangle {
@@ -70,36 +147,12 @@ component CrumbItem inherits Rectangle {
     }
 }
 
-// "Details ›" on a block covered by a rule: opens the rule's details.
-component DetailsLink inherits Rectangle {
-    callback clicked();
-    HorizontalLayout {
-        spacing: 2px;
-        Text {
-            text: @tr("Details");
-            font-size: Theme.caption;
-            color: touch.has-hover ? Theme.accent-hover : Theme.accent;
-            vertical-alignment: center;
-        }
-        VerticalLayout {
-            alignment: center;
-            Image {
-                source: Icons.chevron;
-                colorize: Theme.accent;
-                width: 12px;
-                height: 12px;
-            }
-        }
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
+// A colour swatch of the legend; `outlined` draws the mark of what a
+// cleaning rule covers instead.
 component LegendDot inherits HorizontalLayout {
     in property <color> tint;
     in property <string> text;
+    in property <bool> outlined;
     spacing: 6px;
     horizontal-stretch: 0;
     VerticalLayout {
@@ -108,7 +161,9 @@ component LegendDot inherits HorizontalLayout {
             width: 10px;
             height: 10px;
             border-radius: 3px;
-            background: root.tint;
+            background: root.outlined ? transparent : root.tint;
+            border-width: root.outlined ? 2px : 0;
+            border-color: root.tint;
         }
     }
     Text {
@@ -116,6 +171,295 @@ component LegendDot inherits HorizontalLayout {
         font-size: Theme.caption;
         color: Theme.text-2;
         vertical-alignment: center;
+    }
+}
+
+// Levels shown: a short track with a stop per level.
+component DepthSlider inherits Rectangle {
+    in property <int> value;
+    in property <int> maximum: 5;
+    callback changed(int);
+    property <length> inset: 8px;
+    property <length> step: (root.width - 2 * root.inset) / max(1, root.maximum - 1);
+    width: 120px;
+    height: 24px;
+    Rectangle {
+        x: root.inset;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 2 * root.inset;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.track;
+    }
+    Rectangle {
+        x: root.inset;
+        y: (parent.height - self.height) / 2;
+        width: root.step * (root.value - 1);
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+    for i in root.maximum: Rectangle {
+        x: root.inset + root.step * i - 2px;
+        y: (parent.height - self.height) / 2;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: i < root.value ? Theme.accent : Theme.stroke-strong;
+    }
+    Rectangle {
+        x: root.inset + root.step * (root.value - 1) - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: Theme.accent;
+        border-width: 3px;
+        border-color: Theme.card;
+        drop-shadow-blur: 4px;
+        drop-shadow-color: Theme.shadow;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.changed(clamp(round((self.mouse-x - root.inset) / root.step) + 1, 1, root.maximum));
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.changed(clamp(round((self.mouse-x - root.inset) / root.step) + 1, 1, root.maximum));
+            }
+        }
+    }
+}
+
+// One of the biggest items in the details panel.
+component TopRow inherits Rectangle {
+    in property <MapRow> item;
+    callback hovered(bool);
+    callback clicked();
+    height: 28px;
+    border-radius: 5px;
+    background: root.item.selected ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        changed has-hover => { root.hovered(self.has-hover); }
+        clicked => { root.clicked(); }
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 2px;
+                    background: Theme.kind(root.item.kind);
+                }
+            }
+            Text {
+                text: root.item.name;
+                font-size: Theme.caption;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.item.cleanable: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 2px;
+                    border-width: 2px;
+                    border-color: Theme.cleanable;
+                }
+            }
+            Text {
+                text: root.item.size;
+                font-size: Theme.caption;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                min-width: 56px;
+            }
+        }
+    }
+    // How big, next to the biggest.
+    Rectangle {
+        x: 20px;
+        y: parent.height - 3px;
+        width: (parent.width - 26px) * clamp(root.item.bar, 0.02, 1);
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.kind(root.item.kind).with-alpha(0.55);
+    }
+}
+
+// The details of the selection and its biggest items.
+component DetailsPanel inherits Surface {
+    callback rule(int);
+    border-radius: 12px;
+    clip: true;
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 14px;
+        spacing: 8px;
+        alignment: start;
+        Text {
+            text: MapPanel.is-focus ? @tr("Folder on screen") : @tr("Selected");
+            font-size: Theme.caption;
+            color: Theme.text-3;
+        }
+        HorizontalLayout {
+            height: 22px;
+            spacing: 8px;
+            if MapPanel.file-kind >= 0: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 3px;
+                    background: Theme.kind(MapPanel.file-kind);
+                }
+            }
+            Text {
+                text: MapPanel.name;
+                font-size: Theme.group;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+        if MapPanel.path != "": Text {
+            text: MapPanel.path;
+            font-family: Theme.font-mono;
+            font-size: Theme.caption;
+            color: Theme.text-3;
+            wrap: char-wrap;
+        }
+        Text {
+            text: MapPanel.size;
+            font-size: Theme.body;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        if MapPanel.time != "": Text {
+            text: MapPanel.time;
+            font-size: Theme.caption;
+            color: Theme.text-2;
+        }
+        if MapPanel.shares.length > 0: VerticalLayout {
+            height: 30px;
+            spacing: 6px;
+            Rectangle {
+                height: 8px;
+                border-radius: 4px;
+                clip: true;
+                background: Theme.track;
+                HorizontalLayout {
+                    spacing: 0px;
+                    for part in MapPanel.shares: Rectangle {
+                        horizontal-stretch: part.share;
+                        min-width: 2px;
+                        background: Theme.kind(part.kind);
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 16px;
+                spacing: 12px;
+                for part[i] in MapPanel.legend: HorizontalLayout {
+                    spacing: 4px;
+                    horizontal-stretch: 0;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 2px;
+                            background: Theme.kind(part.kind);
+                        }
+                    }
+                    Text {
+                        text: part.text;
+                        font-size: Theme.caption-small;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 0;
+                }
+            }
+        }
+        if MapPanel.rule != "": HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 3px;
+                    border-width: 2px;
+                    border-color: Theme.cleanable;
+                }
+            }
+            Text {
+                text: @tr("Cleaning rule: {}", MapPanel.rule);
+                font-size: Theme.caption;
+                color: Theme.text;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+        if MapPanel.can-open || MapPanel.can-enter: HorizontalLayout {
+            height: 34px;
+            spacing: 8px;
+            if MapPanel.can-open: Button {
+                text: @tr("Show in Explorer");
+                icon: Icons.folder;
+                clicked => { MapPanel.open(); }
+            }
+            if MapPanel.can-enter: Button {
+                text: @tr("Go in");
+                clicked => { MapPanel.enter(); }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                vertical-stretch: 0;
+            }
+        }
+        if MapPanel.clean-class >= 0: Button {
+            text: @tr("Review and clean");
+            icon: Icons.broom;
+            primary: true;
+            clicked => { root.rule(MapPanel.clean-class); }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.stroke;
+        }
+        Text {
+            text: MapPanel.list-title;
+            font-size: Theme.caption;
+            font-weight: 600;
+            color: Theme.text;
+            overflow: elide;
+        }
+        VerticalLayout {
+            spacing: 0px;
+            for row[i] in MapPanel.rows: TopRow {
+                item: row;
+                hovered(on) => { MapPanel.row-hovered(on ? i : -1); }
+                clicked => { MapPanel.row-clicked(i); }
+            }
+        }
     }
 }
 
@@ -197,7 +541,7 @@ export component SpacePage inherits Rectangle {
                     Text {
                         width: min(560px, root.content-width - 48px);
                         text: root.state == 3 ? root.message
-                            : @tr("Every folder becomes a block sized by the space it takes, coloured by the cleaning rule that covers it. Only reads, changes nothing.");
+                            : @tr("Every folder becomes a block sized by the space it takes, coloured by the kind of files in it. Only reads, changes nothing.");
                         font-size: Theme.body;
                         color: root.state == 3 ? Theme.critical : Theme.text-2;
                         horizontal-alignment: center;
@@ -266,7 +610,7 @@ export component SpacePage inherits Rectangle {
             if root.state == 2: VerticalLayout {
                 padding: Theme.page-padding;
                 padding-top: 8px;
-                padding-bottom: 20px;
+                padding-bottom: 16px;
                 spacing: 12px;
 
                 // Up, breadcrumbs, the drive's figures, read again.
@@ -323,191 +667,282 @@ export component SpacePage inherits Rectangle {
                     }
                 }
 
-                Surface {
-                    vertical-stretch: 1;
-                    border-radius: 12px;
-                    map-area := Rectangle {
-                        x: 6px;
-                        y: 6px;
-                        width: parent.width - 12px;
-                        height: parent.height - 12px;
-                        property <bool> dark: Theme.dark;
-                        init => { root.resized(self.width, self.height, self.dark); }
-                        changed width => { root.resized(self.width, self.height, self.dark); }
-                        changed height => { root.resized(self.width, self.height, self.dark); }
-                        changed dark => { root.resized(self.width, self.height, self.dark); }
+                // Read folder by folder: how long it took, and the way to
+                // seconds.
+                if MapPanel.walk-note != "": Rectangle {
+                    border-radius: 10px;
+                    background: Theme.selected;
+                    border-width: 1px;
+                    border-color: Theme.accent.with-alpha(0.35);
+                    HorizontalLayout {
+                        padding: 10px;
+                        padding-left: 14px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: Icons.shield;
+                                colorize: Theme.accent;
+                                width: 16px;
+                                height: 16px;
+                            }
+                        }
+                        Text {
+                            text: MapPanel.walk-note;
+                            font-size: Theme.caption;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                        if MapPanel.authorizing: VerticalLayout {
+                            alignment: center;
+                            Spinner { }
+                        }
+                        Button {
+                            text: @tr("Authorize and read again");
+                            primary: true;
+                            enabled: !MapPanel.authorizing && !root.busy;
+                            clicked => { MapPanel.authorize(); }
+                        }
+                    }
+                }
 
-                        Image {
-                            width: parent.width;
-                            height: parent.height;
-                            source: root.map;
-                            image-fit: fill;
-                            image-rendering: pixelated;
-                        }
-                        touch := TouchArea {
-                            mouse-cursor: root.tip-hint != "" ? pointer : default;
-                            changed mouse-x => { root.hovered(self.mouse-x, self.mouse-y); }
-                            changed mouse-y => { root.hovered(self.mouse-x, self.mouse-y); }
-                            changed has-hover => {
-                                if !self.has-hover {
-                                    root.left();
-                                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    vertical-stretch: 1;
+                    Surface {
+                        horizontal-stretch: 1;
+                        border-radius: 12px;
+                        map-area := Rectangle {
+                            x: 6px;
+                            y: 6px;
+                            width: parent.width - 12px;
+                            height: parent.height - 12px;
+                            property <bool> dark: Theme.dark;
+                            init => { root.resized(self.width, self.height, self.dark); }
+                            changed width => { root.resized(self.width, self.height, self.dark); }
+                            changed height => { root.resized(self.width, self.height, self.dark); }
+                            changed dark => { root.resized(self.width, self.height, self.dark); }
+
+                            Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: root.map;
+                                image-fit: fill;
+                                image-rendering: pixelated;
                             }
-                            clicked => { root.clicked(self.mouse-x, self.mouse-y); }
-                        }
-                        for label in root.labels: Rectangle {
-                            x: label.x;
-                            y: label.y;
-                            width: label.w;
-                            height: label.header ? 22px : label.h;
-                            clip: true;
-                            // One line: name, size and the link.
-                            if label.header || label.h < 36px: HorizontalLayout {
-                                height: 22px;
-                                padding-left: 6px;
-                                padding-right: 6px;
-                                padding-top: label.header ? 0 : 3px;
-                                spacing: 6px;
-                                Text {
-                                    text: label.name;
-                                    font-size: Theme.caption;
-                                    font-weight: 600;
-                                    color: Theme.text;
-                                    vertical-alignment: center;
-                                    overflow: elide;
+                            touch := TouchArea {
+                                mouse-cursor: root.tip-hint != "" ? pointer : default;
+                                changed mouse-x => { root.hovered(self.mouse-x, self.mouse-y); }
+                                changed mouse-y => { root.hovered(self.mouse-x, self.mouse-y); }
+                                changed has-hover => {
+                                    if !self.has-hover {
+                                        root.left();
+                                    }
                                 }
-                                // Narrow blocks keep the name and drop the size
-                                // (the tooltip has it).
-                                if label.w >= 110px: Text {
-                                    text: label.size;
-                                    font-size: Theme.caption;
-                                    color: Theme.text-2;
-                                    vertical-alignment: center;
-                                    min-width: self.preferred-width;
-                                }
-                                Rectangle { horizontal-stretch: 1; }
-                                if label.rule >= 0 && label.w >= 150px: DetailsLink {
-                                    clicked => { root.rule(label.rule); }
-                                }
+                                clicked => { root.clicked(self.mouse-x, self.mouse-y); }
+                                double-clicked => { MapPanel.double-clicked(self.mouse-x, self.mouse-y); }
                             }
-                            // Two lines: name and link, then size.
-                            if !label.header && label.h >= 36px: VerticalLayout {
-                                padding-left: 7px;
-                                padding-right: 7px;
-                                padding-top: 5px;
-                                alignment: start;
-                                HorizontalLayout {
-                                    height: 16px;
-                                    spacing: 6px;
+                            for label in root.labels: Rectangle {
+                                x: label.x;
+                                y: label.y;
+                                width: label.w;
+                                height: label.header ? 22px : label.h;
+                                clip: true;
+                                // Name strip: name and size on one line.
+                                if label.header: HorizontalLayout {
+                                    height: 22px;
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    spacing: 8px;
                                     Text {
                                         text: label.name;
                                         font-size: Theme.caption;
                                         font-weight: 600;
                                         color: Theme.text;
-                                        overflow: elide;
-                                    }
-                                    if label.rule >= 0 && label.w >= 150px: DetailsLink {
-                                        clicked => { root.rule(label.rule); }
-                                    }
-                                }
-                                Text {
-                                    text: label.size;
-                                    font-size: Theme.caption;
-                                    color: Theme.text-2;
-                                }
-                            }
-                        }
-                        if root.hover: Rectangle {
-                            x: root.hover-x - 1px;
-                            y: root.hover-y - 1px;
-                            width: root.hover-w + 2px;
-                            height: root.hover-h + 2px;
-                            border-radius: 4px;
-                            border-width: 2px;
-                            border-color: Theme.text;
-                        }
-                        if root.hover: tip := Rectangle {
-                            property <length> tip-width: 320px;
-                            x: max(0px, min(root.tip-x + 16px, parent.width - self.tip-width - 4px));
-                            y: root.tip-y + 20px + self.height > parent.height
-                                ? max(0px, root.tip-y - self.height - 12px)
-                                : root.tip-y + 20px;
-                            width: self.tip-width;
-                            border-radius: 8px;
-                            background: Theme.flyout;
-                            border-width: 1px;
-                            border-color: Theme.stroke;
-                            drop-shadow-blur: 28px;
-                            drop-shadow-offset-y: 8px;
-                            drop-shadow-color: Theme.shadow;
-                            height: tip-layout.preferred-height;
-                            tip-layout := VerticalLayout {
-                                padding: 12px;
-                                padding-top: 10px;
-                                padding-bottom: 10px;
-                                spacing: 4px;
-                                Text {
-                                    text: root.tip-path;
-                                    font-family: Theme.font-mono;
-                                    font-size: Theme.caption;
-                                    color: Theme.text;
-                                    wrap: char-wrap;
-                                }
-                                Text {
-                                    text: root.tip-size;
-                                    font-size: Theme.body;
-                                    font-weight: 600;
-                                    color: Theme.text;
-                                }
-                                if root.tip-rule != "": HorizontalLayout {
-                                    spacing: 6px;
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Rectangle {
-                                            width: 8px;
-                                            height: 8px;
-                                            border-radius: 4px;
-                                            background: Theme.category(root.tip-category);
-                                        }
+                                        vertical-alignment: center;
                                     }
                                     Text {
-                                        text: root.tip-rule;
+                                        text: label.size;
                                         font-size: Theme.caption;
-                                        color: Theme.text-2;
-                                        wrap: word-wrap;
+                                        color: Theme.text;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                // Other blocks: name, then size.
+                                if !label.header: VerticalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    padding-top: 5px;
+                                    spacing: 1px;
+                                    alignment: start;
+                                    Text {
+                                        text: label.name;
+                                        font-size: Theme.caption;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                    }
+                                    Text {
+                                        text: label.size;
+                                        font-size: Theme.caption;
+                                        color: Theme.text;
                                     }
                                 }
-                                if root.tip-hint != "": Text {
-                                    text: root.tip-hint;
-                                    font-size: Theme.caption;
-                                    color: Theme.text-3;
+                            }
+                            if MapPanel.sel: Rectangle {
+                                x: MapPanel.sel-x - 1px;
+                                y: MapPanel.sel-y - 1px;
+                                width: MapPanel.sel-w + 2px;
+                                height: MapPanel.sel-h + 2px;
+                                border-radius: 4px;
+                                border-width: 2px;
+                                border-color: Theme.accent;
+                            }
+                            if MapPanel.mark: Rectangle {
+                                x: MapPanel.mark-x - 1px;
+                                y: MapPanel.mark-y - 1px;
+                                width: MapPanel.mark-w + 2px;
+                                height: MapPanel.mark-h + 2px;
+                                border-radius: 4px;
+                                border-width: 2px;
+                                border-color: Theme.text;
+                            }
+                            if root.hover: Rectangle {
+                                x: root.hover-x - 1px;
+                                y: root.hover-y - 1px;
+                                width: root.hover-w + 2px;
+                                height: root.hover-h + 2px;
+                                border-radius: 4px;
+                                border-width: 2px;
+                                border-color: Theme.text;
+                            }
+                            if root.hover: tip := Rectangle {
+                                property <length> tip-width: 320px;
+                                x: max(0px, min(root.tip-x + 16px, parent.width - self.tip-width - 4px));
+                                y: root.tip-y + 20px + self.height > parent.height
+                                    ? max(0px, root.tip-y - self.height - 12px)
+                                    : root.tip-y + 20px;
+                                width: self.tip-width;
+                                border-radius: 8px;
+                                background: Theme.flyout;
+                                border-width: 1px;
+                                border-color: Theme.stroke;
+                                drop-shadow-blur: 28px;
+                                drop-shadow-offset-y: 8px;
+                                drop-shadow-color: Theme.shadow;
+                                height: tip-layout.preferred-height;
+                                tip-layout := VerticalLayout {
+                                    padding: 12px;
+                                    padding-top: 10px;
+                                    padding-bottom: 10px;
+                                    spacing: 4px;
+                                    Text {
+                                        text: root.tip-path;
+                                        font-family: Theme.font-mono;
+                                        font-size: Theme.caption;
+                                        color: Theme.text;
+                                        wrap: char-wrap;
+                                    }
+                                    Text {
+                                        text: root.tip-size;
+                                        font-size: Theme.body;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                    }
+                                    if MapPanel.tip-time != "": Text {
+                                        text: MapPanel.tip-time;
+                                        font-size: Theme.caption;
+                                        color: Theme.text-2;
+                                    }
+                                    if MapPanel.tip-kind != "": HorizontalLayout {
+                                        spacing: 6px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 8px;
+                                                height: 8px;
+                                                border-radius: 2px;
+                                                background: Theme.kind(MapPanel.tip-file-kind);
+                                            }
+                                        }
+                                        Text {
+                                            text: MapPanel.tip-kind;
+                                            font-size: Theme.caption;
+                                            color: Theme.text-2;
+                                        }
+                                    }
+                                    if root.tip-rule != "": HorizontalLayout {
+                                        spacing: 6px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 8px;
+                                                height: 8px;
+                                                border-radius: 2px;
+                                                border-width: 2px;
+                                                border-color: Theme.cleanable;
+                                            }
+                                        }
+                                        Text {
+                                            text: root.tip-rule;
+                                            font-size: Theme.caption;
+                                            color: Theme.text-2;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    if root.tip-hint != "": Text {
+                                        text: root.tip-hint;
+                                        font-size: Theme.caption;
+                                        color: Theme.text-3;
+                                    }
                                 }
                             }
                         }
+                    }
+                    DetailsPanel {
+                        width: 300px;
+                        rule(c) => { root.rule(c); }
                     }
                 }
 
-                // Legend and how to use the map.
+                // Legend and the levels shown.
                 HorizontalLayout {
                     height: 24px;
-                    spacing: 16px;
+                    spacing: 12px;
                     HorizontalLayout {
-                        spacing: 16px;
+                        spacing: 12px;
                         horizontal-stretch: 0;
-                        LegendDot { tint: Theme.category(0); text: Names.category(0); }
-                        LegendDot { tint: Theme.category(1); text: Names.category(1); }
-                        LegendDot { tint: Theme.category(2); text: Names.category(2); }
-                        LegendDot { tint: Theme.category(3); text: Names.category(3); }
-                        LegendDot { tint: Theme.category(4); text: Names.category(4); }
-                        LegendDot { tint: Theme.text-3.mix(Theme.card, 0.4); text: @tr("Not covered by a rule"); }
+                        for name[i] in MapPanel.kind-names: LegendDot {
+                            tint: Theme.kind(i);
+                            text: name;
+                        }
+                        LegendDot {
+                            tint: Theme.cleanable;
+                            outlined: true;
+                            text: @tr("Cleaning rule");
+                        }
                     }
                     Rectangle { horizontal-stretch: 1; }
                     Text {
-                        text: @tr("Area follows the space used. Click a block to go in; blocks covered by a cleaning rule have Details to review and clean them.");
+                        text: @tr("Levels");
                         font-size: Theme.caption;
-                        color: Theme.text-3;
+                        color: Theme.text-2;
                         vertical-alignment: center;
-                        overflow: elide;
+                    }
+                    DepthSlider {
+                        value: MapPanel.depth;
+                        maximum: MapPanel.max-depth;
+                        changed(v) => { MapPanel.depth-changed(v); }
+                    }
+                    Text {
+                        text: MapPanel.depth;
+                        font-size: Theme.caption;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        min-width: 10px;
                     }
                 }
             }

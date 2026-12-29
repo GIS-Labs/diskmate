@@ -1,5 +1,7 @@
-//! The space map page: a treemap of the whole system drive, coloured by
-//! the cleaning rules that cover each folder (see [`crate::treemap`]).
+//! The space map page: a treemap of a whole drive, coloured by the kind of
+//! file that takes the space, with what the cleaning rules cover outlined
+//! (see [`crate::treemap`]), and a panel with the details of the selected
+//! block and the ten biggest items inside it.
 //!
 //! The drive's tree comes from the scan when it could read the master file
 //! table, or from "Read all of C:" on the page. Everything here runs on the
@@ -9,17 +11,19 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use diskmate_rules::{Lang, Resolved, Risk};
-use diskmate_scan::{CancelToken, DirTree, NodeId, ScanError};
+use diskmate_scan::{CancelToken, DirTree, FileKind, KindSizes, NodeId, ScanError};
 use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
-use crate::exec::t;
+use crate::exec::{t, Elevator};
 use crate::findings::{format_bytes, shown_path, Category};
 use crate::scan_job::{self, Drive};
-use crate::treemap::{self, Block, FocusFile, Kind, Palette, Params, Rect, NO_CLASS};
-use crate::{AppWindow, MapLabel};
+use crate::treemap::{
+    self, Block, Colours, FocusFile, Item, Kind, Palette, Params, Rect, NO_CLASS, NO_KIND,
+};
+use crate::{elevated, when, AppWindow, MapLabel, MapPanel, MapRow, MapShare};
 
 /// Page states, as `SpacePage.state`.
 const EMPTY: i32 = 0;
@@ -33,6 +37,13 @@ const MAX_FOCUS_FILES: u64 = 5_000;
 const MAX_LABELS: usize = 400;
 /// The map is drawn again this long after the last size change.
 const RESIZE_DELAY: Duration = Duration::from_millis(30);
+/// Clicks this soon after going into a folder are ignored: they are the
+/// rest of a double click on the map that was there before.
+const CLICK_GRACE: Duration = Duration::from_millis(450);
+/// Rows of the "biggest items" list.
+const TOP_ROWS: usize = 10;
+/// Width of the text in the details panel, logical pixels.
+const PANEL_TEXT: f32 = 268.0;
 
 /// A cleaning rule that covers folders of the map.
 #[derive(Debug, Clone)]
@@ -47,6 +58,9 @@ pub struct Data {
     tree: DirTree,
     /// Rule class of every node.
     classes: Vec<u32>,
+    /// Kind of file taking the most space in every node's subtree; empty
+    /// when the reading did not record kinds.
+    kinds: Vec<u8>,
     rules: Vec<RuleClass>,
     /// Rule class of paths rules match that are not folders of the tree
     /// (files such as `hiberfil.sys`), by [`scan_job::key`].
@@ -54,7 +68,8 @@ pub struct Data {
     from_mft: bool,
     elapsed: Duration,
     /// Whether the folders exist on this computer, so that the files of
-    /// the folder in focus can be listed (not for made-up drives).
+    /// the folder in focus can be listed and dates looked up (not for
+    /// made-up drives).
     real: bool,
 }
 
@@ -96,6 +111,7 @@ impl Data {
     ) -> Data {
         Data {
             classes: treemap::classify(&drive.tree, marks),
+            kinds: treemap::dominant_kinds(&drive.tree),
             tree: drive.tree,
             rules,
             file_rules,
@@ -110,6 +126,25 @@ impl Data {
         self.real = false;
         self
     }
+
+    /// As if read folder by folder (for screenshots of the hint).
+    pub fn walked(mut self) -> Data {
+        self.from_mft = false;
+        self
+    }
+
+    fn colours(&self) -> Colours<'_> {
+        Colours {
+            classes: &self.classes,
+            kinds: &self.kinds,
+        }
+    }
+
+    fn rule(&self, class: u32) -> Option<&RuleClass> {
+        (class != NO_CLASS)
+            .then(|| self.rules.get(class as usize))
+            .flatten()
+    }
 }
 
 /// Everything the page shows; lives on the UI thread.
@@ -122,14 +157,25 @@ struct Map {
     /// Files of the folder in focus, when listed one by one.
     files: Option<Vec<FocusFile>>,
     blocks: Vec<Block>,
+    /// Levels shown.
+    depth: u16,
     /// Map size in logical pixels and the theme it was drawn for.
     size: (f32, f32),
     dark: bool,
-    /// Size and theme of the image on screen, to skip needless redraws.
-    drawn: Option<(f32, f32, bool, f32)>,
+    /// Size, theme and levels of the image on screen, to skip needless
+    /// redraws.
+    drawn: Option<(f32, f32, bool, f32, u16)>,
     hovered: Option<usize>,
+    /// What the details panel shows; `None` for the folder in focus.
+    selected: Option<Kind>,
+    /// The rows of the "biggest" list.
+    rows: Vec<Item>,
+    /// When the focus last moved down by a click.
+    entered_at: Option<Instant>,
+    /// Space by kind of folders already looked at.
+    kind_cache: HashMap<NodeId, KindSizes>,
     /// Rules that found something in the last scan: their blocks get a
-    /// "Details" link.
+    /// "Clean" button.
     with_findings: HashSet<String>,
     timer: slint::Timer,
     cancel: Option<CancelToken>,
@@ -143,7 +189,7 @@ fn with_map<R>(f: impl FnOnce(&mut Map) -> R) -> Option<R> {
     MAP.with(|map| map.borrow_mut().as_mut().map(f))
 }
 
-/// Wires up the page's callbacks. "Details" (`map-rule`) is wired in
+/// Wires up the page's callbacks. "Clean" (`map-rule`) is wired in
 /// `ui.rs`, which knows the findings.
 pub fn install(window: &AppWindow, lang: Lang, exclude_dirs: Vec<PathBuf>) {
     MAP.with(|map| {
@@ -154,21 +200,34 @@ pub fn install(window: &AppWindow, lang: Lang, exclude_dirs: Vec<PathBuf>) {
             stack: Vec::new(),
             files: None,
             blocks: Vec::new(),
+            depth: treemap::DEFAULT_DEPTH,
             size: (0.0, 0.0),
             dark: true,
             drawn: None,
             hovered: None,
+            selected: None,
+            rows: Vec::new(),
+            entered_at: None,
+            kind_cache: HashMap::new(),
             with_findings: HashSet::new(),
             timer: slint::Timer::default(),
             cancel: None,
         })
     });
     window.set_map_labels(ModelRc::new(VecModel::<MapLabel>::default()));
+    let panel = window.global::<MapPanel>();
+    panel.set_depth(i32::from(treemap::DEFAULT_DEPTH));
+    panel.set_max_depth(i32::from(treemap::MAX_DEPTH));
+    let names: Vec<SharedString> = FileKind::ALL
+        .iter()
+        .map(|&k| kind_name(k, lang).into())
+        .collect();
+    panel.set_kind_names(ModelRc::new(VecModel::from(names)));
 
     let weak = window.as_weak();
     window.on_map_read(move || {
         if let Some(w) = weak.upgrade() {
-            read(&w);
+            read(&w, crate::ui::system_root());
         }
     });
     window.on_map_cancel(|| {
@@ -210,7 +269,13 @@ pub fn install(window: &AppWindow, lang: Lang, exclude_dirs: Vec<PathBuf>) {
     let weak = window.as_weak();
     window.on_map_clicked(move |x, y| {
         if let Some(w) = weak.upgrade() {
-            enter(&w, x, y);
+            click(&w, x, y, false);
+        }
+    });
+    let weak = window.as_weak();
+    panel.on_double_clicked(move |x, y| {
+        if let Some(w) = weak.upgrade() {
+            click(&w, x, y, true);
         }
     });
     let weak = window.as_weak();
@@ -225,6 +290,50 @@ pub fn install(window: &AppWindow, lang: Lang, exclude_dirs: Vec<PathBuf>) {
             go_to(&w, |_| i.max(0) as usize + 1);
         }
     });
+    let weak = window.as_weak();
+    panel.on_depth_changed(move |depth| {
+        if let Some(w) = weak.upgrade() {
+            let depth = depth.clamp(1, i32::from(treemap::MAX_DEPTH)) as u16;
+            let changed = with_map(|m| std::mem::replace(&mut m.depth, depth) != depth);
+            w.global::<MapPanel>().set_depth(i32::from(depth));
+            if changed == Some(true) {
+                redraw(&w, true);
+            }
+        }
+    });
+    let weak = window.as_weak();
+    panel.on_row_hovered(move |row| {
+        if let Some(w) = weak.upgrade() {
+            mark_row(&w, row);
+        }
+    });
+    let weak = window.as_weak();
+    panel.on_row_clicked(move |row| {
+        if let Some(w) = weak.upgrade() {
+            let kind =
+                with_map(|m| m.rows.get(usize::try_from(row).ok()?).map(|r| r.kind)).flatten();
+            if let Some(kind) = kind {
+                select(&w, Some(kind));
+            }
+        }
+    });
+    let weak = window.as_weak();
+    panel.on_enter(move || {
+        if let Some(w) = weak.upgrade() {
+            enter_selected(&w);
+        }
+    });
+    panel.on_open(|| {
+        if let Some(path) = with_map(|m| selected_path(m)).flatten() {
+            crate::ui::show_in_explorer(&path);
+        }
+    });
+    let weak = window.as_weak();
+    panel.on_authorize(move || {
+        if let Some(w) = weak.upgrade() {
+            authorize(&w);
+        }
+    });
 }
 
 /// Shows a newly read drive, from the root.
@@ -232,12 +341,14 @@ pub fn set_data(w: &AppWindow, data: Data) {
     let lang = with_map(|m| m.lang).unwrap_or(Lang::En);
     let root = data.tree.node(data.tree.root()).total;
     w.set_map_summary(summary(&data, lang).into());
+    let note = walk_note(&data, lang);
     tracing::info!(
         folders = data.tree.len(),
         files = root.files,
         bytes = root.allocated,
         rules = data.rules.len(),
         from_mft = data.from_mft,
+        kinds = !data.kinds.is_empty(),
         "space map ready"
     );
     with_map(|m| {
@@ -245,9 +356,30 @@ pub fn set_data(w: &AppWindow, data: Data) {
         m.data = Some(Rc::new(data));
         m.files = None;
         m.drawn = None;
+        m.kind_cache.clear();
     });
+    let panel = w.global::<MapPanel>();
+    panel.set_walk_note(note.into());
+    panel.set_authorizing(false);
     focus_changed(w);
     w.set_map_state(READY);
+}
+
+/// "This time every folder was read in turn, which took 93.9 s": shown
+/// when the drive was not read from its MFT for lack of rights.
+fn walk_note(data: &Data, lang: Lang) -> String {
+    if data.from_mft || (data.real && (diskmate_actions::is_elevated() || elevated::is_running())) {
+        return String::new();
+    }
+    let seconds = data.elapsed.as_secs_f32();
+    match lang {
+        Lang::Zh => format!(
+            "这次逐个文件夹读取用了 {seconds:.1} 秒。授权后改读主文件表（MFT），几秒就能读完。"
+        ),
+        Lang::En => format!(
+            "Reading every folder in turn took {seconds:.1} s this time. With administrator rights the master file table is read instead, in seconds."
+        ),
+    }
 }
 
 /// Folders the next reading of the drive skips (changed in Settings).
@@ -262,7 +394,7 @@ pub fn set_findings<'a>(w: &AppWindow, ids: impl IntoIterator<Item = &'a str>) {
     redraw(w, true);
 }
 
-/// The rule behind a "Details" link.
+/// The rule behind a "Clean" button.
 pub fn rule_id(class: i32) -> Option<String> {
     with_map(|m| {
         let data = m.data.as_ref()?;
@@ -318,6 +450,30 @@ pub fn count(n: u64, lang: Lang) -> String {
     }
 }
 
+/// The name of a kind of file, as the legend shows it.
+pub fn kind_name(kind: FileKind, lang: Lang) -> &'static str {
+    match (kind, lang) {
+        (FileKind::Video, Lang::Zh) => "视频",
+        (FileKind::Image, Lang::Zh) => "图片",
+        (FileKind::Audio, Lang::Zh) => "音频",
+        (FileKind::Archive, Lang::Zh) => "压缩包和镜像",
+        (FileKind::Installer, Lang::Zh) => "安装包",
+        (FileKind::Program, Lang::Zh) => "程序",
+        (FileKind::Cache, Lang::Zh) => "缓存和临时文件",
+        (FileKind::Document, Lang::Zh) => "文档",
+        (FileKind::Other, Lang::Zh) => "其他",
+        (FileKind::Video, Lang::En) => "Video",
+        (FileKind::Image, Lang::En) => "Images",
+        (FileKind::Audio, Lang::En) => "Audio",
+        (FileKind::Archive, Lang::En) => "Archives and images",
+        (FileKind::Installer, Lang::En) => "Installers",
+        (FileKind::Program, Lang::En) => "Programs",
+        (FileKind::Cache, Lang::En) => "Caches and temp files",
+        (FileKind::Document, Lang::En) => "Documents",
+        (FileKind::Other, Lang::En) => "Other",
+    }
+}
+
 /// Moves the focus to `stack[..keep(stack)]`.
 fn go_to(w: &AppWindow, keep: impl FnOnce(&[NodeId]) -> usize) {
     let changed = with_map(|m| {
@@ -340,6 +496,7 @@ fn focus_changed(w: &AppWindow) {
         let focus = *m.stack.last()?;
         m.files = focus_files(&data, focus);
         m.drawn = None;
+        m.selected = None;
         let crumbs: Vec<SharedString> = m
             .stack
             .iter()
@@ -371,7 +528,7 @@ fn focus_files(data: &Data, dir: NodeId) -> Option<Vec<FocusFile>> {
         return None;
     }
     let path = data.tree.path(dir);
-    let mut files: Vec<(String, u64, u32)> = Vec::new();
+    let mut files: Vec<(String, u64, u32, Option<u64>)> = Vec::new();
     for entry in std::fs::read_dir(&path).ok()? {
         let Ok(entry) = entry else { continue };
         let Ok(meta) = entry.metadata() else { continue };
@@ -387,6 +544,7 @@ fn focus_files(data: &Data, dir: NodeId) -> Option<Vec<FocusFile>> {
             entry.file_name().to_string_lossy().to_string(),
             meta.len(),
             class,
+            meta.modified().ok().and_then(millis),
         ));
     }
     let lengths: u64 = files.iter().map(|f| f.1).sum();
@@ -397,18 +555,24 @@ fn focus_files(data: &Data, dir: NodeId) -> Option<Vec<FocusFile>> {
     Some(
         files
             .into_iter()
-            .map(|(name, size, class)| FocusFile {
+            .map(|(name, size, class, modified_ms)| FocusFile {
+                file_kind: FileKind::of_name(name.as_ref()) as u8,
                 name,
                 size,
                 area: (size as f64 * share).round() as u64,
                 class,
+                modified_ms,
             })
             .collect(),
     )
 }
 
-/// Lays out and draws the map, unless the same size and theme is already
-/// on screen (`force` draws anyway).
+fn millis(time: SystemTime) -> Option<u64> {
+    u64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
+}
+
+/// Lays out and draws the map, unless the same size, theme and levels are
+/// already on screen (`force` draws anyway).
 fn redraw(w: &AppWindow, force: bool) {
     let scale = w.window().scale_factor();
     let Some(Some((labels, image))) = with_map(|m| {
@@ -417,7 +581,7 @@ fn redraw(w: &AppWindow, force: bool) {
         if width < 1.0 || height < 1.0 {
             return None;
         }
-        let key = (width, height, m.dark, scale);
+        let key = (width, height, m.dark, scale, m.depth);
         if !force && m.drawn == Some(key) {
             return None;
         }
@@ -427,25 +591,27 @@ fn redraw(w: &AppWindow, force: bool) {
         m.blocks = treemap::layout(
             &data.tree,
             focus,
-            &data.classes,
+            &data.colours(),
             m.files.as_deref(),
             Rect::new(0.0, 0.0, width, height),
-            &Params::default(),
+            &Params {
+                depth: m.depth,
+                ..Params::default()
+            },
         );
         let laid_out = started.elapsed();
         let (pw, ph) = (
             (width * scale).round() as u32,
             (height * scale).round() as u32,
         );
-        let pixels = treemap::render(&m.blocks, pw, ph, scale, &Palette::new(m.dark), |c| {
-            data.rules.get(c as usize).map(|r| r.category.index())
-        });
+        let pixels = treemap::render(&m.blocks, pw, ph, scale, &Palette::new(m.dark));
         let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(pw, ph);
         buffer.make_mut_bytes().copy_from_slice(&pixels.rgba);
         let drawn = started.elapsed();
         tracing::info!(
             folders = data.tree.len(),
             blocks = m.blocks.len(),
+            depth = m.depth,
             width = pw,
             height = ph,
             layout_ms = laid_out.as_secs_f64() * 1000.0,
@@ -462,11 +628,13 @@ fn redraw(w: &AppWindow, force: bool) {
     w.set_map_labels(ModelRc::new(VecModel::from(labels)));
     w.set_map_hover(false);
     w.set_map_tip_hint(SharedString::new());
+    w.global::<MapPanel>().set_mark(false);
+    show_details(w);
 }
 
-/// The name shown for a block.
-fn name(m: &Map, data: &Data, block: &Block) -> String {
-    match &block.kind {
+/// The name of a block or item.
+fn name(m: &Map, data: &Data, kind: &Kind) -> String {
+    match kind {
         Kind::Dir(id) => data.tree.node(*id).name.to_string_lossy().to_string(),
         Kind::Files { count: n, .. } => match m.lang {
             Lang::Zh => format!("{} 个文件", count(*n, m.lang)),
@@ -485,53 +653,160 @@ fn name(m: &Map, data: &Data, block: &Block) -> String {
     }
 }
 
-/// The size shown for a block: a file's own length, else its share.
-fn size(m: &Map, block: &Block) -> u64 {
-    match &block.kind {
+/// The size shown for a block or item: a file's own length, else its
+/// share.
+fn size(m: &Map, kind: &Kind, share: u64) -> u64 {
+    match kind {
         Kind::File { file, .. } => m
             .files
             .as_ref()
             .and_then(|f| f.get(*file))
-            .map_or(block.size, |f| f.size),
-        _ => block.size,
+            .map_or(share, |f| f.size),
+        _ => share,
     }
 }
 
-/// The rule class to link to from a block, or -1.
-fn link(m: &Map, data: &Data, block: &Block) -> i32 {
-    if block.class == NO_CLASS || matches!(block.kind, Kind::Other { .. }) {
-        return -1;
-    }
-    // Only the block where the rule starts, not every folder inside it.
-    let parent_class = match block.parent {
-        Some(p) => m.blocks[p].class,
-        None => m.stack.last().map_or(NO_CLASS, |f| data.classes[f.index()]),
-    };
-    let rule = data.rules.get(block.class as usize);
-    match rule {
-        Some(rule) if parent_class != block.class && m.with_findings.contains(&rule.id) => {
-            block.class as i32
-        }
-        _ => -1,
-    }
-}
-
+/// Names and sizes on the blocks that have room for both: folders with a
+/// name strip get them on one line in it, other blocks on two lines.
+/// Long names keep their start and end.
 fn labels(m: &Map, data: &Data) -> Vec<MapLabel> {
     m.blocks
         .iter()
         .filter(|b| b.label)
-        .take(MAX_LABELS)
-        .map(|b| MapLabel {
-            x: b.rect.x,
-            y: b.rect.y,
-            w: b.rect.w,
-            h: b.rect.h,
-            header: b.header,
-            name: name(m, data, b).into(),
-            size: format_bytes(size(m, b)).into(),
-            rule: link(m, data, b),
+        .filter_map(|b| {
+            let full = name(m, data, &b.kind);
+            let size_text = format_bytes(size(m, &b.kind, b.size));
+            let room = b.rect.w - 14.0;
+            // "1653 files" shortened would read as another number: whole
+            // or not at all.
+            let min_chars = match b.kind {
+                Kind::Files { .. } | Kind::Other { .. } => full.chars().count(),
+                _ => 4,
+            };
+            let name = if b.header {
+                // Name, a gap, the size.
+                treemap::fit_middle(
+                    &full,
+                    room - treemap::text_width(&size_text) - 8.0,
+                    min_chars,
+                )?
+            } else {
+                if treemap::text_width(&size_text) > room {
+                    return None;
+                }
+                treemap::fit_middle(&full, room, min_chars)?
+            };
+            Some(MapLabel {
+                x: b.rect.x,
+                y: b.rect.y,
+                w: b.rect.w,
+                h: b.rect.h,
+                header: b.header,
+                name: name.into(),
+                size: size_text.into(),
+            })
         })
+        .take(MAX_LABELS)
         .collect()
+}
+
+/// The full path a block or item stands for, as shown.
+fn shown(m: &Map, data: &Data, kind: &Kind) -> String {
+    let lang = m.lang;
+    match kind {
+        Kind::Dir(id) => shown_path(&data.tree.path(*id)),
+        Kind::Files { dir, .. } => match lang {
+            Lang::Zh => format!("{} 里的文件", shown_path(&data.tree.path(*dir))),
+            Lang::En => format!("Files in {}", shown_path(&data.tree.path(*dir))),
+        },
+        Kind::File { dir, .. } => shown_path(&data.tree.path(*dir).join(name(m, data, kind))),
+        Kind::Other { dir, count: n } => match lang {
+            Lang::Zh => format!("{} 里 {n} 个较小的项", shown_path(&data.tree.path(*dir))),
+            Lang::En => format!("{n} smaller items in {}", shown_path(&data.tree.path(*dir))),
+        },
+    }
+}
+
+/// Space by kind of what `kind` stands for, if known.
+fn kinds_of(m: &mut Map, data: &Data, kind: &Kind) -> Option<KindSizes> {
+    if data.kinds.is_empty() {
+        return None;
+    }
+    match kind {
+        Kind::Dir(id) => Some(
+            *m.kind_cache
+                .entry(*id)
+                .or_insert_with(|| treemap::subtree_kinds(&data.tree, *id)),
+        ),
+        Kind::Files { dir, .. } => Some(data.tree.kinds(*dir)),
+        Kind::File { file, .. } => {
+            let f = m.files.as_ref()?.get(*file)?;
+            let mut k = KindSizes::default();
+            k.add(
+                FileKind::from_index(usize::from(f.file_kind))?,
+                f.size.max(1),
+            );
+            Some(k)
+        }
+        Kind::Other { .. } => None,
+    }
+}
+
+/// "Mostly video (62 %)".
+fn kind_line(kinds: &KindSizes, lang: Lang) -> String {
+    let ranked = kinds.ranked();
+    let total: u64 = ranked.iter().map(|r| r.1).sum();
+    let Some(&(kind, bytes)) = ranked.first() else {
+        return String::new();
+    };
+    let percent = (bytes as f64 * 100.0 / total.max(1) as f64).round();
+    match lang {
+        Lang::Zh => format!("主要是{}（{percent:.0}%）", kind_name(kind, lang)),
+        Lang::En => format!(
+            "Mostly {} ({percent:.0} %)",
+            kind_name(kind, lang).to_lowercase()
+        ),
+    }
+}
+
+/// When the file or folder changed last, looked up on disk.
+fn modified(m: &Map, data: &Data, kind: &Kind) -> Option<String> {
+    if !data.real {
+        return None;
+    }
+    let ms = match kind {
+        Kind::Dir(id) => millis(
+            std::fs::metadata(data.tree.path(*id))
+                .ok()?
+                .modified()
+                .ok()?,
+        )?,
+        Kind::File { file, .. } => m.files.as_ref()?.get(*file)?.modified_ms?,
+        _ => return None,
+    };
+    let now = millis(SystemTime::now())?;
+    let when = when::day_time(ms, now, m.lang);
+    Some(match m.lang {
+        Lang::Zh => format!("修改于 {when}"),
+        Lang::En => format!("Changed {when}"),
+    })
+}
+
+/// "1.2 GB · 3,456 files".
+fn size_line(m: &Map, data: &Data, kind: &Kind, share: u64) -> String {
+    let mut text = format_bytes(size(m, kind, share));
+    let files = match kind {
+        Kind::Dir(id) => Some(data.tree.node(*id).total.files),
+        Kind::Files { count: n, .. } => Some(*n),
+        _ => None,
+    };
+    if let Some(files) = files {
+        text.push_str(&match m.lang {
+            Lang::Zh => format!(" · {} 个文件", count(files, m.lang)),
+            Lang::En => format!(" · {} files", count(files, m.lang)),
+        });
+    }
+    text
 }
 
 fn hover(w: &AppWindow, x: f32, y: f32) {
@@ -541,9 +816,21 @@ fn hover(w: &AppWindow, x: f32, y: f32) {
     show_tip(w, i);
 }
 
+/// What the tooltip of a block says.
+struct Tip {
+    rect: Rect,
+    path: String,
+    size: String,
+    time: String,
+    kind: String,
+    file_kind: i32,
+    rule: Option<(String, i32)>,
+    hint: String,
+}
+
 /// Outlines block `i` and shows its tooltip; `None` hides them.
 fn show_tip(w: &AppWindow, i: Option<usize>) {
-    let shown = with_map(|m| {
+    let shown_tip = with_map(|m| {
         let data = m.data.clone()?;
         if i == m.hovered {
             return None;
@@ -552,88 +839,414 @@ fn show_tip(w: &AppWindow, i: Option<usize>) {
         let Some(i) = i else {
             return Some(None);
         };
-        let block = &m.blocks[i];
+        let block = m.blocks[i].clone();
         let lang = m.lang;
-        let (path, files) = match &block.kind {
-            Kind::Dir(id) => (
-                shown_path(&data.tree.path(*id)),
-                Some(data.tree.node(*id).total.files),
+        let kinds = kinds_of(m, &data, &block.kind);
+        let rule = data
+            .rule(block.class)
+            .filter(|_| !matches!(block.kind, Kind::Other { .. }));
+        let hint = match (block.more, block.enterable(&data.tree)) {
+            (true, _) => t(lang, "单击进入", "Click to go in"),
+            (false, true) => t(
+                lang,
+                "单击查看详情，双击进入",
+                "Click for details, double-click to go in",
             ),
-            Kind::Files { dir, count: n } => (
-                match lang {
-                    Lang::Zh => format!("{} 里的文件", shown_path(&data.tree.path(*dir))),
-                    Lang::En => format!("Files in {}", shown_path(&data.tree.path(*dir))),
-                },
-                Some(*n),
-            ),
-            Kind::File { dir, .. } => (
-                shown_path(&data.tree.path(*dir).join(name(m, &data, block))),
-                None,
-            ),
-            Kind::Other { dir, count: n } => (
-                match lang {
-                    Lang::Zh => format!("{} 里 {n} 个较小的项", shown_path(&data.tree.path(*dir))),
-                    Lang::En => {
-                        format!("{n} smaller items in {}", shown_path(&data.tree.path(*dir)))
-                    }
-                },
-                None,
-            ),
+            (false, false) => t(lang, "单击查看详情", "Click for details"),
         };
-        let mut size_text = format_bytes(size(m, block));
-        if let Some(files) = files {
-            size_text.push_str(&match lang {
-                Lang::Zh => format!(" · {} 个文件", count(files, lang)),
-                Lang::En => format!(" · {} files", count(files, lang)),
-            });
-        }
-        let rule = (block.class != NO_CLASS && !matches!(block.kind, Kind::Other { .. }))
-            .then(|| data.rules.get(block.class as usize))
-            .flatten();
-        let top = &m.blocks[treemap::top_level(&m.blocks, i)];
-        let hint = if top.enterable(&data.tree) {
-            let target = name(m, &data, top);
-            match lang {
-                Lang::Zh => format!("点击进入「{target}」"),
-                Lang::En => format!("Click to go into {target}"),
-            }
-        } else {
-            String::new()
-        };
-        Some(Some((
-            block.rect,
-            path,
-            size_text,
-            rule.map(|r| {
+        Some(Some(Tip {
+            rect: block.rect,
+            path: shown(m, &data, &block.kind),
+            size: size_line(m, &data, &block.kind, block.size),
+            time: modified(m, &data, &block.kind).unwrap_or_default(),
+            kind: kinds.map(|k| kind_line(&k, lang)).unwrap_or_default(),
+            file_kind: i32::from(block.file_kind),
+            rule: rule.map(|r| {
                 let text = match lang {
                     Lang::Zh => format!("清理规则：{}", r.name),
                     Lang::En => format!("Cleaning rule: {}", r.name),
                 };
                 (text, r.category.index() as i32)
             }),
-            hint,
-        )))
+            hint: hint.to_string(),
+        }))
     })
     .flatten();
-    let Some(shown) = shown else { return };
-    match shown {
+    let Some(tip) = shown_tip else { return };
+    match tip {
         None => {
             w.set_map_hover(false);
             w.set_map_tip_hint(SharedString::new());
         }
-        Some((rect, path, size, rule, hint)) => {
-            w.set_map_hover_x(rect.x);
-            w.set_map_hover_y(rect.y);
-            w.set_map_hover_w(rect.w);
-            w.set_map_hover_h(rect.h);
-            w.set_map_tip_path(path.into());
-            w.set_map_tip_size(size.into());
-            let (rule, category) = rule.unwrap_or_default();
+        Some(tip) => {
+            w.set_map_hover_x(tip.rect.x);
+            w.set_map_hover_y(tip.rect.y);
+            w.set_map_hover_w(tip.rect.w);
+            w.set_map_hover_h(tip.rect.h);
+            w.set_map_tip_path(tip.path.into());
+            w.set_map_tip_size(tip.size.into());
+            let panel = w.global::<MapPanel>();
+            panel.set_tip_time(tip.time.into());
+            panel.set_tip_kind(tip.kind.into());
+            panel.set_tip_file_kind(if tip.file_kind == i32::from(NO_KIND) {
+                -1
+            } else {
+                tip.file_kind
+            });
+            let (rule, category) = tip.rule.unwrap_or_default();
             w.set_map_tip_rule(rule.into());
             w.set_map_tip_category(category);
-            w.set_map_tip_hint(hint.into());
+            w.set_map_tip_hint(tip.hint.into());
             w.set_map_hover(true);
         }
+    }
+}
+
+/// Selects `kind` (`None`: the folder in focus) for the details panel.
+fn select(w: &AppWindow, kind: Option<Kind>) {
+    with_map(|m| m.selected = kind);
+    show_details(w);
+}
+
+/// The block on the map that stands for `kind`.
+fn block_of(m: &Map, kind: &Kind) -> Option<usize> {
+    m.blocks.iter().position(|b| b.kind == *kind)
+}
+
+/// Fills the details panel: the selected block (or the folder in focus),
+/// its kinds of files, its rule, and the biggest items inside it.
+fn show_details(w: &AppWindow) {
+    struct Details {
+        name: String,
+        path: String,
+        size: String,
+        time: String,
+        file_kind: i32,
+        shares: Vec<MapShare>,
+        rule: String,
+        category: i32,
+        clean: i32,
+        can_enter: bool,
+        can_open: bool,
+        is_focus: bool,
+        outline: Option<Rect>,
+        list_title: String,
+        rows: Vec<MapRow>,
+    }
+    let details = with_map(|m| {
+        let data = m.data.clone()?;
+        let focus = *m.stack.last()?;
+        let lang = m.lang;
+        let selected = m.selected.unwrap_or(Kind::Dir(focus));
+        let block = block_of(m, &selected);
+        let share = match selected {
+            Kind::Dir(id) => data.tree.node(id).total.allocated,
+            Kind::Files { dir, .. } => data.tree.node(dir).own.allocated,
+            _ => block.map_or(0, |b| m.blocks[b].size),
+        };
+        let class = match selected {
+            Kind::Dir(id) => data.classes.get(id.index()).copied().unwrap_or(NO_CLASS),
+            _ => block.map_or(NO_CLASS, |b| m.blocks[b].class),
+        };
+        let kinds = kinds_of(m, &data, &selected);
+        let file_kind = kinds
+            .as_ref()
+            .map_or(NO_KIND, treemap::kind_of);
+        let shares = kinds.map(|k| shares(&k, lang)).unwrap_or_default();
+        let rule = data.rule(class).filter(|_| !matches!(selected, Kind::Other { .. }));
+        let clean = rule
+            .filter(|r| m.with_findings.contains(&r.id))
+            .map_or(-1, |_| class as i32);
+        let path = shown(m, &data, &selected);
+        // The list: inside the selected folder, else inside the focus.
+        let list_dir = match selected {
+            Kind::Dir(id) => id,
+            _ => focus,
+        };
+        let files = (list_dir == focus).then_some(m.files.as_deref()).flatten();
+        let list_class = data.classes.get(list_dir.index()).copied().unwrap_or(NO_CLASS);
+        let mut rows = treemap::items(&data.tree, list_dir, &data.colours(), list_class, files, 0.0);
+        rows.truncate(TOP_ROWS);
+        let biggest = rows.first().map_or(1, |r| r.size.max(1));
+        let list = rows
+            .iter()
+            .map(|r| {
+                let full = name(m, &data, &r.kind);
+                MapRow {
+                    name: treemap::fit_middle(&full, 150.0, 4)
+                        .unwrap_or(full)
+                        .into(),
+                    size: format_bytes(size(m, &r.kind, r.size)).into(),
+                    bar: (r.size as f64 / biggest as f64) as f32,
+                    kind: if r.file_kind == NO_KIND {
+                        -1
+                    } else {
+                        i32::from(r.file_kind)
+                    },
+                    cleanable: r.class != NO_CLASS && r.class != list_class,
+                    selected: m.selected == Some(r.kind),
+                }
+            })
+            .collect();
+        let list_name = name(m, &data, &Kind::Dir(list_dir));
+        let list_name = if list_dir == data.tree.root() {
+            shown_path(Path::new(&list_name))
+        } else {
+            list_name
+        };
+        let list_name = treemap::fit_middle(&list_name, 120.0, 4).unwrap_or(list_name);
+        let list_title = match lang {
+            Lang::Zh => format!("「{list_name}」里最大的 {} 个", rows.len()),
+            Lang::En => format!("Biggest {} in {list_name}", rows.len()),
+        };
+        m.rows = rows;
+        let full_name = if selected == Kind::Dir(data.tree.root()) {
+            shown_path(&data.tree.path(data.tree.root()))
+        } else {
+            name(m, &data, &selected)
+        };
+        // A drive's root: the name says it all.
+        let path = if path == full_name {
+            String::new()
+        } else {
+            fit_path(&path)
+        };
+        Some(Details {
+            name: full_name,
+            path,
+            size: size_line(m, &data, &selected, share),
+            time: modified(m, &data, &selected).unwrap_or_default(),
+            file_kind: if file_kind == NO_KIND {
+                -1
+            } else {
+                i32::from(file_kind)
+            },
+            shares,
+            rule: rule.map(|r| r.name.clone()).unwrap_or_default(),
+            category: rule.map_or(-1, |r| r.category.index() as i32),
+            clean,
+            can_enter: matches!(selected, Kind::Dir(id) if id != focus && treemap::enterable(&data.tree, id)),
+            can_open: data.real && !matches!(selected, Kind::Other { .. }),
+            is_focus: selected == Kind::Dir(focus),
+            outline: m.selected.and(block).map(|b| m.blocks[b].rect),
+            list_title,
+            rows: list,
+        })
+    })
+    .flatten();
+    let Some(d) = details else { return };
+    let p = w.global::<MapPanel>();
+    p.set_name(d.name.into());
+    p.set_path(d.path.into());
+    p.set_size(d.size.into());
+    p.set_time(d.time.into());
+    p.set_file_kind(d.file_kind);
+    let legend = legend(&d.shares);
+    p.set_shares(ModelRc::new(VecModel::from(d.shares)));
+    p.set_legend(ModelRc::new(VecModel::from(legend)));
+    p.set_rule(d.rule.into());
+    p.set_category(d.category);
+    p.set_clean_class(d.clean);
+    p.set_can_enter(d.can_enter);
+    p.set_can_open(d.can_open);
+    p.set_is_focus(d.is_focus);
+    match d.outline {
+        Some(r) => {
+            p.set_sel_x(r.x);
+            p.set_sel_y(r.y);
+            p.set_sel_w(r.w);
+            p.set_sel_h(r.h);
+            p.set_sel(true);
+        }
+        None => p.set_sel(false),
+    }
+    p.set_list_title(d.list_title.into());
+    p.set_rows(ModelRc::new(VecModel::from(d.rows)));
+}
+
+/// A path for the details panel: whole when it fits on two lines, else
+/// its start and end.
+fn fit_path(path: &str) -> String {
+    // Cascadia Mono 12 px: about 7.2 px a character, wide ones double.
+    let per_line = (PANEL_TEXT / 7.2) as usize;
+    let budget = per_line * 2 - 2;
+    let width = |c: char| if (c as u32) < 0x1100 { 1 } else { 2 };
+    let total: usize = path.chars().map(width).sum();
+    if total <= budget {
+        return path.to_string();
+    }
+    let chars: Vec<char> = path.chars().collect();
+    let mut head = String::new();
+    let mut used = 0;
+    for &c in &chars {
+        if used + width(c) > budget * 2 / 5 {
+            break;
+        }
+        used += width(c);
+        head.push(c);
+    }
+    let mut tail = Vec::new();
+    for &c in chars.iter().rev() {
+        if used + width(c) > budget - 1 {
+            break;
+        }
+        used += width(c);
+        tail.push(c);
+    }
+    tail.reverse();
+    format!("{head}…{}", tail.into_iter().collect::<String>())
+}
+
+/// The kinds of files as parts of a bar, largest first; small ones are
+/// merged into "other".
+fn shares(kinds: &KindSizes, lang: Lang) -> Vec<MapShare> {
+    let ranked = kinds.ranked();
+    let total: u64 = ranked.iter().map(|r| r.1).sum();
+    if total == 0 {
+        return Vec::new();
+    }
+    let mut out: Vec<MapShare> = Vec::new();
+    let mut rest = 0u64;
+    for (i, &(kind, bytes)) in ranked.iter().enumerate() {
+        let share = bytes as f64 / total as f64;
+        if i < 3 && share >= 0.02 && kind != FileKind::Other {
+            out.push(MapShare {
+                kind: kind.index() as i32,
+                share: share as f32,
+                text: format!("{} {:.0}%", kind_name(kind, lang), share * 100.0).into(),
+            });
+        } else {
+            rest += bytes;
+        }
+    }
+    if rest > 0 {
+        let share = rest as f64 / total as f64;
+        out.push(MapShare {
+            kind: FileKind::Other.index() as i32,
+            share: share as f32,
+            text: format!("{} {:.0}%", kind_name(FileKind::Other, lang), share * 100.0).into(),
+        });
+    }
+    out
+}
+
+/// The parts of the bar that fit under it on one line, in order.
+fn legend(shares: &[MapShare]) -> Vec<MapShare> {
+    let mut used = 0.0;
+    shares
+        .iter()
+        .take_while(|part| {
+            // Swatch and gap, the text at 11 px, the gap to the next.
+            used += 12.0 + treemap::text_width(&part.text) * 11.0 / 12.0 + 12.0;
+            used <= PANEL_TEXT + 12.0
+        })
+        .cloned()
+        .collect()
+}
+
+/// Outlines the block of list row `row` on the map (-1: none).
+fn mark_row(w: &AppWindow, row: i32) {
+    let rect = with_map(|m| {
+        let item = m.rows.get(usize::try_from(row).ok()?)?;
+        let b = block_of(m, &item.kind)?;
+        Some(m.blocks[b].rect)
+    })
+    .flatten();
+    let p = w.global::<MapPanel>();
+    match rect {
+        Some(r) => {
+            p.set_mark_x(r.x);
+            p.set_mark_y(r.y);
+            p.set_mark_w(r.w);
+            p.set_mark_h(r.h);
+            p.set_mark(true);
+        }
+        None => p.set_mark(false),
+    }
+}
+
+/// Where "Open in Explorer" goes for the selection.
+fn selected_path(m: &Map) -> Option<PathBuf> {
+    let data = m.data.as_ref()?;
+    let focus = *m.stack.last()?;
+    match m.selected.unwrap_or(Kind::Dir(focus)) {
+        Kind::Dir(id) => Some(data.tree.path(id)),
+        Kind::Files { dir, .. } | Kind::Other { dir, .. } => Some(data.tree.path(dir)),
+        Kind::File { dir, file } => {
+            let name = &m.files.as_ref()?.get(file)?.name;
+            Some(data.tree.path(dir).join(name))
+        }
+    }
+}
+
+/// Goes into the selected folder.
+fn enter_selected(w: &AppWindow) {
+    let entered = with_map(|m| {
+        let data = m.data.clone()?;
+        let focus = *m.stack.last()?;
+        let Some(Kind::Dir(target)) = m.selected else {
+            return None;
+        };
+        // The folders from below the focus down to the target.
+        let mut path = vec![target];
+        let mut at = target;
+        while let Some(parent) = data.tree.node(at).parent {
+            if parent == focus {
+                break;
+            }
+            path.push(parent);
+            at = parent;
+        }
+        if data.tree.node(at).parent != Some(focus) {
+            return None;
+        }
+        path.reverse();
+        m.stack.extend(path);
+        Some(())
+    })
+    .flatten();
+    if entered.is_some() {
+        focus_changed(w);
+    }
+}
+
+/// A click on the map: a textured block (more inside) is entered, others
+/// are selected; a double click goes into the folder clicked.
+fn click(w: &AppWindow, x: f32, y: f32, double: bool) {
+    enum Then {
+        Enter,
+        Select(Kind),
+    }
+    let then = with_map(|m| {
+        if m.entered_at.is_some_and(|t| t.elapsed() < CLICK_GRACE) {
+            return None;
+        }
+        let data = m.data.clone()?;
+        let i = treemap::hit(&m.blocks, x, y)?;
+        let block = &m.blocks[i];
+        if block.more || double {
+            let mut path = treemap::path_to(&m.blocks, i);
+            // A double click on files goes into the folder around them.
+            if let Some(&last) = path.last() {
+                if !treemap::enterable(&data.tree, last) {
+                    path.pop();
+                }
+            }
+            if path.is_empty() {
+                return None;
+            }
+            m.stack.extend(path);
+            m.entered_at = Some(Instant::now());
+            Some(Then::Enter)
+        } else {
+            Some(Then::Select(block.kind))
+        }
+    })
+    .flatten();
+    match then {
+        Some(Then::Enter) => focus_changed(w),
+        Some(Then::Select(kind)) => select(w, Some(kind)),
+        None => {}
     }
 }
 
@@ -660,47 +1273,78 @@ pub fn go_into<'a>(w: &AppWindow, path: impl IntoIterator<Item = &'a str>) {
     focus_changed(w);
 }
 
-/// Shows the tooltip of the first block called `name` (for screenshots).
+/// Shows the tooltip of the first block called `name`, and selects it
+/// (for screenshots).
 pub fn hover_named(w: &AppWindow, name: &str) {
     let found = with_map(|m| {
         let data = m.data.clone()?;
         let i = m
             .blocks
             .iter()
-            .position(|b| self::name(m, &data, b) == name)?;
+            .position(|b| self::name(m, &data, &b.kind) == name)?;
         let r = m.blocks[i].rect;
-        Some((i, r.x + r.w / 2.0, r.y + r.h / 2.0))
+        Some((i, m.blocks[i].kind, r.x + r.w / 2.0, r.y + r.h / 2.0))
     })
     .flatten();
-    if let Some((i, x, y)) = found {
+    if let Some((i, kind, x, y)) = found {
+        select(w, Some(kind));
         w.set_map_tip_x(x);
         w.set_map_tip_y(y);
         show_tip(w, Some(i));
     }
 }
 
-/// Goes one level down, into the top-level block at `(x, y)`.
-fn enter(w: &AppWindow, x: f32, y: f32) {
-    let entered = with_map(|m| {
-        let data = m.data.clone()?;
-        let i = treemap::hit(&m.blocks, x, y)?;
-        let top = &m.blocks[treemap::top_level(&m.blocks, i)];
-        match top.kind {
-            Kind::Dir(id) if top.enterable(&data.tree) => {
-                m.stack.push(id);
-                Some(())
-            }
-            _ => None,
-        }
-    })
-    .flatten();
-    if entered.is_some() {
-        focus_changed(w);
-    }
+/// Shows `depth` levels (for screenshots).
+pub fn set_depth(w: &AppWindow, depth: u16) {
+    w.global::<MapPanel>()
+        .invoke_depth_changed(i32::from(depth));
 }
 
-/// Reads all of the system drive on a worker thread.
-fn read(w: &AppWindow) {
+/// "Authorize": asks for administrator rights (UAC) through the helper,
+/// then reads the drive on screen again, from its MFT.
+fn authorize(w: &AppWindow) {
+    let Some((lang, root)) = with_map(|m| {
+        let data = m.data.as_ref()?;
+        Some((m.lang, data.tree.path(data.tree.root())))
+    })
+    .flatten() else {
+        return;
+    };
+    let panel = w.global::<MapPanel>();
+    if panel.get_authorizing() {
+        return;
+    }
+    panel.set_authorizing(true);
+    let weak = w.as_weak();
+    std::thread::spawn(move || {
+        let granted = match elevated::Shared.ensure() {
+            Ok(()) => true,
+            Err(err) => {
+                tracing::info!(%err, "no administrator rights for the space map");
+                false
+            }
+        };
+        let _ = weak.upgrade_in_event_loop(move |w| {
+            let panel = w.global::<MapPanel>();
+            panel.set_authorizing(false);
+            if granted {
+                read(&w, root);
+            } else {
+                panel.set_walk_note(
+                    t(
+                        lang,
+                        "没有获得管理员授权，下面仍是逐个文件夹读取的结果。",
+                        "No administrator rights were granted; the map below is still from reading every folder.",
+                    )
+                    .into(),
+                );
+            }
+        });
+    });
+}
+
+/// Reads all of the drive at `root` on a worker thread.
+fn read(w: &AppWindow, root: PathBuf) {
     let Some((lang, excludes, cancel)) = with_map(|m| {
         if m.cancel.is_some() {
             return None;
@@ -716,7 +1360,6 @@ fn read(w: &AppWindow) {
     w.set_map_state(READING);
     w.set_map_progress(t(lang, "正在读取…", "Reading…").into());
     w.set_map_current(SharedString::new());
-    let root = crate::ui::system_root();
     let weak = w.as_weak();
     std::thread::spawn(move || {
         let progress_weak = weak.clone();
@@ -804,7 +1447,7 @@ mod tests {
         let drive = Drive {
             tree,
             from_mft: false,
-            elapsed: Duration::ZERO,
+            elapsed: Duration::from_millis(93_900),
         };
         let rules = vec![RuleClass {
             id: "cache".into(),
@@ -812,11 +1455,58 @@ mod tests {
             category: Category::Dev,
         }];
         let files = HashMap::from([(r"c:\big.sys".to_string(), 0)]);
-        let data = Data::new(drive, rules, &[(1, 0)], files);
+        let data = Data::new(drive, rules, &[(1, 0)], files).made_up();
         assert_eq!(data.classes, vec![NO_CLASS, 0, 0, NO_CLASS]);
         assert_eq!(data.file_rules.get(r"c:\big.sys"), Some(&0));
+        assert!(data.kinds.is_empty(), "no kinds were recorded");
         let text = summary(&data, Lang::En);
         assert!(text.contains("4 folders"), "{text}");
         assert!(text.contains("4 files"), "{text}");
+        // Read folder by folder: the hint offers the faster way.
+        let note = walk_note(&data, Lang::Zh);
+        assert!(note.contains("93.9 秒"), "{note}");
+    }
+
+    #[test]
+    fn kinds_become_a_bar_and_a_line() {
+        let mut k = KindSizes::default();
+        k.add(FileKind::Video, 62 << 20);
+        k.add(FileKind::Image, 30 << 20);
+        k.add(FileKind::Audio, 1 << 20);
+        k.add(FileKind::Other, 7 << 20);
+        let parts = shares(&k, Lang::Zh);
+        assert_eq!(parts[0].kind, FileKind::Video.index() as i32);
+        assert_eq!(parts[0].text.as_str(), "视频 62%");
+        // Audio (1 %) goes into "other".
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[2].text.as_str(), "其他 8%");
+        let total: f32 = parts.iter().map(|p| p.share).sum();
+        assert!((total - 1.0).abs() < 0.001);
+        assert_eq!(kind_line(&k, Lang::Zh), "主要是视频（62%）");
+        assert_eq!(kind_line(&k, Lang::En), "Mostly video (62 %)");
+        assert!(shares(&KindSizes::default(), Lang::En).is_empty());
+        // Under the bar: what fits on one line.
+        assert_eq!(legend(&parts).len(), 3);
+        let long: Vec<MapShare> = (0..4)
+            .map(|_| MapShare {
+                kind: 6,
+                share: 0.25,
+                text: "缓存和临时文件 25%".into(),
+            })
+            .collect();
+        assert_eq!(legend(&long).len(), 2);
+    }
+
+    #[test]
+    fn long_paths_keep_both_ends() {
+        let short = r"C:\Users\alex\Videos";
+        assert_eq!(fit_path(short), short);
+        let long = format!(
+            r"C:\Users\alex\AppData\Local\{}\cache\final",
+            "x".repeat(80)
+        );
+        let fitted = fit_path(&long);
+        assert!(fitted.starts_with(r"C:\Users\alex") && fitted.ends_with(r"cache\final"));
+        assert!(fitted.chars().count() < long.chars().count());
     }
 }

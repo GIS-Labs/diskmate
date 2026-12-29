@@ -45,6 +45,24 @@ export global Theme {
         return text-3;
     }
 
+    // Kinds of files on the space map: video, images, audio, archives,
+    // installers, programs, caches, documents, other. The same colours as
+    // `Palette` in app/src/treemap.rs.
+    public pure function kind(index: int) -> color {
+        if index == 0 { return dark ? #F06292 : #C2185B; }
+        if index == 1 { return dark ? #4FC3F7 : #0277BD; }
+        if index == 2 { return dark ? #B39DDB : #8E24AA; }
+        if index == 3 { return dark ? #FFB74D : #B26A00; }
+        if index == 4 { return dark ? #E57373 : #C62828; }
+        if index == 5 { return dark ? #90A4AE : #546E7A; }
+        if index == 6 { return dark ? #4DB6AC : #00796B; }
+        if index == 7 { return dark ? #DCE775 : #9E9D24; }
+        return text-3;
+    }
+
+    // What a cleaning rule covers, on the space map.
+    out property <color> cleanable: dark ? #6CCB5F : #0F7B0F;
+
     // Icon tile background for a category.
     public pure function tile(index: int) -> color {
         return category(index).with-alpha(dark ? 0.14 : 0.11);

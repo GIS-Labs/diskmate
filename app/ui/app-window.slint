@@ -10,7 +10,7 @@ import { HomePage, CategoryChip } from "scan.slint";
 import { ResultsPage, Card, LegendItem, PathRow, IgnoredItem } from "results.slint";
 import { HistoryPage, AboutPage, ConfirmDialog, ThemeMenu, HistoryRow } from "other.slint";
 import { BackgroundSettings } from "background.slint";
-import { SpacePage, MapLabel } from "space.slint";
+import { SpacePage, MapLabel, MapPanel, MapRow, MapShare } from "space.slint";
 import { OverviewPage, DriveRow, Suggestion, GrowthRow } from "overview.slint";
 import { SettingsPage, AppSettings } from "settings.slint";
 import { NavRail, Toast, ContextMenu, Onboarding, Shortcuts, Pages } from "shell.slint";
@@ -23,6 +23,7 @@ import { DisksPage, DisksData, DiskCard, DiskFolder, DiskFile } from "disks.slin
 export { Theme, Segment, CategoryChip, Card, LegendItem, PathRow, IgnoredItem, HistoryRow, MapLabel, BackgroundSettings, AppSettings, DriveRow, Suggestion, GrowthRow, Pages }
 export { MenuItem, GrowthData, GrowthLine, ChartDot, MigrateData, FolderPick, ChatPick, DrivePick, MovePlan, MoveState }
 export { SoftwareData, AppLine, LeftoverLine, DisksData, DiskCard, DiskFolder, DiskFile }
+export { MapPanel, MapRow, MapShare }
 
 component CaptionButton inherits Rectangle {
     in property <image> icon;

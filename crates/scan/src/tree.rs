@@ -3,6 +3,8 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
+use crate::kinds::{FileKind, KindSizes};
+
 /// Index of a directory in a [`DirTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(pub(crate) usize);
@@ -77,6 +79,13 @@ pub struct DirNode {
 #[derive(Debug, Clone)]
 pub struct DirTree {
     nodes: Vec<DirNode>,
+    /// Space of each node's own files by kind, parallel to `nodes`; empty
+    /// when the kinds are not known (for example, a tree from a growth
+    /// snapshot), so that such trees cost nothing extra.
+    kinds: Vec<KindSizes>,
+    /// While the tree is built: whether each node is or lies in a cache or
+    /// temporary folder, where files of no known kind count as cache.
+    in_cache: Vec<bool>,
 }
 
 impl DirTree {
@@ -89,11 +98,15 @@ impl DirTree {
                 own: Usage::default(),
                 total: Usage::default(),
             }],
+            kinds: Vec::new(),
+            in_cache: vec![is_cache_folder(root.as_os_str())],
         }
     }
 
     pub(crate) fn add_dir(&mut self, parent: NodeId, name: OsString) -> NodeId {
         let id = NodeId(self.nodes.len());
+        let in_cache = self.in_cache.get(parent.0).copied().unwrap_or(false);
+        self.in_cache.push(in_cache || is_cache_folder(&name));
         self.nodes.push(DirNode {
             name,
             parent: Some(parent),
@@ -107,6 +120,46 @@ impl DirTree {
 
     pub(crate) fn add_file(&mut self, dir: NodeId, usage: &Usage) {
         self.nodes[dir.0].own.add(usage);
+    }
+
+    /// Counts a file of `kind` taking `bytes` on disk among the own files
+    /// of `dir`.
+    /// Files of no known kind in a cache or temporary folder (browser
+    /// caches name their files `f_000123`) count as cache.
+    pub(crate) fn add_kind(&mut self, dir: NodeId, kind: FileKind, bytes: u64) {
+        if self.kinds.len() < self.nodes.len() {
+            self.kinds.resize(self.nodes.len(), KindSizes::default());
+        }
+        let kind = match kind {
+            FileKind::Other if self.in_cache.get(dir.0).copied().unwrap_or(false) => {
+                FileKind::Cache
+            }
+            kind => kind,
+        };
+        self.kinds[dir.0].add(kind, bytes);
+    }
+
+    /// Sets the space of the own files of `id` by kind, for example as
+    /// received from the elevated helper.
+    pub fn set_kinds(&mut self, id: NodeId, kinds: KindSizes) {
+        if kinds.is_empty() && self.kinds.is_empty() {
+            return;
+        }
+        if self.kinds.len() < self.nodes.len() {
+            self.kinds.resize(self.nodes.len(), KindSizes::default());
+        }
+        self.kinds[id.0] = kinds;
+    }
+
+    /// Space of the files directly in `id` by kind; all zero when the
+    /// scan did not record kinds.
+    pub fn kinds(&self, id: NodeId) -> KindSizes {
+        self.kinds.get(id.0).copied().unwrap_or_default()
+    }
+
+    /// Whether the scan recorded the kinds of files.
+    pub fn has_kinds(&self) -> bool {
+        !self.kinds.is_empty()
     }
 
     /// Builds a tree from its nodes in depth-first pre-order, for example
@@ -164,8 +217,10 @@ impl DirTree {
         a
     }
 
-    /// Fills in [`DirNode::total`] for every node.
+    /// Fills in [`DirNode::total`] for every node. The tree is complete:
+    /// what was only needed while building it is dropped.
     pub(crate) fn aggregate(&mut self) {
+        self.in_cache = Vec::new();
         for node in &mut self.nodes {
             node.total = node.own;
         }
@@ -192,6 +247,11 @@ impl DirTree {
     /// All nodes in depth-first pre-order.
     pub fn nodes(&self) -> &[DirNode] {
         &self.nodes
+    }
+
+    /// The ids of all nodes, in the order of [`DirTree::nodes`].
+    pub fn ids(&self) -> impl Iterator<Item = NodeId> {
+        (0..self.nodes.len()).map(NodeId)
     }
 
     /// Number of directories in the tree, including the root.
@@ -236,6 +296,13 @@ impl DirTree {
         }
         Some(current)
     }
+}
+
+/// Folders whose files are caches or temporary: `Cache`, `GPUCache`,
+/// `npm-cache`, `_cacache`, `Temp`, `tmp`.
+fn is_cache_folder(name: &OsStr) -> bool {
+    let name = name.to_string_lossy().to_ascii_lowercase();
+    name.contains("cache") || name == "temp" || name == "tmp"
 }
 
 fn strip_prefix<'a>(path: &'a Path, root: &Path) -> Option<&'a Path> {

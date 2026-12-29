@@ -20,6 +20,7 @@
 //! [`largest_files`] lists the biggest files of a scanned tree.
 
 mod files;
+mod kinds;
 pub mod mft;
 mod size;
 mod tree;
@@ -34,6 +35,7 @@ use std::time::{Duration, Instant};
 use jwalk::{ClientState, Parallelism, WalkDirGeneric};
 
 pub use files::{largest_files, LargeFile, LargestFiles};
+pub use kinds::{FileKind, KindSizes, KIND_COUNT};
 use size::{FileId, Sizer};
 pub use tree::{DirNode, DirTree, InvalidTree, NodeId, Usage};
 
@@ -170,6 +172,7 @@ impl std::error::Error for ScanError {
 #[derive(Debug, Default)]
 struct EntryInfo {
     usage: Usage,
+    kind: Option<FileKind>,
     /// Set for files with more than one hard link.
     linked: Option<(FileId, u32)>,
     error: Option<String>,
@@ -179,6 +182,7 @@ struct EntryInfo {
 #[derive(Debug)]
 struct Linked {
     usage: Usage,
+    kind: FileKind,
     links: u32,
     seen: u32,
     /// Deepest directory holding every link seen so far.
@@ -254,6 +258,7 @@ pub fn scan(
                             logical: info.logical,
                             allocated: info.allocated,
                         };
+                        entry.client_state.kind = Some(FileKind::of_name(&entry.file_name));
                         if info.links > 1 {
                             entry.client_state.linked = info.id.map(|id| (id, info.links));
                         }
@@ -345,9 +350,11 @@ pub fn scan(
             });
         } else {
             let usage = entry.client_state.usage;
+            let kind = entry.client_state.kind.unwrap_or(FileKind::Other);
             let first_sight = match entry.client_state.linked {
                 None => {
                     tree.add_file(parent, &usage);
+                    tree.add_kind(parent, kind, usage.allocated);
                     true
                 }
                 Some((id, links)) => match linked.get_mut(&id) {
@@ -361,6 +368,7 @@ pub fn scan(
                             id,
                             Linked {
                                 usage,
+                                kind,
                                 links,
                                 seen: 1,
                                 dir: parent,
@@ -392,6 +400,7 @@ pub fn scan(
     for file in linked.into_values() {
         if file.seen >= file.links {
             tree.add_file(file.dir, &file.usage);
+            tree.add_kind(file.dir, file.kind, file.usage.allocated);
         } else {
             progress.files -= file.usage.files;
             progress.logical -= file.usage.logical;
