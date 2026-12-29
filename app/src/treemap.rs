@@ -638,7 +638,7 @@ impl Palette {
                     [0x4F, 0xC3, 0xF7], // images
                     [0xB3, 0x9D, 0xDB], // audio
                     [0xFF, 0xB7, 0x4D], // archives and disk images
-                    [0xFF, 0x8A, 0x65], // installers
+                    [0xE5, 0x73, 0x73], // installers
                     [0x90, 0xA4, 0xAE], // programs
                     [0x4D, 0xB6, 0xAC], // caches and temporary files
                     [0xDC, 0xE7, 0x75], // documents
@@ -656,10 +656,10 @@ impl Palette {
                     [0x02, 0x77, 0xBD],
                     [0x8E, 0x24, 0xAA],
                     [0xB2, 0x6A, 0x00],
-                    [0xC8, 0x46, 0x1A],
+                    [0xC6, 0x28, 0x28],
                     [0x54, 0x6E, 0x7A],
                     [0x00, 0x79, 0x6B],
-                    [0x82, 0x77, 0x17],
+                    [0x9E, 0x9D, 0x24],
                     [0x8A, 0x90, 0x9B],
                 ],
                 cleanable: [0x0F, 0x7B, 0x0F],
@@ -680,10 +680,10 @@ impl Palette {
             .copied()
             .unwrap_or(self.neutral);
         let percent = match (known, self.dark) {
-            (true, true) => 22.0 + 4.0 * k,
-            (true, false) => 18.0 + 5.0 * k,
-            (false, true) => 12.0 + 4.0 * k,
-            (false, false) => 9.0 + 4.0 * k,
+            (true, true) => 26.0 + 4.0 * k,
+            (true, false) => 21.0 + 5.0 * k,
+            (false, true) => 13.0 + 4.0 * k,
+            (false, false) => 10.0 + 4.0 * k,
         };
         mix(self.card, colour, percent / 100.0)
     }
@@ -691,9 +691,9 @@ impl Palette {
     /// The light stripes on a folder with more inside.
     pub fn stripe(&self, fill: [u8; 3]) -> [u8; 3] {
         if self.dark {
-            mix(fill, [0xFF, 0xFF, 0xFF], 0.07)
+            mix(fill, [0xFF, 0xFF, 0xFF], 0.035)
         } else {
-            mix(fill, [0xFF, 0xFF, 0xFF], 0.55)
+            mix(fill, [0xFF, 0xFF, 0xFF], 0.35)
         }
     }
 }
@@ -718,7 +718,7 @@ pub struct Pixels {
 const RULE_OUTLINE: f32 = 2.0;
 const RULE_MARK: f32 = 11.0;
 /// Period of the stripes on folders with more inside, logical pixels.
-const STRIPE: f32 = 7.0;
+const STRIPE: f32 = 8.0;
 
 /// Draws `blocks` at `scale` physical pixels per logical pixel into an
 /// image of `width` by `height` physical pixels.
@@ -810,7 +810,7 @@ fn fill_rounded(
     let pixel = [colour[0], colour[1], colour[2], 255];
     let stripe = stripe.map(|s| [s[0], s[1], s[2], 255]);
     let period = ((STRIPE * scale).round() as u32).max(3);
-    let thick = (period * 2 / 7).max(1);
+    let thick = scale.round().max(1.0) as u32;
     let stride = pixels.width as usize * 4;
     for y in y0..y1 {
         // Distance into the corner rows, from the top or the bottom edge.
