@@ -9,7 +9,8 @@
 //!   results through [`ScanSizes`], and falls back to the installer's
 //!   estimate ([`SizeSource::Estimated`]) when the folder is unknown or
 //!   shared.
-//! - [`launch_uninstaller`] starts the program's own uninstaller and
+//! - [`launch_uninstaller`] starts the program's own uninstaller
+//!   ([`UninstallWatch`] tells when it is over) and
 //!   [`open_installed_apps_settings`] opens Settings > Apps. Nothing is
 //!   uninstalled silently; the user always confirms in the window that
 //!   opens.
@@ -38,5 +39,6 @@ pub use registry::{
 };
 pub use uninstall::{
     launch_uninstaller, open_installed_apps_settings, split_command, uninstall_launch, Launch,
-    UninstallError,
+    UninstallError, UninstallState, UninstallWatch, Uninstaller, EXIT_GRACE, HANDOVER_EXIT,
+    WATCH_TIMEOUT,
 };

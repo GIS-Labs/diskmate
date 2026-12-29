@@ -43,7 +43,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 /// it).
 const TOAST_TIME: Duration = Duration::from_secs(10);
 
-/// Where "Check for updates" leads.
+/// Where "See new versions" leads.
 const RELEASES_URL: &str = "https://github.com/GIS-Labs/diskmate/releases";
 
 /// Page numbers (see `Pages` in shell.slint).
@@ -1080,7 +1080,7 @@ fn show_scan_time(w: &AppWindow, st: &State) {
 }
 
 /// Reads the snapshots of the system drive on a worker thread and shows
-/// the growth on the overview.
+/// the growth on the overview and the size of one snapshot in settings.
 fn load_growth(weak: &Weak<AppWindow>, state: &Shared) {
     let (store, lang) = {
         let st = lock(state);
@@ -1096,8 +1096,21 @@ fn load_growth(weak: &Weak<AppWindow>, state: &Shared) {
             }
         };
         let growth = overview::growth(&snapshots);
-        let _ = weak.upgrade_in_event_loop(move |w| show_growth(&w, growth, lang));
+        let size = latest_snapshot_bytes(&store, system_letter()).map(format_bytes);
+        let _ = weak.upgrade_in_event_loop(move |w| {
+            w.global::<AppSettings>()
+                .set_snapshot_size(size.unwrap_or_default().into());
+            show_growth(&w, growth, lang);
+        });
     });
+}
+
+/// The size of the newest snapshot file of `drive`, for the settings page;
+/// `None` when there is none yet.
+fn latest_snapshot_bytes(store: &SnapshotStore, drive: char) -> Option<u64> {
+    let newest = store.list(drive).ok()?.pop()?;
+    let bytes = std::fs::metadata(&newest.path).ok()?.len();
+    (bytes > 0).then_some(bytes)
 }
 
 fn show_growth(w: &AppWindow, growth: Option<overview::Growth>, lang: Lang) {
@@ -2545,6 +2558,18 @@ fn undo(weak: &Weak<AppWindow>, state: &Shared, id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_size_is_the_newest_file_of_the_drive() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SnapshotStore::new(dir.path(), 10);
+        assert_eq!(latest_snapshot_bytes(&store, 'C'), None);
+        std::fs::write(dir.path().join("C-0000000001000.json"), [0u8; 10]).unwrap();
+        std::fs::write(dir.path().join("C-0000000002000.json"), [0u8; 30]).unwrap();
+        std::fs::write(dir.path().join("D-0000000003000.json"), [0u8; 50]).unwrap();
+        assert_eq!(latest_snapshot_bytes(&store, 'C'), Some(30));
+        assert_eq!(latest_snapshot_bytes(&store, 'E'), None);
+    }
 
     #[test]
     fn segments_share_the_scale_by_amount() {

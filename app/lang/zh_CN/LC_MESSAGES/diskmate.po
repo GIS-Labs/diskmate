@@ -28,8 +28,8 @@ msgstr "关于"
 msgid "About 10 to 30 seconds. When the whole drive can be read, a summary is kept, so next time you can see which folders grow."
 msgstr "大约 10 到 30 秒。能读到整个 C 盘时会保存一份摘要，下次就能看到哪些文件夹在涨。"
 
-msgid "About 2 MB each, kept on this computer"
-msgstr "每次约 2 MB，存在本机"
+msgid "About {} each, kept on this computer"
+msgstr "每次约 {}，存在本机"
 
 msgid "Add"
 msgstr "添加"
@@ -141,9 +141,6 @@ msgstr "聊天软件"
 
 msgid "Check again"
 msgstr "重新检测"
-
-msgid "Check for updates"
-msgstr "检查更新"
 
 msgid "Checking the folders and the drive…"
 msgstr "正在检查文件夹和目标盘…"
@@ -415,6 +412,9 @@ msgstr "移到回收站的项目和迁移过的文件夹可以撤销；直接删
 msgid "Keep the last scans"
 msgstr "保留最近几次扫描"
 
+msgid "Kept on this computer"
+msgstr "存在本机"
+
 msgid "Keyboard shortcuts"
 msgstr "快捷键"
 
@@ -469,8 +469,8 @@ msgstr "迁移"
 msgid "Minimize to the tray when the window is closed"
 msgstr "关闭窗口时最小化到托盘"
 
-msgid "MIT / Apache-2.0 · reads data on this computer only, never goes online"
-msgstr "MIT / Apache-2.0 · 只读取本机数据，不联网"
+msgid "MIT / Apache-2.0 · reads data on this computer only, never goes online. \"See new versions\" opens your browser."
+msgstr "MIT / Apache-2.0 · 只读取本机数据，不联网；「查看新版本」会打开浏览器"
 
 msgid "Modified"
 msgstr "最后修改"
@@ -607,17 +607,11 @@ msgstr "这次"
 msgid "npm, pip, Gradle, Maven and NuGet caches, node_modules, Docker and WSL disks"
 msgstr "npm、pip、Gradle、Maven、NuGet 缓存，node_modules，Docker 和 WSL 虚拟磁盘"
 
-msgid "Off"
-msgstr "关"
-
 msgid "Off by default; you can turn it on later in Settings"
 msgstr "默认关，可以以后在设置里开"
 
 msgid "Off: × quits diskmate"
 msgstr "关掉后点 × 直接退出"
-
-msgid "On"
-msgstr "开"
 
 msgid "Only a guess: check each one"
 msgstr "只是猜测，请逐个确认"
@@ -780,6 +774,9 @@ msgstr "搜索名称或路径"
 
 msgid "Search programs or publishers"
 msgstr "搜索软件或发布者"
+
+msgid "See new versions"
+msgstr "查看新版本"
 
 msgid "See what fills up your C: drive and whether each item can go; move folders that keep growing; get a note before it is full."
 msgstr "看清 C 盘被什么占满，说明每一项能不能删；把会持续变大的文件夹搬走；快满时提醒你。"
@@ -957,6 +954,9 @@ msgstr "已撤销"
 
 msgid "Uninstall"
 msgstr "卸载"
+
+msgid "Uninstalling…"
+msgstr "正在卸载…"
 
 msgid "Used space grew by"
 msgstr "已用增加"

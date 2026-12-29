@@ -120,6 +120,8 @@ pub fn install(window: &AppWindow, store: Rc<Store>) {
                     .set_system_dark(*theme == winit::window::Theme::Dark);
             }
             winit::event::WindowEvent::Resized(_) => w.set_window_maximized(window.is_maximized()),
+            // Back from an uninstaller, perhaps: the software page checks.
+            winit::event::WindowEvent::Focused(true) => crate::software_page::window_focused(&w),
             _ => {}
         }
         EventResult::Propagate

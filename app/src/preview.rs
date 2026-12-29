@@ -686,6 +686,7 @@ fn settings(w: &AppWindow) {
     ]));
     settings.set_version(s("0.3.0"));
     settings.set_snapshot_keep(10);
+    settings.set_snapshot_size(s("266 KB"));
     let background = w.global::<BackgroundSettings>();
     background.set_tray(true);
     background.set_close_to_tray(true);
