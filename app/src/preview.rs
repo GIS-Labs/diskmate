@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use diskmate_scan::{DirTree, Usage};
+use diskmate_scan::{DirTree, FileKind, KindSizes, NodeId, Usage};
 
 use crate::findings::Category;
 use crate::scan_job::Drive;
@@ -38,6 +38,10 @@ pub const FPS_ENV: &str = "DISKMATE_FPS";
 /// show the tooltip of.
 pub const MAP_PATH_ENV: &str = "DISKMATE_MAP_PATH";
 pub const MAP_HOVER_ENV: &str = "DISKMATE_MAP_HOVER";
+/// Levels the space map shows (1 to 5).
+pub const MAP_DEPTH_ENV: &str = "DISKMATE_MAP_DEPTH";
+/// The sample drive as if read folder by folder.
+pub const MAP_WALK_ENV: &str = "DISKMATE_MAP_WALK";
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
@@ -812,11 +816,57 @@ const NAMES: [&str; 12] = [
     "v2",
 ];
 
+/// What a sample folder holds: kinds of files with weights.
+type Mix = &'static [(FileKind, u64)];
+
+/// The kinds of files in the sample folder at `path`.
+fn mix_for(path: &str) -> Mix {
+    use FileKind::*;
+    const RULES: [(&str, Mix); 22] = [
+        ("Videos", &[(Video, 90), (Image, 10)]),
+        ("Pictures", &[(Image, 85), (Video, 15)]),
+        (
+            "Downloads",
+            &[(Installer, 35), (Archive, 30), (Video, 20), (Document, 15)],
+        ),
+        ("Desktop", &[(Document, 50), (Image, 30), (Archive, 20)]),
+        (
+            "WeChat Files",
+            &[(Image, 40), (Video, 35), (Document, 15), (Archive, 10)],
+        ),
+        ("Tencent Files", &[(Image, 45), (Video, 30), (Document, 25)]),
+        ("项目", &[(Document, 45), (Image, 25), (Other, 30)]),
+        ("Docker", &[(Archive, 85), (Program, 15)]),
+        ("npm-cache", &[(Cache, 75), (Archive, 25)]),
+        ("Temp", &[(Cache, 80), (Installer, 20)]),
+        ("pip", &[(Cache, 60), (Archive, 40)]),
+        ("Edge", &[(Cache, 85), (Other, 15)]),
+        ("Chrome", &[(Cache, 85), (Other, 15)]),
+        (".gradle", &[(Archive, 80), (Cache, 20)]),
+        (".m2", &[(Archive, 90), (Other, 10)]),
+        ("Installer", &[(Installer, 90), (Other, 10)]),
+        ("Package Cache", &[(Installer, 80), (Program, 20)]),
+        ("SoftwareDistribution", &[(Cache, 50), (Installer, 50)]),
+        ("Fonts", &[(Other, 100)]),
+        ("Tencent", &[(Program, 40), (Cache, 40), (Image, 20)]),
+        ("Packages", &[(Cache, 50), (Program, 30), (Image, 20)]),
+        ("OneDrive", &[(Document, 50), (Image, 30), (Program, 20)]),
+    ];
+    for (end, mix) in RULES {
+        if path.ends_with(end) {
+            return mix;
+        }
+    }
+    &[(Program, 65), (Other, 25), (Image, 10)]
+}
+
 /// A made-up drive: the folders of [`DRIVE`], each filled with random
 /// subfolders.
 struct SampleDrive {
     /// `(parent, name, own usage)`, parents first; index + 1 is the node.
     nodes: Vec<(usize, OsString, Usage)>,
+    /// Space of each node's files by kind, as `nodes`.
+    kinds: Vec<KindSizes>,
     seed: u64,
 }
 
@@ -831,10 +881,13 @@ impl SampleDrive {
 
     fn add(&mut self, parent: usize, name: impl Into<OsString>) -> usize {
         self.nodes.push((parent, name.into(), Usage::default()));
+        self.kinds.push(KindSizes::default());
         self.nodes.len()
     }
 
-    fn add_files(&mut self, node: usize, bytes: u64) {
+    /// Puts `bytes` of files in `node`: most of one kind of `mix` (picked
+    /// by weight), the rest of another.
+    fn add_files(&mut self, node: usize, bytes: u64, mix: Mix) {
         if node == 0 || bytes == 0 {
             return;
         }
@@ -842,16 +895,31 @@ impl SampleDrive {
         own.files += bytes / 300_000 + 1;
         own.logical += bytes;
         own.allocated += bytes;
+        let total: u64 = mix.iter().map(|m| m.1).sum::<u64>().max(1);
+        let mut pick = || {
+            let mut r = self.random() % total;
+            for &(kind, weight) in mix {
+                if r < weight {
+                    return kind;
+                }
+                r -= weight;
+            }
+            FileKind::Other
+        };
+        let (main, second) = (pick(), pick());
+        let kinds = &mut self.kinds[node - 1];
+        kinds.add(main, bytes * 4 / 5);
+        kinds.add(second, bytes - bytes * 4 / 5);
     }
 
     /// Fills `node` with `bytes` in about `budget` subfolders.
-    fn fill(&mut self, node: usize, bytes: u64, budget: usize, depth: u32) {
+    fn fill(&mut self, node: usize, bytes: u64, budget: usize, depth: u32, mix: Mix) {
         if budget == 0 || depth > 9 || bytes < 256 * 1024 {
-            self.add_files(node, bytes);
+            self.add_files(node, bytes, mix);
             return;
         }
         let own = bytes * (5 + self.random() % 25) / 100;
-        self.add_files(node, own);
+        self.add_files(node, own, mix);
         let count = (2 + self.random() as usize % 14).min(budget);
         // Uneven shares, like real folders: a few large, many small.
         let weights: Vec<f64> = (0..count)
@@ -865,7 +933,7 @@ impl SampleDrive {
             let child = self.add(node, name);
             let child_budget = (rest * share).round() as usize;
             let child_bytes = ((bytes - own) as f64 * share) as u64;
-            self.fill(child, child_bytes, child_budget, depth + 1);
+            self.fill(child, child_bytes, child_budget, depth + 1, mix);
         }
     }
 }
@@ -875,6 +943,7 @@ fn treemap(w: &AppWindow, folders: usize) {
     let started = Instant::now();
     let mut drive = SampleDrive {
         nodes: Vec::with_capacity(folders),
+        kinds: Vec::with_capacity(folders),
         seed: 0x2545_F491_4F6C_DD1D,
     };
     let gb = |size: f64| (size * 1024.0 * 1024.0 * 1024.0) as u64;
@@ -910,10 +979,11 @@ fn treemap(w: &AppWindow, folders: usize) {
             parent,
             gb(size),
             (folders as f64 * size / total_gb) as usize,
+            mix_for(path),
         ));
     }
-    for (node, bytes, budget) in leaves {
-        drive.fill(node, bytes, budget, 0);
+    for (node, bytes, budget, mix) in leaves {
+        drive.fill(node, bytes, budget, 0, mix);
     }
     // pagefile.sys and hiberfil.sys.
     let root_files = Usage {
@@ -921,34 +991,50 @@ fn treemap(w: &AppWindow, folders: usize) {
         logical: gb(14.4),
         allocated: gb(14.4),
     };
-    let tree = match DirTree::from_nodes(Path::new(r"C:\"), root_files, drive.nodes) {
+    let mut tree = match DirTree::from_nodes(Path::new(r"C:\"), root_files, drive.nodes) {
         Ok(tree) => tree,
         Err(err) => {
             tracing::error!(%err, "cannot build the sample drive");
             return;
         }
     };
+    let ids: Vec<NodeId> = tree.ids().collect();
+    let mut root_kinds = KindSizes::default();
+    root_kinds.add(FileKind::Program, root_files.allocated);
+    tree.set_kinds(ids[0], root_kinds);
+    for (id, kinds) in ids.into_iter().skip(1).zip(drive.kinds) {
+        tree.set_kinds(id, kinds);
+    }
     tracing::info!(
         folders = tree.len(),
         ms = started.elapsed().as_millis() as u64,
         "sample drive built"
     );
     let ids: Vec<String> = rules.iter().map(|r| r.id.clone()).collect();
+    // `DISKMATE_MAP_WALK=1`: as if read folder by folder, with the hint.
+    let walked = std::env::var_os(MAP_WALK_ENV).is_some();
     let data = space::Data::new(
         Drive {
             tree,
-            from_mft: true,
-            elapsed: Duration::from_millis(6200),
+            from_mft: !walked,
+            elapsed: Duration::from_millis(if walked { 93_900 } else { 6200 }),
         },
         rules,
         &marks,
         HashMap::new(),
     )
     .made_up();
+    let data = if walked { data.walked() } else { data };
     space::set_data(w, data);
     space::set_findings(w, ids.iter().map(String::as_str));
     if let Ok(path) = std::env::var(MAP_PATH_ENV) {
         space::go_into(w, path.split(['/', '\\']));
+    }
+    if let Some(depth) = std::env::var(MAP_DEPTH_ENV)
+        .ok()
+        .and_then(|d| d.parse().ok())
+    {
+        space::set_depth(w, depth);
     }
     w.set_page(9);
     if let Ok(name) = std::env::var(MAP_HOVER_ENV) {

@@ -71,9 +71,11 @@ ticked; ticked ones go to the Recycle Bin.
 </picture>
 
 **Space map.** A treemap of the whole drive: every folder is a block sized by
-the space it takes and coloured by the cleaning rule that covers it. Click a
-block to go into it; blocks that belong to a rule open its details. It is
-opened from the Disks page.
+the space it takes and coloured by the kind of files in it (video, images,
+installers, programs, caches, ...); what a cleaning rule covers is outlined.
+Two levels are shown by default (a slider goes up to five); click a block for
+its details and its ten biggest items, double-click or click a striped block
+to go in. It is opened from the Disks page.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/space-map-dark.jpg">
