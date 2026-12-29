@@ -8,7 +8,7 @@
   diskmate UI mockup, GT-171, scheme C (dark-first Fluent 2), chosen 2026-12-27.
   Static, no build step, no network. Query parameters:
     page   = home | scanning | results | drawer | done | treemap  (default home)
-    at     = zhou   treemap page drilled into C:\Users\zhou (default: the whole drive)
+    at     = alex   treemap page drilled into C:\Users\alex (default: the whole drive)
     theme  = system | dark | light                          (default system = follows the OS)
     menu   = 1   open the theme menu in the title bar
     notes  = 1   numbered interaction notes (results, drawer)
@@ -313,7 +313,7 @@ function pageScanning(p = state.scanP) {
     steps.push([c, t >= 1 ? 'done' : t > 0 ? 'run' : 'wait', v]);
   });
   const s = split(found);
-  const cur = { system: 'C:\\Windows\\SoftwareDistribution\\Download', browser: 'C:\\Users\\zhou\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Cache', dev: 'C:\\Users\\zhou\\AppData\\Local\\Docker\\wsl\\disk\\docker_data.vhdx', personal: 'C:\\Users\\zhou\\Downloads\\ubuntu-24.04-desktop-amd64.iso', chat: 'C:\\Users\\zhou\\Documents\\WeChat Files' }[(steps.find(x => x[1] === 'run') || steps[steps.length - 1])[0]];
+  const cur = { system: 'C:\\Windows\\SoftwareDistribution\\Download', browser: 'C:\\Users\\alex\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Cache', dev: 'C:\\Users\\alex\\AppData\\Local\\Docker\\wsl\\disk\\docker_data.vhdx', personal: 'C:\\Users\\alex\\Downloads\\ubuntu-24.04-desktop-amd64.iso', chat: 'C:\\Users\\alex\\Documents\\WeChat Files' }[(steps.find(x => x[1] === 'run') || steps[steps.length - 1])[0]];
   return win(`<div style="position:absolute;inset:0;display:grid;place-items:center">
     <div style="display:flex;flex-direction:column;align-items:center;gap:24px;margin-top:-16px;width:640px">
       <div style="position:relative">${ring(280, 12, segs, 22, { gap: 4 })}
@@ -373,10 +373,10 @@ function pageResults(drawer = false) {
 function drawerHtml() {
   const c = cc('personal');
   const files = [
-    [true, 'C:\\Users\\zhou\\Downloads\\ubuntu-24.04-desktop-amd64.iso', '5.8 GB', '8 个月前'],
-    [false, 'C:\\Users\\zhou\\Downloads\\项目资料-2025.zip', '1.4 GB', '2 个月前'],
-    [true, 'C:\\Users\\zhou\\Downloads\\WeChatSetup.exe', '212 MB', '1 年前'],
-    [true, 'C:\\Users\\zhou\\Downloads\\VSCodeUserSetup-x64.exe', '96 MB', '7 个月前'],
+    [true, 'C:\\Users\\alex\\Downloads\\ubuntu-24.04-desktop-amd64.iso', '5.8 GB', '8 个月前'],
+    [false, 'C:\\Users\\alex\\Downloads\\项目资料-2025.zip', '1.4 GB', '2 个月前'],
+    [true, 'C:\\Users\\alex\\Downloads\\WeChatSetup.exe', '212 MB', '1 年前'],
+    [true, 'C:\\Users\\alex\\Downloads\\VSCodeUserSetup-x64.exe', '96 MB', '7 个月前'],
   ];
   return `<div class="scrim"></div><div class="drawer">
     <div class="dh"><span class="tile" style="color:${c};background:color-mix(in srgb, ${c} 14%, transparent)">${ic('download', 18)}</span>
@@ -428,7 +428,7 @@ function pageDone(p = state.doneP) {
 // `files` is the files directly in a folder, shown as one block.
 const TREE = { n: 'C:\\', c: [
   { n: 'Users', c: [
-    { n: 'zhou', c: [
+    { n: 'alex', c: [
       { n: 'AppData', c: [
         { n: 'Local', c: [
           { n: 'Docker', v: 11.1, cat: 'dev', rule: 'Docker Desktop 虚拟磁盘' },
@@ -498,18 +498,18 @@ function tmBlocks(node, r, depth, cat, path, out) {
   }
 }
 function pageTreemap() {
-  const at = state.at === 'zhou' ? TREE.c[0].c[0] : TREE;
-  const crumbs = state.at === 'zhou' ? ['C:\\', 'Users', 'zhou'] : ['C:\\'];
+  const at = state.at === 'alex' ? TREE.c[0].c[0] : TREE;
+  const crumbs = state.at === 'alex' ? ['C:\\', 'Users', 'alex'] : ['C:\\'];
   const W = Math.min(innerWidth, 1480) - 48 - 14, H = innerHeight - (state.shot ? 0 : 40) - 48 - 8 - 34 - 12 - 12 - 24 - 20 - 14;
-  const blocks = []; tmBlocks(at, { x: 0, y: 0, w: W, h: H }, 1, at.cat, crumbs.length > 1 ? 'C:\\Users\\zhou' : 'C:\\', blocks);
-  const hoverName = state.at === 'zhou' ? 'WeChat Files' : 'npm-cache';
+  const blocks = []; tmBlocks(at, { x: 0, y: 0, w: W, h: H }, 1, at.cat, crumbs.length > 1 ? 'C:\\Users\\alex' : 'C:\\', blocks);
+  const hoverName = state.at === 'alex' ? 'WeChat Files' : 'npm-cache';
   const hov = blocks.find(b => b.k.n === hoverName);
   const radius = b => b.depth === 1 ? 6 : b.w > 16 && b.h > 16 ? 3 : 1;
   const tip = hov && `<div style="position:absolute;z-index:4;left:${Math.min(hov.x + hov.w / 2, W - 300)}px;top:${hov.y + hov.h / 2 + 14}px;width:300px;padding:10px 12px;border-radius:8px;background:var(--flyout);border:1px solid var(--stroke);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:4px">
       <span class="mono cap ell" style="color:var(--text)">${hov.path}</span>
       <span class="num"><b>${fmt(hov.k.v)}</b> <span class="cap" style="color:var(--text-3)">· ${hov.k.c ? '1.2 万个文件' : '8,214 个文件'}</span></span>
       <span class="cap" style="display:flex;align-items:center;gap:6px"><i style="width:8px;height:8px;border-radius:4px;background:${cc(hov.cat)}"></i>清理规则：${hov.k.rule}</span>
-      <span class="cap" style="color:var(--text-3)">点击进入「${state.at === 'zhou' ? 'Documents' : 'Users'}」</span></div>`;
+      <span class="cap" style="color:var(--text-3)">点击进入「${state.at === 'alex' ? 'Documents' : 'Users'}」</span></div>`;
   const label = b => {
     if (!b.label) return '';
     const name = `<b class="ell" style="font-size:12px;line-height:16px;font-weight:600;min-width:0">${b.k.n}</b>`;

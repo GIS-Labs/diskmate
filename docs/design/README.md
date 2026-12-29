@@ -10,7 +10,7 @@ v0.3 的交互设计稿（导航、概览、清理升级、增长、迁移、软
 
 - `diskmate-ui.html`：浏览器直接打开的设计稿，不需要构建，也不联网。
   - 顶部深色工具条切页面、深浅色、外观菜单、交互说明，「重放动效」演示扫描生长和完成计数。工具条不是界面的一部分。
-  - 地址参数：`page=home|scanning|results|drawer|done|treemap`、`at=zhou`（空间分布页进入 `C:\Users\zhou`）、`theme=system|dark|light`、`menu=1`、`notes=1`、`shot=1`（隐藏工具条、不播动效）。
+  - 地址参数：`page=home|scanning|results|drawer|done|treemap`、`at=alex`（空间分布页进入 `C:\Users\alex`）、`theme=system|dark|light`、`menu=1`、`notes=1`、`shot=1`（隐藏工具条、不播动效）。
 - `screens/`：截图，1280 × 800，100% 缩放（除非文件名另注）。
 
 | 页面 | 深色（默认观感） | 浅色 |
@@ -21,7 +21,7 @@ v0.3 的交互设计稿（导航、概览、清理升级、增长、迁移、软
 | 详情抽屉 | `screens/drawer-dark.png` | `screens/drawer-light.png` |
 | 完成页 | `screens/done-dark.png` | `screens/done-light.png` |
 | 空间分布（整个 C 盘） | `screens/treemap-dark.png` | `screens/treemap-light.png` |
-| 空间分布（进入 `C:\Users\zhou`） | `screens/treemap-zhou-dark.png` | `screens/treemap-zhou-light.png` |
+| 空间分布（进入 `C:\Users\alex`） | `screens/treemap-alex-dark.png` | `screens/treemap-alex-light.png` |
 
 补充截图：
 
@@ -107,7 +107,7 @@ v0.3 的交互设计稿（导航、概览、清理升级、增长、迁移、软
 
 整个 C 盘的色块图（treemap，squarified 布局）：每个色块是一个文件夹，面积按实际占用（`allocated`）；文件夹自己的文件合成一块「N 个文件」，当前所在文件夹的文件逐个成块（最多 5000 个，再多仍合成一块）。
 
-- 页面上方一行：「上一级」图标按钮（34 × 34，在根目录时半透明）、面包屑（`C:\ › Users › zhou`，最后一级粗体，前面的可点）、当前文件夹大小（caption、`text-3`）；右侧整盘概况（大小、文件夹数、文件数、读取用时和方式），「重新读取」按钮。
+- 页面上方一行：「上一级」图标按钮（34 × 34，在根目录时半透明）、面包屑（`C:\ › Users › alex`，最后一级粗体，前面的可点）、当前文件夹大小（caption、`text-3`）；右侧整盘概况（大小、文件夹数、文件数、读取用时和方式），「重新读取」按钮。
 - 中间一张卡片（圆角 12、内边距 6），色块铺满。下面一行图例：5 个分类色 + 「未归类」，右侧一行操作说明。
 - 色块：
   - 颜色 = 分类色（或中性色 `text-3`）按比例混进卡片底色：深色 24% 起、每深一层加 9%；浅色 16% 起、每层加 7%；中性色深色 10% 起、浅色 9% 起，每层加 4%；第 4 层起不再加深。分类取覆盖这个文件夹的清理规则（规则匹配的文件夹及其下所有内容）；禁区规则不着色。
@@ -266,10 +266,10 @@ v0.3 的交互设计稿（导航、概览、清理升级、增长、迁移、软
 - `app/src/treemap.rs`：squarified 布局、合并小块、命中测试、按规则着色、画到一张图里。只布局看得见的块（按层广度优先，最多 4 万块），所以几十万个文件夹也只算几千个块。
 - `app/src/space.rs`：页面状态（当前文件夹、悬停、读取）；`app/ui/space.slint`：页面。
 - 色块画成一张图（按物理像素），窗口只合成这一张；悬停只移动描边和浮层，不重画色块。进入、返回、改变窗口大小（停下 30 ms 后）、切换深浅色时才重画。
-- 预览：`DISKMATE_PREVIEW=treemap`（虚构的 C 盘，40 万个文件夹；`treemap-<n>` 指定数量）、`DISKMATE_MAP_PATH=Users/zhou`（进入某个文件夹）、`DISKMATE_MAP_HOVER=npm-cache`（显示这一块的浮层）；`DISKMATE_PREVIEW=treemap-scan` 读取真实的系统盘。
+- 预览：`DISKMATE_PREVIEW=treemap`（虚构的 C 盘，40 万个文件夹；`treemap-<n>` 指定数量）、`DISKMATE_MAP_PATH=Users/alex`（进入某个文件夹）、`DISKMATE_MAP_HOVER=npm-cache`（显示这一块的浮层）；`DISKMATE_PREVIEW=treemap-scan` 读取真实的系统盘。
 - 日志里 `space map drawn` 一行记录每次重画的块数、布局和绘制耗时。
-- 截图（2560 × 1440，150% 缩放，GitHub Actions 的 windows-latest，软件渲染）：`app/treemap-dark-2560-150.jpg`、`app/treemap-light-2560-150.jpg`（虚构的 C 盘，37.4 万个文件夹）、`app/treemap-zhou-dark-2560-150.jpg`、`app/treemap-zhou-light-2560-150.jpg`（进入 `C:\Users\zhou`）、`app/treemap-real-dark-2560-150.jpg`（runner 真实的 C 盘，22 万个文件夹、119 万个文件）。
-- 实测（同一环境，release 构建）：37.4 万个文件夹时一次重画约 1300 块，布局 0.7–1.0 ms，画到 2130 × 1185 像素的图 12–21 ms；真实 C 盘约 990 块，布局 1.5 ms，绘制 9–15 ms；读主文件表 16.7 秒。
+- 截图（2560 × 1440，150% 缩放，示例数据）：`app/treemap-dark-2560-150.jpg`、`app/treemap-light-2560-150.jpg`（虚构的 C 盘，37.4 万个文件夹）、`app/treemap-alex-dark-2560-150.jpg`、`app/treemap-alex-light-2560-150.jpg`（进入 `C:\Users\alex`）。GT-193 用 `DISKMATE_PREVIEW=treemap` 在 Windows 11 实机上重截；原先在 GitHub Actions 上截的几张（含 runner 真实 C 盘那张）带真实路径，已删除，见 git 历史。
+- 实测（GitHub Actions 的 windows-latest，软件渲染，release 构建）：37.4 万个文件夹时一次重画约 1300 块，布局 0.7–1.0 ms，画到 2130 × 1185 像素的图 12–21 ms；真实 C 盘约 990 块，布局 1.5 ms，绘制 9–15 ms；读主文件表 16.7 秒。
 
 和本稿不同的地方：
 

@@ -34,7 +34,7 @@ pub const SIZE_ENV: &str = "DISKMATE_WINDOW_SIZE";
 pub const THEME_ENV: &str = "DISKMATE_THEME";
 /// When set, the number of frames drawn is logged every second.
 pub const FPS_ENV: &str = "DISKMATE_FPS";
-/// Space map previews: the folder to show (`Users/zhou`) and the block to
+/// Space map previews: the folder to show (`Users/alex`) and the block to
 /// show the tooltip of.
 pub const MAP_PATH_ENV: &str = "DISKMATE_MAP_PATH";
 pub const MAP_HOVER_ENV: &str = "DISKMATE_MAP_HOVER";
@@ -304,10 +304,10 @@ fn overview(w: &AppWindow) {
         bar,
     };
     w.set_growth_top(model(vec![
-        row(r"C:\Users\zhou\Downloads", "+2.1 GB", 1.0),
-        row(r"C:\Users\zhou\AppData\Local\Docker\wsl", "+1.4 GB", 0.67),
+        row(r"C:\Users\alex\Downloads", "+2.1 GB", 1.0),
+        row(r"C:\Users\alex\AppData\Local\Docker\wsl", "+1.4 GB", 0.67),
         row(
-            r"C:\Users\zhou\AppData\Local\ms-playwright",
+            r"C:\Users\alex\AppData\Local\ms-playwright",
             "+980 MB",
             0.46,
         ),
@@ -355,7 +355,7 @@ fn scanning(w: &AppWindow) {
     w.set_scan_progress(0.62);
     w.set_scan_found_number(s("13.4"));
     w.set_scan_found_unit(s("GB"));
-    w.set_scan_current(s(r"C:\Users\zhou\Downloads\ubuntu-24.04-desktop-amd64.iso"));
+    w.set_scan_current(s(r"C:\Users\alex\Downloads\ubuntu-24.04-desktop-amd64.iso"));
     w.set_scan_segments(segments([6.8, 1.8, 4.0, 0.75, 0.0], 0.62));
     let chip = |category, state, size: &str| CategoryChip {
         category,
@@ -531,25 +531,25 @@ fn expanded(w: &AppWindow) {
     };
     w.set_drawer_paths(model(vec![
         row(
-            r"C:\Users\zhou\AppData\Local\npm-cache\_cacache\content-v2",
+            r"C:\Users\alex\AppData\Local\npm-cache\_cacache\content-v2",
             "3 天前",
             "3.4 GB",
             true,
         ),
         row(
-            r"C:\Users\zhou\AppData\Local\npm-cache\_cacache\index-v5",
+            r"C:\Users\alex\AppData\Local\npm-cache\_cacache\index-v5",
             "3 天前",
             "286 MB",
             true,
         ),
         row(
-            r"C:\Users\zhou\AppData\Local\npm-cache\_npx",
+            r"C:\Users\alex\AppData\Local\npm-cache\_npx",
             "2 周前",
             "104 MB",
             true,
         ),
         row(
-            r"C:\Users\zhou\AppData\Local\npm-cache\_logs",
+            r"C:\Users\alex\AppData\Local\npm-cache\_logs",
             "3 天前",
             "12 MB",
             false,
@@ -668,7 +668,7 @@ fn settings(w: &AppWindow) {
     let settings = w.global::<AppSettings>();
     settings.set_exclude_dirs(model(vec![
         s(r"D:\Projects\datasets"),
-        s(r"C:\Users\zhou\VirtualBox VMs"),
+        s(r"C:\Users\alex\VirtualBox VMs"),
     ]));
     settings.set_ignored(model(vec![
         IgnoredItem {
@@ -699,54 +699,54 @@ type SampleFolder = (
 
 const DRIVE: [SampleFolder; 37] = [
     (
-        "Users/zhou/AppData/Local/Docker",
+        "Users/alex/AppData/Local/Docker",
         11.1,
         Some(("docker-vdisk", "Docker Desktop 虚拟磁盘", Category::Dev)),
     ),
-    ("Users/zhou/AppData/Local/Programs", 4.5, None),
+    ("Users/alex/AppData/Local/Programs", 4.5, None),
     (
-        "Users/zhou/AppData/Local/npm-cache",
+        "Users/alex/AppData/Local/npm-cache",
         3.8,
         Some(("npm-cache", "npm 缓存", Category::Dev)),
     ),
-    ("Users/zhou/AppData/Local/Packages", 3.2, None),
-    ("Users/zhou/AppData/Local/JetBrains", 2.4, None),
+    ("Users/alex/AppData/Local/Packages", 3.2, None),
+    ("Users/alex/AppData/Local/JetBrains", 2.4, None),
     (
-        "Users/zhou/AppData/Local/Microsoft/Edge",
+        "Users/alex/AppData/Local/Microsoft/Edge",
         1.1,
         Some(("edge-cache", "Edge 缓存", Category::Browser)),
     ),
-    ("Users/zhou/AppData/Local/Microsoft/OneDrive", 0.9, None),
+    ("Users/alex/AppData/Local/Microsoft/OneDrive", 0.9, None),
     (
-        "Users/zhou/AppData/Local/Google/Chrome",
+        "Users/alex/AppData/Local/Google/Chrome",
         0.69,
         Some(("chrome-cache", "Chrome 缓存", Category::Browser)),
     ),
     (
-        "Users/zhou/AppData/Local/Temp",
+        "Users/alex/AppData/Local/Temp",
         0.6,
         Some(("user-temp", "用户临时文件", Category::System)),
     ),
     (
-        "Users/zhou/AppData/Local/pip",
+        "Users/alex/AppData/Local/pip",
         0.25,
         Some(("pip-cache", "pip 缓存", Category::Dev)),
     ),
-    ("Users/zhou/AppData/Roaming/Tencent", 2.1, None),
-    ("Users/zhou/AppData/Roaming/Code", 1.6, None),
+    ("Users/alex/AppData/Roaming/Tencent", 2.1, None),
+    ("Users/alex/AppData/Roaming/Code", 1.6, None),
     (
-        "Users/zhou/Documents/WeChat Files",
+        "Users/alex/Documents/WeChat Files",
         8.4,
         Some(("wechat-files", "微信聊天文件", Category::Chat)),
     ),
     (
-        "Users/zhou/Documents/Tencent Files",
+        "Users/alex/Documents/Tencent Files",
         1.2,
         Some(("qq-files", "QQ 聊天文件", Category::Chat)),
     ),
-    ("Users/zhou/Documents/项目", 3.1, None),
+    ("Users/alex/Documents/项目", 3.1, None),
     (
-        "Users/zhou/Downloads",
+        "Users/alex/Downloads",
         9.2,
         Some((
             "downloads-large",
@@ -755,18 +755,18 @@ const DRIVE: [SampleFolder; 37] = [
         )),
     ),
     (
-        "Users/zhou/.gradle",
+        "Users/alex/.gradle",
         2.2,
         Some(("gradle-cache", "Gradle 缓存", Category::Dev)),
     ),
     (
-        "Users/zhou/.m2",
+        "Users/alex/.m2",
         1.1,
         Some(("maven-repo", "Maven 本地仓库", Category::Dev)),
     ),
-    ("Users/zhou/Pictures", 3.0, None),
-    ("Users/zhou/Videos", 2.2, None),
-    ("Users/zhou/Desktop", 1.4, None),
+    ("Users/alex/Pictures", 3.0, None),
+    ("Users/alex/Videos", 2.2, None),
+    ("Users/alex/Desktop", 1.4, None),
     (
         "Windows/WinSxS",
         17.3,

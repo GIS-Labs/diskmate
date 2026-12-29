@@ -53,7 +53,7 @@ pub fn apply(w: &AppWindow, page: &str) -> Option<i32> {
             ));
             data.set_take_fraction(0.42);
             data.set_take_detail(s(
-                r"41.2 万 个文件 · 82.1 GB · C:\Users\zhou\AppData\Local\Microsoft\Edge",
+                r"41.2 万 个文件 · 82.1 GB · C:\Users\alex\AppData\Local\Microsoft\Edge",
             ));
             Some(2)
         }
@@ -143,7 +143,7 @@ fn growth(w: &AppWindow) {
     };
     data.set_rows(model(vec![
         row(
-            r"C:\Users\zhou\Downloads",
+            r"C:\Users\alex\Downloads",
             "21.3 GB",
             "23.4 GB",
             "+2.1 GB",
@@ -153,7 +153,7 @@ fn growth(w: &AppWindow) {
             2,
         ),
         row(
-            r"C:\Users\zhou\AppData\Local\Docker\wsl",
+            r"C:\Users\alex\AppData\Local\Docker\wsl",
             "9.7 GB",
             "11.1 GB",
             "+1.4 GB",
@@ -163,7 +163,7 @@ fn growth(w: &AppWindow) {
             1,
         ),
         row(
-            r"C:\Users\zhou\AppData\Local\ms-playwright",
+            r"C:\Users\alex\AppData\Local\ms-playwright",
             "",
             "980 MB",
             "+980 MB",
@@ -173,7 +173,7 @@ fn growth(w: &AppWindow) {
             0,
         ),
         row(
-            r"C:\Users\zhou\Documents\WeChat Files",
+            r"C:\Users\alex\Documents\WeChat Files",
             "7.5 GB",
             "8.4 GB",
             "+900 MB",
@@ -183,7 +183,7 @@ fn growth(w: &AppWindow) {
             3,
         ),
         row(
-            r"C:\Users\zhou\AppData\Local\npm-cache",
+            r"C:\Users\alex\AppData\Local\npm-cache",
             "3.2 GB",
             "3.8 GB",
             "+620 MB",
@@ -203,7 +203,7 @@ fn growth(w: &AppWindow) {
             1,
         ),
         row(
-            r"C:\Users\zhou\AppData\Local\Microsoft\Edge\User Data",
+            r"C:\Users\alex\AppData\Local\Microsoft\Edge\User Data",
             "1.4 GB",
             "1.7 GB",
             "+310 MB",
@@ -213,7 +213,7 @@ fn growth(w: &AppWindow) {
             1,
         ),
         row(
-            r"C:\Users\zhou\AppData\Local\Temp",
+            r"C:\Users\alex\AppData\Local\Temp",
             "310 MB",
             "580 MB",
             "+270 MB",
@@ -223,7 +223,7 @@ fn growth(w: &AppWindow) {
             1,
         ),
         row(
-            r"C:\Users\zhou\AppData\Roaming\Code",
+            r"C:\Users\alex\AppData\Roaming\Code",
             "860 MB",
             "1.0 GB",
             "+180 MB",
@@ -258,7 +258,7 @@ fn migrate(w: &AppWindow, page: &str) {
     data.set_folders(model(vec![
         folder(
             "下载",
-            r"C:\Users\zhou\Downloads",
+            r"C:\Users\alex\Downloads",
             "1,862 个文件",
             "23.4 GB",
             true,
@@ -266,7 +266,7 @@ fn migrate(w: &AppWindow, page: &str) {
         ),
         folder(
             "视频",
-            r"C:\Users\zhou\Videos",
+            r"C:\Users\alex\Videos",
             "214 个文件",
             "18.7 GB",
             true,
@@ -274,7 +274,7 @@ fn migrate(w: &AppWindow, page: &str) {
         ),
         folder(
             "文档",
-            r"C:\Users\zhou\Documents",
+            r"C:\Users\alex\Documents",
             "9,431 个文件",
             "12.8 GB",
             false,
@@ -282,7 +282,7 @@ fn migrate(w: &AppWindow, page: &str) {
         ),
         folder(
             "图片",
-            r"C:\Users\zhou\Pictures",
+            r"C:\Users\alex\Pictures",
             "3,120 个文件",
             "6.2 GB",
             false,
@@ -290,7 +290,7 @@ fn migrate(w: &AppWindow, page: &str) {
         ),
         folder(
             "桌面",
-            r"C:\Users\zhou\Desktop",
+            r"C:\Users\alex\Desktop",
             "96 个文件",
             "4.1 GB",
             false,
@@ -298,7 +298,7 @@ fn migrate(w: &AppWindow, page: &str) {
         ),
         folder(
             "音乐",
-            r"C:\Users\zhou\Music",
+            r"C:\Users\alex\Music",
             "188 个文件",
             "900 MB",
             false,
@@ -311,9 +311,9 @@ fn migrate(w: &AppWindow, page: &str) {
         size: s(size),
     };
     data.set_chats(model(vec![
-        chat("微信", r"C:\Users\zhou\Documents\WeChat Files", "8.4 GB"),
-        chat("QQ", r"C:\Users\zhou\Documents\Tencent Files", "1.2 GB"),
-        chat("企业微信", r"C:\Users\zhou\Documents\WXWork", "620 MB"),
+        chat("微信", r"C:\Users\alex\Documents\WeChat Files", "8.4 GB"),
+        chat("QQ", r"C:\Users\alex\Documents\Tencent Files", "1.2 GB"),
+        chat("企业微信", r"C:\Users\alex\Documents\WXWork", "620 MB"),
     ]));
     data.set_picked(s("已选 2 个 · 42.1 GB"));
     data.set_can_next(true);
@@ -372,25 +372,25 @@ fn migrate(w: &AppWindow, page: &str) {
     ]));
     data.set_drive(0);
     data.set_need(s(
-        r"需要 42.1 GB。迁移后的位置：D:\Users\zhou\Downloads、D:\Users\zhou\Videos，可以改。",
+        r"需要 42.1 GB。迁移后的位置：D:\Users\alex\Downloads、D:\Users\alex\Videos，可以改。",
     ));
     data.set_names(model(vec![s("下载"), s("视频")]));
     data.set_destinations(model(vec![
-        s(r"D:\Users\zhou\Downloads"),
-        s(r"D:\Users\zhou\Videos"),
+        s(r"D:\Users\alex\Downloads"),
+        s(r"D:\Users\alex\Videos"),
     ]));
     data.set_plans(model(vec![
         MovePlan {
             name: s("下载"),
-            from: s(r"C:\Users\zhou\Downloads"),
-            to: s(r"D:\Users\zhou\Downloads"),
+            from: s(r"C:\Users\alex\Downloads"),
+            to: s(r"D:\Users\alex\Downloads"),
             files: s("1,862"),
             size: s("23.4 GB"),
         },
         MovePlan {
             name: s("视频"),
-            from: s(r"C:\Users\zhou\Videos"),
-            to: s(r"D:\Users\zhou\Videos"),
+            from: s(r"C:\Users\alex\Videos"),
+            to: s(r"D:\Users\alex\Videos"),
             files: s("214"),
             size: s("18.7 GB"),
         },
@@ -438,19 +438,19 @@ fn migrate(w: &AppWindow, page: &str) {
             data.set_states(model(vec![
                 state(
                     "下载",
-                    r"D:\Users\zhou\Downloads",
+                    r"D:\Users\alex\Downloads",
                     "23.4 GB",
                     2,
                     0,
-                    r"D:\Users\zhou\Downloads",
+                    r"D:\Users\alex\Downloads",
                 ),
                 state(
                     "视频",
-                    r"D:\Users\zhou\Videos",
+                    r"D:\Users\alex\Videos",
                     "18.7 GB",
                     2,
                     1,
-                    r"D:\Users\zhou\Videos",
+                    r"D:\Users\alex\Videos",
                 ),
             ]));
         }
@@ -458,10 +458,10 @@ fn migrate(w: &AppWindow, page: &str) {
             data.set_step(6);
             data.set_fail_title(s("迁移没有完成，已经回退"));
             data.set_fail_text(s(
-                r"迁移「视频」时出错：C:\Users\zhou\Videos\IMG_4417.MOV 被其他程序占用。所有文件夹仍在 C 盘原位置，文件完好；目标盘上复制了一半的文件已删除。",
+                r"迁移「视频」时出错：C:\Users\alex\Videos\IMG_4417.MOV 被其他程序占用。所有文件夹仍在 C 盘原位置，文件完好；目标盘上复制了一半的文件已删除。",
             ));
             data.set_states(model(vec![
-                state("下载", r"已改回 C:\Users\zhou\Downloads", "", 4, 0, ""),
+                state("下载", r"已改回 C:\Users\alex\Downloads", "", 4, 0, ""),
                 state("视频", "未改动", "", 5, 1, ""),
             ]));
         }
@@ -471,7 +471,7 @@ fn migrate(w: &AppWindow, page: &str) {
             data.set_chat_subtitle(s(
                 "diskmate 不直接改，避免微信找不到聊天记录。按下面几步在微信里改，约 2 分钟。",
             ));
-            data.set_chat_current(s(r"C:\Users\zhou\Documents\WeChat Files"));
+            data.set_chat_current(s(r"C:\Users\alex\Documents\WeChat Files"));
             data.set_chat_current_detail(s("8.4 GB"));
             data.set_chat_suggest(s(r"D:\WeChat Files"));
             data.set_chat_suggest_detail(s("D 盘剩余 612 GB"));
@@ -632,7 +632,7 @@ fn software(w: &AppWindow) {
     data.set_leftovers(model(vec![
         left(
             "Premiere Pro",
-            r"C:\Users\zhou\AppData\Roaming\Adobe\Premiere Pro",
+            r"C:\Users\alex\AppData\Roaming\Adobe\Premiere Pro",
             why,
             "1 年前",
             "2.3 GB",
@@ -648,7 +648,7 @@ fn software(w: &AppWindow) {
         ),
         left(
             "QQMusic",
-            r"C:\Users\zhou\AppData\Local\QQMusic",
+            r"C:\Users\alex\AppData\Local\QQMusic",
             why,
             "9 个月前",
             "860 MB",
@@ -656,7 +656,7 @@ fn software(w: &AppWindow) {
         ),
         left(
             "Kingsoft",
-            r"C:\Users\zhou\AppData\Local\Kingsoft",
+            r"C:\Users\alex\AppData\Local\Kingsoft",
             why,
             "5 个月前",
             "640 MB",
@@ -664,7 +664,7 @@ fn software(w: &AppWindow) {
         ),
         left(
             "Zoom",
-            r"C:\Users\zhou\AppData\Roaming\Zoom",
+            r"C:\Users\alex\AppData\Roaming\Zoom",
             why,
             "8 个月前",
             "212 MB",
@@ -742,7 +742,7 @@ fn disks(w: &AppWindow) {
         folder(r"D:\Games\SteamLibrary", "214.6 GB", 1.0),
         folder(r"D:\Backup\手机备份", "61.2 GB", 0.53),
         folder(r"D:\Projects", "22.8 GB", 0.33),
-        folder(r"D:\Users\zhou\Videos", "18.7 GB", 0.3),
+        folder(r"D:\Users\alex\Videos", "18.7 GB", 0.3),
         folder(r"D:\VMs", "12.4 GB", 0.24),
     ]));
     let file = |path: &str, ago: &str, size: &str| DiskFile {
