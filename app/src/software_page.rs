@@ -9,19 +9,27 @@
 //!
 //! The list is read once, on a worker thread, the first time the page is
 //! opened; program folders outside a scanned tree are measured one by one,
-//! which takes a while on the first visit.
+//! which takes a while on the first visit. "Refresh" reads it again while
+//! the old list stays shown.
+//!
+//! After "Uninstall", the row says "Uninstalling…" and a worker thread
+//! waits for the uninstaller and checks the program's registry entry every
+//! few seconds ([`UninstallWatch`] decides when it is over). When the
+//! window gets the focus back, the entries are checked at once. A program
+//! whose entry is gone leaves the list and the leftovers are looked for
+//! again.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use diskmate_rules::{Lang, Resolved, SystemEnvironment};
 use diskmate_software::{
     default_roots, find_leftovers, installed_apps, launch_uninstaller,
     open_installed_apps_settings, program_folders, rank, recycle_leftovers, uninstall_launch,
-    InstalledIndex, Leftover, LeftoverOptions, RankedApp, ScanSizes, SharedDirs, SizeSource,
-    UninstallError,
+    InstalledApp, InstalledIndex, Leftover, LeftoverOptions, RankedApp, ScanSizes, SharedDirs,
+    SizeSource, Source, UninstallError, UninstallState, UninstallWatch,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -40,7 +48,86 @@ struct Page {
     sort: i32,
     loaded: bool,
     loading: bool,
+    /// "Refresh" is reading the lists again.
+    refreshing: bool,
+    /// Programs whose uninstaller is running.
+    uninstalling: Vec<Key>,
     guard: Option<Arc<Resolved>>,
+}
+
+/// Identifies a program: where its registry entry is and the entry's name.
+type Key = (Source, String);
+
+fn key(app: &InstalledApp) -> Key {
+    (app.source, app.key_name.clone())
+}
+
+/// Whether the registry entry `key` is among `apps`.
+fn listed(apps: &[InstalledApp], key: &Key) -> bool {
+    apps.iter()
+        .any(|a| a.source == key.0 && a.key_name == key.1)
+}
+
+/// How often a running uninstall is checked.
+const POLL: Duration = Duration::from_secs(3);
+
+impl Page {
+    fn new(lang: Lang, exclude_dirs: Vec<PathBuf>) -> Self {
+        Self {
+            lang,
+            exclude_dirs,
+            apps: Vec::new(),
+            leftovers: Vec::new(),
+            shown: Vec::new(),
+            search: String::new(),
+            sort: 0,
+            loaded: false,
+            loading: false,
+            refreshing: false,
+            uninstalling: Vec::new(),
+            guard: None,
+        }
+    }
+
+    /// Ends the watch on `key` in `state` ([`UninstallState::Gone`] drops
+    /// the program from the list). Returns the program's name, or `None`
+    /// if the watch had already ended.
+    fn finish_uninstall(&mut self, key: &Key, state: UninstallState) -> Option<String> {
+        let at = self.uninstalling.iter().position(|k| k == key)?;
+        if state == UninstallState::Running {
+            return None;
+        }
+        self.uninstalling.remove(at);
+        let name = self
+            .apps
+            .iter()
+            .find(|a| a.app.source == key.0 && a.app.key_name == key.1)
+            .map(|a| a.app.name.clone())
+            .unwrap_or_else(|| key.1.clone());
+        if state == UninstallState::Gone {
+            self.apps
+                .retain(|a| a.app.source != key.0 || a.app.key_name != key.1);
+        }
+        Some(name)
+    }
+
+    /// Replaces the leftovers with `found`, keeping the ticks of those
+    /// still there. Returns how many were not listed before.
+    fn merge_leftovers(&mut self, found: Vec<Leftover>) -> usize {
+        let old = std::mem::take(&mut self.leftovers);
+        let mut new = 0;
+        self.leftovers = found
+            .into_iter()
+            .map(|l| match old.iter().find(|(o, _)| o.path == l.path) {
+                Some((_, checked)) => (l, *checked),
+                None => {
+                    new += 1;
+                    (l, false)
+                }
+            })
+            .collect();
+        new
+    }
 }
 
 thread_local! {
@@ -51,21 +138,16 @@ fn with<R>(f: impl FnOnce(&mut Page) -> R) -> Option<R> {
     PAGE.with(|p| p.borrow_mut().as_mut().map(f))
 }
 
+/// Shows `text` under the list: good news in green (`ok`), otherwise in
+/// amber, with an optional `link` to the leftovers tab after it.
+fn say(data: &SoftwareData, text: impl Into<SharedString>, ok: bool, link: &str) {
+    data.set_message(text.into());
+    data.set_message_ok(ok);
+    data.set_message_link(link.into());
+}
+
 pub fn install(window: &AppWindow, lang: Lang, exclude_dirs: Vec<PathBuf>) {
-    PAGE.with(|p| {
-        *p.borrow_mut() = Some(Page {
-            lang,
-            exclude_dirs,
-            apps: Vec::new(),
-            leftovers: Vec::new(),
-            shown: Vec::new(),
-            search: String::new(),
-            sort: 0,
-            loaded: false,
-            loading: false,
-            guard: None,
-        })
-    });
+    PAGE.with(|p| *p.borrow_mut() = Some(Page::new(lang, exclude_dirs)));
     let data = window.global::<SoftwareData>();
     data.set_sort_label(sort_label(0, lang).into());
 
@@ -85,37 +167,29 @@ pub fn install(window: &AppWindow, lang: Lang, exclude_dirs: Vec<PathBuf>) {
     });
     let weak = window.as_weak();
     data.on_uninstall(move |row| {
+        if let Some(w) = weak.upgrade() {
+            uninstall(&w, row);
+        }
+    });
+    let weak = window.as_weak();
+    data.on_refresh(move || {
         let Some(w) = weak.upgrade() else { return };
-        let Some(app) = app_at(row) else { return };
-        let lang = with(|p| p.lang).unwrap_or(Lang::En);
-        let weak = w.as_weak();
-        // Starting it may wait for the administrator prompt.
-        std::thread::spawn(move || {
-            let result = match launch_uninstaller(&app.app) {
-                Err(UninstallError::NoCommand(_)) | Err(UninstallError::NotFound(_)) => {
-                    open_installed_apps_settings()
-                }
-                other => other,
-            };
-            let message = match result {
-                Ok(()) => {
-                    tracing::info!(program = %app.app.name, "uninstaller started");
-                    String::new()
-                }
-                Err(err) => {
-                    tracing::warn!(program = %app.app.name, %err, "cannot start the uninstaller");
-                    match lang {
-                        Lang::Zh => format!("没能启动「{}」的卸载程序：{err}", app.app.name),
-                        Lang::En => {
-                            format!("Could not start the uninstaller of {}: {err}", app.app.name)
-                        }
-                    }
-                }
-            };
-            let _ = weak.upgrade_in_event_loop(move |w| {
-                w.global::<SoftwareData>().set_message(message.into());
-            });
+        let start = with(|p| {
+            let start = p.loaded && !p.loading && !p.refreshing;
+            p.refreshing |= start;
+            start
         });
+        if start == Some(true) {
+            w.global::<SoftwareData>().set_refreshing(true);
+            load(&w, true);
+        }
+    });
+    let weak = window.as_weak();
+    data.on_show_leftovers(move || {
+        let Some(w) = weak.upgrade() else { return };
+        let data = w.global::<SoftwareData>();
+        say(&data, "", false, "");
+        data.set_tab(1);
     });
     let weak = window.as_weak();
     data.on_app_menu(move |row, action| {
@@ -123,7 +197,7 @@ pub fn install(window: &AppWindow, lang: Lang, exclude_dirs: Vec<PathBuf>) {
         let Some(app) = app_at(row) else { return };
         let lang = with(|p| p.lang).unwrap_or(Lang::En);
         let data = w.global::<SoftwareData>();
-        data.set_message(SharedString::new());
+        say(&data, "", false, "");
         match action {
             0 => match app
                 .measured_dir
@@ -131,13 +205,15 @@ pub fn install(window: &AppWindow, lang: Lang, exclude_dirs: Vec<PathBuf>) {
                 .or(app.app.install_location.as_ref())
             {
                 Some(dir) if dir.is_dir() => ui::open_folder(dir),
-                _ => data.set_message(
+                _ => say(
+                    &data,
                     t(
                         lang,
                         "这个软件没有登记安装目录。",
                         "This program did not register its install folder.",
-                    )
-                    .into(),
+                    ),
+                    false,
+                    "",
                 ),
             },
             1 => match uninstall_launch(
@@ -152,13 +228,15 @@ pub fn install(window: &AppWindow, lang: Lang, exclude_dirs: Vec<PathBuf>) {
                 ),
                 Err(_) => match &app.app.uninstall_command {
                     Some(command) => w.invoke_copy_text(command.as_str().into()),
-                    None => data.set_message(
+                    None => say(
+                        &data,
                         t(
                             lang,
                             "这个软件没有卸载命令。",
                             "This program has no uninstall command.",
-                        )
-                        .into(),
+                        ),
+                        false,
+                        "",
                     ),
                 },
             },
@@ -222,7 +300,7 @@ pub fn page_shown(w: &AppWindow) {
         start
     });
     if start == Some(true) {
-        load(w);
+        load(w, false);
     }
 }
 
@@ -242,50 +320,246 @@ fn sort_label(kind: i32, lang: Lang) -> String {
     }
 }
 
-fn load(w: &AppWindow) {
+/// The leftover search, with the folders excluded in Settings left out.
+fn detect_leftovers(apps: &[InstalledApp], excludes: &[PathBuf]) -> Vec<Leftover> {
+    let sizes = ScanSizes::new(std::iter::empty());
+    let index = InstalledIndex::new(apps, &program_folders());
+    let options = LeftoverOptions {
+        extra_ignored: excludes
+            .iter()
+            .filter_map(|d| Some(d.file_name()?.to_string_lossy().into_owned()))
+            .collect(),
+        ..LeftoverOptions::default()
+    };
+    find_leftovers(&default_roots(), &index, &sizes, &options)
+}
+
+/// Reads the installed programs and the leftovers on a worker thread. The
+/// first time (`refresh` false) the page shows a spinner instead of the
+/// lists; a refresh keeps the old lists (and the search, the order and the
+/// scroll position) until the new ones are ready.
+fn load(w: &AppWindow, refresh: bool) {
     let Some((lang, excludes)) = with(|p| (p.lang, p.exclude_dirs.clone())) else {
         return;
     };
     let data = w.global::<SoftwareData>();
-    data.set_loading(true);
-    data.set_loading_text(
-        t(
-            lang,
-            "正在统计已安装软件的占用，第一次要几十秒…",
-            "Measuring the installed programs; the first time takes a little while…",
-        )
-        .into(),
-    );
+    if !refresh {
+        data.set_loading(true);
+        data.set_loading_text(
+            t(
+                lang,
+                "正在统计已安装软件的占用，第一次要几十秒…",
+                "Measuring the installed programs; the first time takes a little while…",
+            )
+            .into(),
+        );
+    }
     let weak = w.as_weak();
     std::thread::spawn(move || {
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let apps = installed_apps();
-        let sizes = ScanSizes::new(std::iter::empty());
-        let index = InstalledIndex::new(&apps, &program_folders());
-        let ranked = rank(apps, &sizes, &SharedDirs::system());
-        let options = LeftoverOptions {
-            extra_ignored: excludes
-                .iter()
-                .filter_map(|d| Some(d.file_name()?.to_string_lossy().into_owned()))
-                .collect(),
-            ..LeftoverOptions::default()
-        };
-        let leftovers = find_leftovers(&default_roots(), &index, &sizes, &options);
+        let leftovers = detect_leftovers(&apps, &excludes);
+        let ranked = rank(
+            apps,
+            &ScanSizes::new(std::iter::empty()),
+            &SharedDirs::system(),
+        );
         tracing::info!(
             programs = ranked.len(),
             leftovers = leftovers.len(),
+            refresh,
             elapsed_ms = started.elapsed().as_millis() as u64,
             "software list ready"
         );
         let _ = weak.upgrade_in_event_loop(move |w| {
             with(|p| {
                 p.apps = ranked;
-                p.leftovers = leftovers.into_iter().map(|l| (l, false)).collect();
+                p.merge_leftovers(leftovers);
                 p.loaded = true;
                 p.loading = false;
+                p.refreshing = false;
             });
-            w.global::<SoftwareData>().set_loading(false);
+            let data = w.global::<SoftwareData>();
+            data.set_loading(false);
+            data.set_refreshing(false);
             show(&w);
+        });
+    });
+}
+
+/// "Uninstall" on row `row`: starts the program's uninstaller and watches
+/// it until the program's registry entry is gone or the uninstall looks
+/// over (see [`UninstallWatch`]).
+fn uninstall(w: &AppWindow, row: i32) {
+    let Some(app) = app_at(row) else { return };
+    let key = key(&app.app);
+    let Some(lang) = with(|p| {
+        if p.uninstalling.contains(&key) {
+            return None;
+        }
+        p.uninstalling.push(key.clone());
+        Some(p.lang)
+    })
+    .flatten() else {
+        return;
+    };
+    say(&w.global::<SoftwareData>(), "", false, "");
+    show(w);
+    let weak = w.as_weak();
+    // Starting it may wait for the administrator prompt.
+    std::thread::spawn(move || {
+        let name = app.app.name.clone();
+        let started = match launch_uninstaller(&app.app) {
+            Ok(uninstaller) => Ok(Some(uninstaller)),
+            // The user may uninstall it there; keep watching the entry.
+            Err(UninstallError::NoCommand(_)) | Err(UninstallError::NotFound(_)) => {
+                open_installed_apps_settings().map(|()| None)
+            }
+            Err(err) => Err(err),
+        };
+        let uninstaller = match started {
+            Ok(uninstaller) => uninstaller,
+            Err(err) => {
+                tracing::warn!(program = %name, %err, "cannot start the uninstaller");
+                let message = match lang {
+                    Lang::Zh => format!("没能启动「{name}」的卸载程序：{err}"),
+                    Lang::En => format!("Could not start the uninstaller of {name}: {err}"),
+                };
+                let _ = weak.upgrade_in_event_loop(move |w| {
+                    with(|p| p.uninstalling.retain(|k| k != &key));
+                    say(&w.global::<SoftwareData>(), message, false, "");
+                    show(&w);
+                });
+                return;
+            }
+        };
+        tracing::info!(program = %name, "uninstaller started");
+        let since = Instant::now();
+        let mut watch = UninstallWatch::new();
+        let mut exited = false;
+        let state = loop {
+            match &uninstaller {
+                Some(u) if !exited => {
+                    if u.wait(POLL) {
+                        exited = true;
+                        watch.exited(since.elapsed());
+                        tracing::info!(
+                            program = %name,
+                            after_ms = since.elapsed().as_millis() as u64,
+                            "uninstaller exited"
+                        );
+                    }
+                }
+                _ => std::thread::sleep(POLL),
+            }
+            let state = watch.state(since.elapsed(), listed(&installed_apps(), &key));
+            if state != UninstallState::Running {
+                break state;
+            }
+        };
+        tracing::info!(program = %name, ?state, "uninstall watch over");
+        let _ = weak.upgrade_in_event_loop(move |w| uninstall_over(&w, &key, state));
+    });
+}
+
+/// Shows how an uninstall ended; after a successful one, looks for the
+/// leftovers again.
+fn uninstall_over(w: &AppWindow, key: &Key, state: UninstallState) {
+    let Some((name, lang)) = with(|p| Some((p.finish_uninstall(key, state)?, p.lang))).flatten()
+    else {
+        return;
+    };
+    let data = w.global::<SoftwareData>();
+    if state == UninstallState::Gone {
+        let done = match lang {
+            Lang::Zh => format!("已卸载「{name}」"),
+            Lang::En => format!("Uninstalled {name}"),
+        };
+        say(&data, done.clone(), true, "");
+        rescan_leftovers(w, Some(done));
+        ui::refresh_disk(w);
+    } else {
+        say(
+            &data,
+            match lang {
+                Lang::Zh => format!("「{name}」卸载未完成或已取消"),
+                Lang::En => format!("Uninstalling {name} did not finish or was cancelled"),
+            },
+            false,
+            "",
+        );
+    }
+    show(w);
+}
+
+/// Looks for the leftovers again on a worker thread. With `done` (the
+/// message about the uninstall that just ended), tells how many new ones
+/// turned up, with a link to the leftovers tab.
+fn rescan_leftovers(w: &AppWindow, done: Option<String>) {
+    let Some((lang, excludes)) = with(|p| (p.lang, p.exclude_dirs.clone())) else {
+        return;
+    };
+    let weak = w.as_weak();
+    std::thread::spawn(move || {
+        let leftovers = detect_leftovers(&installed_apps(), &excludes);
+        let _ = weak.upgrade_in_event_loop(move |w| {
+            let Some(new) = with(|p| p.merge_leftovers(leftovers)) else {
+                return;
+            };
+            if let (Some(done), true) = (done, new > 0) {
+                let data = w.global::<SoftwareData>();
+                // Unless something else was said in the meantime.
+                if data.get_message() == done.as_str() {
+                    let (text, link) = match lang {
+                        Lang::Zh => (format!("{done}，发现 {new} 个可能的残留"), "查看卸载残留"),
+                        Lang::En => (
+                            format!("{done}. Found {new} possible leftovers"),
+                            "Show leftovers",
+                        ),
+                    };
+                    say(&data, text, true, link);
+                }
+            }
+            show(&w);
+        });
+    });
+}
+
+/// The window got the focus back (the user may have just closed an
+/// uninstaller): checks the registry entries at once instead of waiting
+/// for the next poll. Programs uninstalled some other way leave the list
+/// too.
+pub fn window_focused(w: &AppWindow) {
+    if with(|p| p.loaded && !p.refreshing) != Some(true) {
+        return;
+    }
+    let weak = w.as_weak();
+    std::thread::spawn(move || {
+        let apps = installed_apps();
+        let _ = weak.upgrade_in_event_loop(move |w| {
+            let Some((pending, others)) = with(|p| {
+                let gone = |k: &Key| !listed(&apps, k);
+                let pending: Vec<Key> =
+                    p.uninstalling.iter().filter(|k| gone(k)).cloned().collect();
+                let before = p.apps.len();
+                p.apps.retain(|a| {
+                    let k = key(&a.app);
+                    p.uninstalling.contains(&k) || !gone(&k)
+                });
+                (pending, before - p.apps.len())
+            }) else {
+                return;
+            };
+            for k in &pending {
+                uninstall_over(&w, k, UninstallState::Gone);
+            }
+            if others > 0 {
+                tracing::info!(programs = others, "programs uninstalled elsewhere");
+                show(&w);
+                if pending.is_empty() {
+                    rescan_leftovers(&w, None);
+                }
+            }
         });
     });
 }
@@ -384,6 +658,7 @@ fn show(w: &AppWindow) {
                     bar: a.size as f32 / max as f32,
                     letter: initials(&a.app.name).into(),
                     hue: hue(&a.app.name),
+                    uninstalling: p.uninstalling.contains(&key(&a.app)),
                 }
             })
             .collect();
@@ -512,7 +787,7 @@ fn recycle(w: &AppWindow) {
     }
     let data = w.global::<SoftwareData>();
     data.set_busy(true);
-    data.set_message(SharedString::new());
+    say(&data, "", false, "");
     let weak = w.as_weak();
     std::thread::spawn(move || {
         let result = recycle_leftovers(&paths, &default_roots(), guard.as_ref());
@@ -552,7 +827,7 @@ fn recycle(w: &AppWindow) {
             });
             let data = w.global::<SoftwareData>();
             data.set_busy(false);
-            data.set_message(message.into());
+            say(&data, message, false, "");
             show(&w);
             ui::refresh_disk(&w);
         });
@@ -607,5 +882,84 @@ mod tests {
         assert_eq!(order(&apps, "", 2), [2, 0, 1]);
         assert_eq!(order(&apps, "gam", 0), [2]);
         assert_eq!(order(&apps, "pub", 0).len(), 3);
+    }
+
+    fn page_with(names: &[&str]) -> Page {
+        let mut page = Page::new(Lang::En, Vec::new());
+        page.apps = names.iter().map(|n| ranked(n, 1, None)).collect();
+        page.loaded = true;
+        page
+    }
+
+    fn k(name: &str) -> Key {
+        (Source::Machine, name.into())
+    }
+
+    #[test]
+    fn a_vanished_entry_removes_the_program() {
+        let mut page = page_with(&["Beta", "alpha"]);
+        page.uninstalling.push(k("Beta"));
+        // Still running: nothing changes.
+        assert_eq!(
+            page.finish_uninstall(&k("Beta"), UninstallState::Running),
+            None
+        );
+        assert_eq!(page.uninstalling, [k("Beta")]);
+        assert_eq!(
+            page.finish_uninstall(&k("Beta"), UninstallState::Gone),
+            Some("Beta".to_string())
+        );
+        assert!(page.uninstalling.is_empty());
+        let names: Vec<&str> = page.apps.iter().map(|a| a.app.name.as_str()).collect();
+        assert_eq!(names, ["alpha"]);
+        // The poll and the focus check may both report it: only once counts.
+        assert_eq!(
+            page.finish_uninstall(&k("Beta"), UninstallState::Gone),
+            None
+        );
+    }
+
+    #[test]
+    fn an_unfinished_uninstall_keeps_the_program() {
+        let mut page = page_with(&["Beta", "alpha"]);
+        page.uninstalling.push(k("Beta"));
+        assert_eq!(
+            page.finish_uninstall(&k("Beta"), UninstallState::Unfinished),
+            Some("Beta".to_string())
+        );
+        assert!(page.uninstalling.is_empty());
+        assert_eq!(page.apps.len(), 2);
+    }
+
+    #[test]
+    fn registry_entries_are_matched_by_source_and_name() {
+        let apps = vec![ranked("Beta", 1, None).app];
+        assert!(listed(&apps, &k("Beta")));
+        assert!(!listed(&apps, &(Source::User, "Beta".into())));
+        assert!(!listed(&apps, &k("alpha")));
+    }
+
+    fn leftover(path: &str) -> Leftover {
+        Leftover {
+            path: PathBuf::from(path),
+            root: diskmate_software::RootKind::LocalAppData,
+            size: 1,
+            modified: None,
+            risk: diskmate_rules::Risk::Confirm,
+        }
+    }
+
+    #[test]
+    fn found_leftovers_keep_their_ticks_and_count_new_ones() {
+        let mut page = page_with(&[]);
+        page.leftovers = vec![(leftover("a"), true), (leftover("b"), false)];
+        let new = page.merge_leftovers(vec![leftover("a"), leftover("c"), leftover("d")]);
+        assert_eq!(new, 2);
+        let got: Vec<(&str, bool)> = page
+            .leftovers
+            .iter()
+            .map(|(l, c)| (l.path.to_str().unwrap(), *c))
+            .collect();
+        assert_eq!(got, [("a", true), ("c", false), ("d", false)]);
     }
 }

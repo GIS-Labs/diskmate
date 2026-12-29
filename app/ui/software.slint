@@ -22,6 +22,8 @@ export struct AppLine {
     bar: float,
     letter: string,
     hue: int,
+    // Its uninstaller is running; diskmate waits for it to finish.
+    uninstalling: bool,
 }
 
 // One folder that looks like a leftover.
@@ -51,8 +53,16 @@ export global SoftwareData {
     in property <string> picked;
     in property <int> picked-count;
     in property <bool> busy;
+    // Reading the lists again ("Refresh") while the old ones stay shown.
+    in property <bool> refreshing;
     in property <string> message;
+    // The message is good news (shown in green rather than amber).
+    in property <bool> message-ok;
+    // Text of a link after the message that opens the leftovers tab.
+    in property <string> message-link;
     callback search-edited(string);
+    callback refresh();
+    callback show-leftovers();
     callback set-sort(int);
     callback uninstall(int);
     // Row, then 0 open the install folder, 1 copy the uninstall command,
@@ -151,10 +161,23 @@ component AppRow inherits Rectangle {
                 }
             }
             HorizontalLayout {
-                width: 104px;
+                width: 116px;
                 alignment: end;
                 spacing: 4px;
-                if touch.has-hover: VerticalLayout {
+                if root.item.uninstalling: HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Spinner { size: 14px; }
+                    }
+                    Text {
+                        text: @tr("Uninstalling…");
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                }
+                if touch.has-hover && !root.item.uninstalling: VerticalLayout {
                     alignment: center;
                     Rectangle {
                         height: 28px;
@@ -175,7 +198,7 @@ component AppRow inherits Rectangle {
                         }
                     }
                 }
-                VerticalLayout {
+                if !root.item.uninstalling: VerticalLayout {
                     alignment: center;
                     Rectangle {
                         width: 28px;
@@ -334,6 +357,16 @@ export component SoftwarePage inherits Rectangle {
                     }
                 }
             }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    height: 32px;
+                    text: @tr("Refresh");
+                    icon: Icons.rescan;
+                    enabled: !SoftwareData.loading && !SoftwareData.refreshing;
+                    clicked => { SoftwareData.refresh(); }
+                }
+            }
         }
         VerticalLayout {
             HorizontalLayout {
@@ -386,7 +419,7 @@ export component SoftwarePage inherits Rectangle {
                     HeadText { width: 96px; text: @tr("Installed on"); }
                     HeadText { width: 140px; text: @tr("Space used"); }
                     Rectangle { width: 90px; }
-                    Rectangle { width: 104px; }
+                    Rectangle { width: 116px; }
                 }
                 Rule { }
                 if SoftwareData.apps.length == 0: Text {
@@ -427,9 +460,24 @@ export component SoftwarePage inherits Rectangle {
             Text {
                 text: SoftwareData.message != "" ? SoftwareData.message : @tr("\"Uninstall\" opens the program's own uninstaller; diskmate never uninstalls silently. \"Estimate\": the program did not register its folder, so the size is the one it reported itself.");
                 font-size: Theme.caption;
-                color: SoftwareData.message != "" ? Theme.caution : Theme.text-2;
+                color: SoftwareData.message == "" ? Theme.text-2 : SoftwareData.message-ok ? Theme.success : Theme.caution;
                 overflow: elide;
-                horizontal-stretch: 1;
+                horizontal-stretch: SoftwareData.message-link != "" ? 0 : 1;
+            }
+            if SoftwareData.message != "" && SoftwareData.message-link != "": Text {
+                text: SoftwareData.message-link;
+                font-size: Theme.caption;
+                font-weight: 600;
+                color: Theme.accent;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { SoftwareData.show-leftovers(); }
+                }
+            }
+            if SoftwareData.message-link != "": Rectangle { horizontal-stretch: 1; }
+            if SoftwareData.refreshing: VerticalLayout {
+                alignment: center;
+                Spinner { size: 14px; }
             }
         }
         if !SoftwareData.loading && SoftwareData.tab == 1 && SoftwareData.leftovers.length == 0: Rectangle {
@@ -516,7 +564,7 @@ export component SoftwarePage inherits Rectangle {
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
-                if SoftwareData.busy: VerticalLayout {
+                if SoftwareData.busy || SoftwareData.refreshing: VerticalLayout {
                     alignment: center;
                     Spinner { size: 16px; }
                 }
@@ -530,7 +578,7 @@ export component SoftwarePage inherits Rectangle {
                     icon: Icons.delete;
                     primary: true;
                     glow: true;
-                    enabled: SoftwareData.picked-count > 0 && !SoftwareData.busy;
+                    enabled: SoftwareData.picked-count > 0 && !SoftwareData.busy && !SoftwareData.refreshing;
                     clicked => { SoftwareData.recycle(); }
                 }
             }
