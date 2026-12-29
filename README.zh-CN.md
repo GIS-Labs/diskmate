@@ -2,41 +2,80 @@
 
 [English](README.md) | 简体中文
 
-diskmate 是开源的 Windows C 盘清理工具：说明每项占用是什么、能不能删，支持安全清理、迁移到其他盘和撤销。
+diskmate 是开源的 Windows C 盘清理工具：说明每项占用是什么、能不能删，支持安全清理、把持续变大的文件夹迁移到其他盘，以及撤销。
 
-> 状态：v0.1。可以从 Releases 下载便携版 zip，或从源码构建（见下文）。安装包随下一个版本发布。
+<img src="docs/screenshots/overview-dark.jpg" alt="diskmate 概览页：C 盘剩余空间、建议和本周涨得最多的文件夹">
 
-## v0.1 能做什么
+> 状态：v0.3 预览版（[v0.3.0-preview.1](https://github.com/GIS-Labs/diskmate/releases/tag/v0.3.0-preview.1)）。预览版用于试用，功能还可能调整。截图是中文界面和示例数据；diskmate 也支持英文。
 
-- **扫描**：统计每条规则在 C 盘上匹配到的内容（缓存、临时文件、聊天软件文件、虚拟磁盘等）占了多少空间、能腾出多少。结果分成“可放心清理”“建议迁移”“需要确认”三组。
-- **说明**：每一项都写明它是什么、删掉会怎样、能不能恢复，支持中文和英文。
-- **清理**：删除文件（会自动重新生成的缓存直接删除，你自己的文件进回收站）、运行 Windows 自带的清理命令（DISM、`powercfg` 等）、压缩 WSL 和 Docker Desktop 的虚拟磁盘。
-- **迁移**：把文件夹（例如微信、QQ 的文件）移到其他盘，在原位置留一个目录链接，程序照常能用。使用该文件夹的程序（例如微信）还在运行时不会开始迁移。
-- **撤销**：每次操作都记进操作日志。移到回收站的删除和迁移可以在“操作记录”页（入口是“查看记录和撤销”）撤销。
+## 功能
 
-v0.1 还不能做：
+截图跟随你的 GitHub 主题显示深色或浅色。
 
-- 单独的提权辅助进程。需要管理员权限的操作，只有整个程序以管理员身份运行时才能执行（见下文）。
-- C 盘占用的色块图（treemap）。
-- 安装包。
+**概览**：C 盘剩余空间、最近一周涨了多少、按这个速度多久会低于提醒线，占用最大的几条建议（每条一个按钮），以及和上次扫描相比涨得最多的文件夹。
 
-## 下载和使用
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.jpg">
+  <img src="docs/screenshots/overview-light.jpg" alt="概览页">
+</picture>
 
-[Releases](https://github.com/GIS-Labs/diskmate/releases) 里每个版本有两种下载，每个文件旁边同名的 `.sha256` 文件是它的 SHA256 校验值。安装包从 v0.2 开始提供，v0.1 只有便携版 zip。
+**清理**：统计每条规则在 C 盘上匹配到的内容（缓存、临时文件、聊天软件文件、虚拟磁盘等），分成“可放心清理”“建议迁移”“需要确认”三组。每一项都写明它是什么、删掉会怎样、能不能恢复。会自动重新生成的缓存直接删除，你自己的文件进回收站。清理后留在本页：底部列出“本次已清理”，不用重新扫描就能接着清理。
 
-**安装版**（`diskmate-<版本>-setup.exe`）
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/clean-dark.jpg">
+  <img src="docs/screenshots/clean-light.jpg" alt="清理后的清理页，列出本次已清理的项">
+</picture>
+
+**增长**：每次读到整盘的扫描都会保存一份各文件夹大小的快照。增长页对比两次快照，列出涨了的文件夹，看清是谁在把 C 盘填满。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/growth-dark.jpg">
+  <img src="docs/screenshots/growth-light.jpg" alt="增长页">
+</picture>
+
+**迁移**：用向导把会持续变大的文件夹（下载、视频、文档等）搬到其他盘，做法和资源管理器里“位置 → 移动”相同；微信、QQ、企业微信的文件给出修改指引。先预览，再复制并核对文件；取消或出错时全部改回原样。迁移可以撤销。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/migrate-dark.jpg">
+  <img src="docs/screenshots/migrate-light.jpg" alt="迁移向导的预览步骤">
+</picture>
+
+**软件**：已安装的程序按占用排序，可以直接打开卸载程序；另列出 AppData 和 ProgramData 里、程序已经不在了的卸载残留。残留只是推测，默认一个都不勾，勾选的进回收站。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/software-dark.jpg">
+  <img src="docs/screenshots/software-light.jpg" alt="软件页">
+</picture>
+
+**空间分布（色块图）**：整盘的色块图，每个文件夹是一块，面积按实际占用，颜色按覆盖它的清理规则。点色块进入下一层，属于清理规则的色块可以打开详情处理。从“磁盘”页打开。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/space-map-dark.jpg">
+  <img src="docs/screenshots/space-map-light.jpg" alt="C 盘的空间分布色块图">
+</picture>
+
+另外：
+
+- **磁盘**：查看其他本地盘，列出最大的文件夹和文件，每个盘各自保存增长快照。
+- **托盘和空间不足提醒**：通知区域图标每 10 分钟看一次 C 盘剩余空间，低于提醒线时弹 Windows 通知；可以开机启动。
+- **操作记录和撤销**：每次操作都有记录，移到回收站的删除和迁移可以在“操作记录”页撤销。
+- **按需申请管理员权限**：diskmate 以普通用户身份运行，只在处理需要管理员权限的项时启动一个以管理员身份运行的辅助程序（见[管理员权限](#管理员权限)）。
+
+## 下载和安装
+
+从 [Releases](https://github.com/GIS-Labs/diskmate/releases) 下载。每个版本有安装版和便携版两种，每个文件旁边同名的 `.sha256` 文件是它的 SHA256 校验值。
+
+**安装版**（`diskmate-v<版本>-setup.exe`）
 
 1. 运行安装程序。为所有用户安装到 `C:\Program Files\diskmate`，安装时需要管理员权限（弹一次 UAC）。装到 Program Files 是因为 diskmate 的辅助程序以管理员身份运行，这里的程序只有管理员能改。安装程序会在开始菜单里加上 diskmate；勾选后也会在桌面放快捷方式。
-2. 卸载：在“设置 > 应用 > 已安装的应用”（“应用和功能”）里卸载，同样需要管理员权限。卸载时会询问是否同时删除 `%LOCALAPPDATA%\diskmate`（配置、日志和操作日志）。
+2. 卸载：在“设置 > 应用 > 已安装的应用”（“应用和功能”）里卸载，同样需要管理员权限。卸载时会询问是否同时删除 `%LOCALAPPDATA%\diskmate`（配置、日志、操作日志和增长快照）。
 
-**便携版**（`diskmate-<版本>-windows-x64.zip`）
+**便携版**（`diskmate-v<版本>-windows-x64.zip`）
 
 1. 解压到任意位置，双击 `diskmate.exe` 即可。不需要安装；规则已编译进程序。`diskmate-helper.exe` 要和 `diskmate.exe` 放在一起：需要管理员权限的项由 diskmate 启动它来处理。辅助程序以管理员身份运行，请把便携版放在可信、其他程序改不了的目录；如果所在目录不需要管理员权限就能修改，diskmate 会在日志里提示。
-2. 卸载：删除解压出来的文件夹即可；如果也不想保留配置、日志和操作日志，再删除 `%LOCALAPPDATA%\diskmate`。
+2. 卸载：如果打开过“开机启动”，先在设置里关掉；然后删除解压出来的文件夹。如果也不想保留配置、日志、操作日志和快照，再删除 `%LOCALAPPDATA%\diskmate`。
 
-安装程序和程序都还没有代码签名。第一次运行时 Windows SmartScreen 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。
-
-有几项需要管理员权限，见[管理员权限](#管理员权限)。处理这几项时，右键 `diskmate.exe`（或开始菜单里的 diskmate）选“以管理员身份运行”，或在操作失败后点“以管理员身份重启”。
+**SmartScreen**：安装程序和程序都还没有代码签名。第一次运行时 Windows SmartScreen 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。
 
 ## 环境要求
 
@@ -109,7 +148,8 @@ diskmate/
 │  ├─ drives/    其他本地盘：列出盘符、整盘扫描、最大文件
 │  └─ helper/    diskmate-helper.exe：按请求执行需要管理员权限的操作
 ├─ rules/        *.toml 规则文件（构建时打包进程序）
-├─ docs/         rules.md：规则文件格式；signing.md：代码签名计划
+├─ docs/         rules.md：规则文件格式；signing.md：代码签名计划；
+│               screenshots/：README 截图；design/：界面设计稿
 ├─ installer/    安装包的 Inno Setup 脚本
 └─ app/          Slint 界面和 diskmate 程序本身
 ```
@@ -125,7 +165,7 @@ diskmate/
 
 设置环境变量 `DISKMATE_DATA_DIR` 可以换成别的目录；设置 `RUST_LOG`（例如 `RUST_LOG=debug`）可以调整日志级别。
 
-配置项：
+配置项（大部分也可以在设置页里改）：
 
 ```toml
 # "auto" 跟随系统语言；"zh" 或 "en" 固定为中文或英文。
@@ -143,6 +183,8 @@ close_to_tray = false
 low_space_gb = 20
 # 每个盘保留的增长快照数，更早的自动删除。
 snapshot_keep = 10
+# 在清理页用“忽略此项，不再提示”隐藏的规则；可以在“设置 > 排除和忽略”里恢复。
+ignored_rules = []
 ```
 
 开机启动默认关闭。打开后，`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `diskmate` 值会运行 `diskmate.exe --tray`，只显示托盘图标。diskmate 已在运行时再次打开，会把已有的窗口调到前面。

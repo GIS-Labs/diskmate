@@ -2,47 +2,104 @@
 
 English | [简体中文](README.zh-CN.md)
 
-diskmate is an open-source cleanup tool for the Windows C: drive. For every
-item that takes up space it tells you what it is and whether it is safe to
-remove, and it can clean up safely, move data to another drive, and undo.
+diskmate is an open-source cleanup tool for the Windows C: drive: it tells
+you what each item taking up space is and whether it can go, cleans up
+safely, moves growing folders to another drive, and can undo.
 
-> Status: v0.1. Download the portable zip from Releases or build it from
-> source (see below). An installer comes with the next release.
+<img src="docs/screenshots/overview-dark.jpg" alt="diskmate overview page: free space on C:, suggestions and the folders that grew most this week">
 
-## What v0.1 does
+> Status: v0.3 preview
+> ([v0.3.0-preview.1](https://github.com/GIS-Labs/diskmate/releases/tag/v0.3.0-preview.1)).
+> Preview releases are for trying out; things may still change. The
+> screenshots show the Chinese interface with sample data; diskmate is in
+> English too.
 
-- **Scan**: measures what each rule matches on drive C: (caches, temp files,
-  chat app files, virtual disks and so on) and shows how much space can be
-  reclaimed. Results are grouped into "Safe to clean", "Better moved to
-  another drive" and "Needs your decision".
-- **Explain**: every item says what it is, what happens if it is removed, and
-  whether it can be recovered, in Chinese or English.
-- **Clean up**: deletes files (caches that are regenerated directly, your
-  own files to the Recycle Bin), runs Windows' own cleanup
-  commands (DISM, `powercfg`, …), and compacts the virtual disks of WSL and
-  Docker Desktop.
-- **Migrate**: moves a folder (for example WeChat or QQ files) to another
-  drive and leaves a directory link in the old place, so programs keep
-  working. It refuses to start while the program that uses the folder (such
-  as WeChat) is still running.
-- **Undo**: every action is recorded in a journal. Deletions to the Recycle
-  Bin and migrations can be undone on the History page ("History and undo").
+## Features
 
-Not in v0.1 yet:
+The screenshots follow your GitHub theme: dark or light.
 
-- A separate elevated helper process. Actions that need administrator rights
-  only work when the whole app runs as administrator (see below).
-- A treemap (colored blocks) view of the drive.
-- An installer.
+**Overview.** Free space on C:, how much it grew last week and when it will
+run low at that pace, the biggest suggestions (each one button) and the
+folders that grew most since the last scan.
 
-## Download and use
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.jpg">
+  <img src="docs/screenshots/overview-light.jpg" alt="Overview page">
+</picture>
 
-Each release on [Releases](https://github.com/GIS-Labs/diskmate/releases)
-has two downloads. Next to each file is a `.sha256` file with its SHA256
-checksum. The installer is published from v0.2 on; v0.1 has the portable zip
-only.
+**Clean.** Scans what each rule matches on C: (caches, temporary files, chat
+app files, virtual disks and so on) and groups it into "Safe to clean",
+"Better moved to another drive" and "Needs your decision". Every item says
+what it is, what happens if it is removed and whether it can be recovered.
+Caches that programs regenerate are deleted directly; your own files go to
+the Recycle Bin. After cleaning you stay on the page: what was cleaned this
+time is listed at the bottom, and you can go on without scanning again.
 
-**Installer** (`diskmate-<version>-setup.exe`)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/clean-dark.jpg">
+  <img src="docs/screenshots/clean-light.jpg" alt="Clean page after cleaning, with the items cleaned this time">
+</picture>
+
+**Growth.** Every scan that reads the whole drive keeps a snapshot of folder
+sizes. The Growth page compares two snapshots and lists the folders that
+grew, so you see what keeps filling up C:.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/growth-dark.jpg">
+  <img src="docs/screenshots/growth-light.jpg" alt="Growth page">
+</picture>
+
+**Migrate.** A wizard moves folders that keep growing (Downloads, Videos,
+Documents, …) to another drive the way Explorer's "Location → Move" does,
+and gives the steps for WeChat, QQ and WeCom files. It shows the preview
+first, copies and checks the files, and puts everything back if it is
+cancelled or fails. Migrations can be undone.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/migrate-dark.jpg">
+  <img src="docs/screenshots/migrate-light.jpg" alt="Migrate wizard, preview step">
+</picture>
+
+**Software.** Installed programs sorted by the space they take, with their
+uninstallers one click away, and folders in AppData and ProgramData left
+over by programs that are gone. Leftovers are only a guess, so none is
+ticked; ticked ones go to the Recycle Bin.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/software-dark.jpg">
+  <img src="docs/screenshots/software-light.jpg" alt="Software page">
+</picture>
+
+**Space map.** A treemap of the whole drive: every folder is a block sized by
+the space it takes and coloured by the cleaning rule that covers it. Click a
+block to go into it; blocks that belong to a rule open its details. It is
+opened from the Disks page.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/space-map-dark.jpg">
+  <img src="docs/screenshots/space-map-light.jpg" alt="Space map of drive C:">
+</picture>
+
+Also:
+
+- **Disks**: the other local drives, their biggest files and folders, and
+  growth snapshots per drive.
+- **Tray and low-space alert**: a notification area icon that checks the
+  free space on C: every 10 minutes and notifies you when it gets low;
+  optionally starts with Windows.
+- **History and undo**: every action is recorded. Recycle Bin deletions and
+  migrations can be undone on the History page.
+- **Administrator rights only when needed**: diskmate runs as a normal user
+  and starts a small helper as administrator only for the items that need
+  it (see [Administrator rights](#administrator-rights)).
+
+## Download and install
+
+Download from [Releases](https://github.com/GIS-Labs/diskmate/releases).
+Each release has an installer and a portable zip; next to each file is a
+`.sha256` file with its SHA256 checksum.
+
+**Installer** (`diskmate-v<version>-setup.exe`)
 
 1. Run the installer. It installs for all users into
    `C:\Program Files\diskmate` and needs administrator rights (one UAC
@@ -50,12 +107,12 @@ only.
    administrator: only administrators can change the programs there. The
    installer adds diskmate to the Start menu and, if you tick the box, to
    the desktop.
-2. To remove diskmate, uninstall it from Settings > Apps > Installed apps
-   ("Apps and features"); this also asks for administrator rights. The
-   uninstaller asks whether to delete `%LOCALAPPDATA%\diskmate` (config,
-   logs and journal) as well.
+2. To uninstall, use Settings > Apps > Installed apps ("Apps and
+   features"); this also asks for administrator rights. The uninstaller asks
+   whether to delete `%LOCALAPPDATA%\diskmate` (config, logs, journal and
+   growth snapshots) as well.
 
-**Portable zip** (`diskmate-<version>-windows-x64.zip`)
+**Portable zip** (`diskmate-v<version>-windows-x64.zip`)
 
 1. Unzip it anywhere and double-click `diskmate.exe`. Nothing is installed;
    the rules are built into the program. Keep `diskmate-helper.exe` next to
@@ -63,17 +120,13 @@ only.
    rights. Because the helper runs as administrator, keep the portable copy
    in a folder you trust that other programs cannot change; diskmate notes
    in its log when its folder can be changed without administrator rights.
-2. To remove diskmate, delete the folder, and `%LOCALAPPDATA%\diskmate` if
-   you want its config, logs and journal gone too.
+2. To remove it, turn off "Start with Windows" in Settings if you turned it
+   on, then delete the folder, and `%LOCALAPPDATA%\diskmate` if you want its
+   config, logs, journal and snapshots gone too.
 
-Neither the installer nor the exe is code-signed yet. On first run Windows
-SmartScreen may say "Windows protected your PC": click **More info**, then
-**Run anyway**.
-
-Some items need administrator rights; see
-[Administrator rights](#administrator-rights). For those, right-click
-`diskmate.exe` (or its Start menu entry) and choose "Run as administrator",
-or use "Restart as administrator" when an action fails.
+**SmartScreen.** Neither the installer nor the program is code-signed yet.
+On first run Windows SmartScreen may say "Windows protected your PC": click
+**More info**, then **Run anyway**.
 
 ## Requirements
 
@@ -186,7 +239,8 @@ diskmate/
 │  ├─ drives/    other local drives: listing them, whole-drive scan, biggest files
 │  └─ helper/    diskmate-helper.exe: runs administrator actions on request
 ├─ rules/        *.toml rule files (built into the program)
-├─ docs/         rules.md: rule file format; signing.md: code signing plan
+├─ docs/         rules.md: rule file format; signing.md: code signing plan;
+│               screenshots/: README screenshots; design/: UI designs
 ├─ installer/    Inno Setup script for the installer
 └─ app/          Slint UI and the diskmate program
 ```
@@ -203,7 +257,7 @@ diskmate/
 Set `DISKMATE_DATA_DIR` to use a different directory. Set `RUST_LOG` (for
 example `RUST_LOG=debug`) to change the log level.
 
-Config options:
+Config options (most can also be changed on the Settings page):
 
 ```toml
 # "auto" follows the system language; "zh" or "en" forces one.
@@ -222,6 +276,9 @@ close_to_tray = false
 low_space_gb = 20
 # Growth snapshots kept per drive; older ones are deleted.
 snapshot_keep = 10
+# Rules hidden with "Ignore, don't show again" on the Clean page;
+# restore them in Settings > Excluded and ignored.
+ignored_rules = []
 ```
 
 Starting with Windows is off by default. When it is on, the
