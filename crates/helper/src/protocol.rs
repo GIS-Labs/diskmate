@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape. diskmate and the helper ship
 /// together, so they only ever talk to the same version.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Largest message either side accepts, in bytes.
 pub const MAX_MESSAGE: usize = 16 << 20;
@@ -76,15 +76,28 @@ pub enum Response {
     /// The scan is complete; `root` holds the files directly in the root.
     ScanFinished {
         root: WireUsage,
+        /// The root's own files by kind, as in [`WireNode`].
+        #[serde(default)]
+        root_kinds: WireKinds,
         skipped: Vec<(PathBuf, String)>,
         elapsed_ms: u64,
     },
 }
 
-/// One directory of a scanned tree: parent node, name, and the files
-/// directly inside it. Sent as a JSON array to keep messages small.
+/// One directory of a scanned tree: parent node, name, the files directly
+/// inside it, and their space by kind. Sent as a JSON array to keep
+/// messages small.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WireNode(pub u32, pub String, pub WireUsage);
+pub struct WireNode(
+    pub u32,
+    pub String,
+    pub WireUsage,
+    #[serde(default)] pub WireKinds,
+);
+
+/// Space of files by kind: `(kind index, KiB)` for the kinds present (see
+/// `diskmate_scan::KindSizes`).
+pub type WireKinds = Vec<(u8, u32)>;
 
 /// Files, logical bytes and on-disk bytes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use diskmate_scan::{scan, CancelToken, ScanError, ScanOptions, Usage};
+use diskmate_scan::{scan, CancelToken, FileKind, ScanError, ScanOptions, Usage};
 
 fn write(path: &Path, len: usize) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -347,4 +347,48 @@ fn files_windows_compressed_count_with_their_stored_size() {
     let all = output.tree.node(output.tree.root()).total;
     assert_eq!(all.logical, 3_100_000);
     assert!(all.allocated < all.logical / 4, "{all:?}");
+}
+
+#[test]
+fn records_the_space_of_each_kind_of_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(&root.join("media/clip.mp4"), 70000);
+    write(&root.join("media/photo.JPG"), 3000);
+    write(&root.join("media/notes"), 10);
+
+    let output = scan(&ScanOptions::new(root), &CancelToken::new(), |_| {}).unwrap();
+    let tree = &output.tree;
+    assert!(tree.has_kinds());
+    let media = tree.find(&root.join("media")).unwrap();
+    let kinds = tree.kinds(media);
+    let own = tree.node(media).own.allocated;
+    assert_eq!(kinds.dominant(), Some(FileKind::Video));
+    assert!(kinds.bytes(FileKind::Video) >= 70000);
+    assert!(kinds.bytes(FileKind::Image) >= 3000);
+    assert!(kinds.bytes(FileKind::Other) > 0);
+    let counted: u64 = FileKind::ALL.iter().map(|&k| kinds.bytes(k)).sum();
+    // Whole KiB per file, so at most 1 KiB more per file.
+    assert!(
+        counted >= own && counted <= own + 3 * 1024,
+        "{counted} {own}"
+    );
+    assert!(tree.kinds(tree.root()).is_empty());
+}
+
+#[test]
+fn files_of_no_known_kind_in_cache_folders_are_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(&root.join("Browser/Cache/Cache_Data/f_000001"), 9000);
+    write(&root.join("Browser/Cache/Cache_Data/index.png"), 100);
+    write(&root.join("Browser/Profile/f_000002"), 500);
+
+    let output = scan(&ScanOptions::new(root), &CancelToken::new(), |_| {}).unwrap();
+    let tree = &output.tree;
+    let data = tree.find(&root.join("Browser/Cache/Cache_Data")).unwrap();
+    assert!(tree.kinds(data).bytes(FileKind::Cache) >= 9000);
+    assert!(tree.kinds(data).bytes(FileKind::Image) > 0);
+    let profile = tree.find(&root.join("Browser/Profile")).unwrap();
+    assert_eq!(tree.kinds(profile).dominant(), Some(FileKind::Other));
 }

@@ -20,7 +20,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use diskmate_scan::mft::{self, MftError};
-use diskmate_scan::{CancelToken, DirTree, Progress, ScanOptions, ScanOutput, Skipped, Usage};
+use diskmate_scan::{
+    CancelToken, DirTree, KindSizes, NodeId, Progress, ScanOptions, ScanOutput, Skipped, Usage,
+};
 
 use crate::protocol::{FailureKind, Request, Response, WireNode, WireUsage};
 
@@ -117,16 +119,19 @@ fn usage(wire: &WireUsage) -> Usage {
 pub fn messages(output: &ScanOutput) -> Vec<Response> {
     let tree = &output.tree;
     let nodes = tree.nodes();
-    let mut messages: Vec<Response> = nodes[1..]
+    let ids: Vec<NodeId> = tree.ids().skip(1).collect();
+    let mut messages: Vec<Response> = ids
         .chunks(NODES_PER_MESSAGE)
         .map(|chunk| Response::ScanNodes {
             nodes: chunk
                 .iter()
-                .map(|node| {
+                .map(|&id| {
+                    let node = tree.node(id);
                     WireNode(
                         node.parent.map_or(0, |p| p.index() as u32),
                         node.name.to_string_lossy().into_owned(),
                         wire(&node.own),
+                        tree.kinds(id).to_pairs(),
                     )
                 })
                 .collect(),
@@ -134,6 +139,7 @@ pub fn messages(output: &ScanOutput) -> Vec<Response> {
         .collect();
     messages.push(Response::ScanFinished {
         root: wire(&nodes[0].own),
+        root_kinds: tree.kinds(tree.root()).to_pairs(),
         skipped: output
             .skipped
             .iter()
@@ -171,6 +177,8 @@ pub enum ScanFailure {
 pub struct Receiver {
     root: PathBuf,
     nodes: Vec<(usize, OsString, Usage)>,
+    /// Space by kind of each node in `nodes`.
+    kinds: Vec<KindSizes>,
     progress: Progress,
 }
 
@@ -180,6 +188,7 @@ impl Receiver {
         Receiver {
             root: root.to_path_buf(),
             nodes: Vec::new(),
+            kinds: Vec::new(),
             progress: Progress {
                 current_dir: root.to_path_buf(),
                 ..Progress::default()
@@ -203,20 +212,27 @@ impl Receiver {
                 Ok(Step::Progress(self.progress.clone()))
             }
             Response::ScanNodes { nodes } => {
-                self.nodes
-                    .extend(nodes.into_iter().map(|WireNode(parent, name, own)| {
-                        (parent as usize, name.into(), usage(&own))
-                    }));
+                for WireNode(parent, name, own, kinds) in nodes {
+                    self.nodes.push((parent as usize, name.into(), usage(&own)));
+                    self.kinds.push(KindSizes::from_pairs(&kinds));
+                }
                 Ok(Step::More)
             }
             Response::ScanFinished {
                 root,
+                root_kinds,
                 skipped,
                 elapsed_ms,
             } => {
                 let nodes = std::mem::take(&mut self.nodes);
-                let tree = DirTree::from_nodes(&self.root, usage(&root), nodes)
+                let mut tree = DirTree::from_nodes(&self.root, usage(&root), nodes)
                     .map_err(|e| ScanFailure::Unexpected(e.to_string()))?;
+                let kinds = std::mem::take(&mut self.kinds);
+                let ids: Vec<NodeId> = tree.ids().collect();
+                tree.set_kinds(tree.root(), KindSizes::from_pairs(&root_kinds));
+                for (id, kinds) in ids.into_iter().skip(1).zip(kinds) {
+                    tree.set_kinds(id, kinds);
+                }
                 Ok(Step::Done(ScanOutput {
                     tree,
                     skipped: skipped
@@ -259,8 +275,18 @@ mod tests {
             logical: 7,
             allocated: 8192,
         };
+        let mut tree = DirTree::from_nodes(root, own, nodes).unwrap();
+        let ids: Vec<NodeId> = tree.ids().collect();
+        for (i, id) in ids.into_iter().enumerate() {
+            let mut kinds = KindSizes::default();
+            kinds.add(diskmate_scan::FileKind::ALL[i % 9], 4096);
+            if i % 3 == 0 {
+                kinds.add(diskmate_scan::FileKind::Video, 8192);
+            }
+            tree.set_kinds(id, kinds);
+        }
         ScanOutput {
-            tree: DirTree::from_nodes(root, own, nodes).unwrap(),
+            tree,
             skipped: vec![Skipped {
                 path: root.to_path_buf(),
                 reason: "3 MFT records could not be read".into(),
@@ -294,6 +320,10 @@ mod tests {
                 (&b.name, b.parent, b.own, b.total)
             );
         }
+        for id in output.tree.ids() {
+            assert_eq!(back.tree.kinds(id), output.tree.kinds(id));
+        }
+        assert!(!back.tree.kinds(back.tree.root()).is_empty());
         assert_eq!(back.skipped, output.skipped);
         assert_eq!(back.elapsed, output.elapsed);
     }
@@ -331,12 +361,18 @@ mod tests {
         let mut receiver = Receiver::new(Path::new(r"C:\"));
         receiver
             .accept(Response::ScanNodes {
-                nodes: vec![WireNode(5, "orphan".into(), WireUsage::default())],
+                nodes: vec![WireNode(
+                    5,
+                    "orphan".into(),
+                    WireUsage::default(),
+                    Vec::new(),
+                )],
             })
             .unwrap();
         let err = receiver
             .accept(Response::ScanFinished {
                 root: WireUsage::default(),
+                root_kinds: Vec::new(),
                 skipped: vec![],
                 elapsed_ms: 0,
             })

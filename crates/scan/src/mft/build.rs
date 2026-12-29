@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::record::{Record, Stream, FIRST_NORMAL, ROOT};
+use crate::kinds::FileKind;
 use crate::size::round_up;
 use crate::tree::{DirTree, NodeId, Usage};
 use crate::{Excludes, NOT_FULLY_ALLOCATED};
@@ -22,6 +23,8 @@ const SURROGATE: u8 = 4;
 #[derive(Debug, Clone, Copy, Default)]
 struct Entry {
     flags: u8,
+    /// [`FileKind`] index + 1 from the first name seen; 0 for none.
+    kind: u8,
     attributes: u32,
     data: Option<Stream>,
     wof: Option<Stream>,
@@ -94,6 +97,9 @@ impl Records {
         // does not say whether the file is a directory, so keep its names.
         let keep_names = record.is_dir || record.base.is_some();
         for name in record.names {
+            if entry.kind == 0 && !record.is_dir {
+                entry.kind = FileKind::of_utf16(&name.name) as u8 + 1;
+            }
             let Ok(parent) = u32::try_from(name.parent) else {
                 continue;
             };
@@ -215,8 +221,12 @@ impl Records {
             let (true, Some(dir)) = (complete, dir) else {
                 continue;
             };
-            let usage = usage(&self.entry(group[0].record), cluster_size);
+            let entry = self.entry(group[0].record);
+            let usage = usage(&entry, cluster_size);
             tree.add_file(dir, &usage);
+            let kind = FileKind::from_index(usize::from(entry.kind).wrapping_sub(1))
+                .unwrap_or(FileKind::Other);
+            tree.add_kind(dir, kind, usage.allocated);
         }
         tree.aggregate();
         tree
@@ -291,7 +301,7 @@ mod tests {
     ///   a\            (30)
     ///     b\          (31)  x.bin 5000, h (linked with a\h2)
     ///     h2
-    ///   c\            (32)  y.bin 100
+    ///   c\            (32)  y.mp4 100
     ///   link\         (33)  junction, holds z.bin
     ///   $Extend metadata (11) holding $UsnJrnl
     fn volume() -> Records {
@@ -312,7 +322,7 @@ mod tests {
         );
         r.add(41, file(&[(31, "x.bin")], 5000));
         r.add(42, file(&[(31, "h"), (30, "h2")], 10_000));
-        r.add(43, file(&[(32, "y.bin")], 100));
+        r.add(43, file(&[(32, "y.mp4")], 100));
         r.add(44, file(&[(33, "z.bin")], 7));
         r
     }
@@ -328,10 +338,17 @@ mod tests {
         // R, a, b, c: no $Extend, no junction.
         assert_eq!(tree.len(), 4);
         let all = tree.node(tree.root()).total;
-        assert_eq!(all.files, 3, "x.bin, h (once), y.bin");
+        assert_eq!(all.files, 3, "x.bin, h (once), y.mp4");
         assert_eq!(all.logical, 5000 + 10_000 + 100);
         assert_eq!(all.allocated, 8192 + 12_288 + 4096);
         assert!(tree.find(Path::new(r"R/link")).is_none());
+        // Kinds from the names: x.bin is a program file, h has none.
+        let c = tree.find(Path::new("R/c")).unwrap();
+        assert_eq!(tree.kinds(c).bytes(FileKind::Video), 4096);
+        let b = tree.find(Path::new("R/a/b")).unwrap();
+        assert_eq!(tree.kinds(b).bytes(FileKind::Program), 8192);
+        let a = tree.find(Path::new("R/a")).unwrap();
+        assert_eq!(tree.kinds(a).bytes(FileKind::Other), 12_288);
     }
 
     #[test]
@@ -380,6 +397,7 @@ mod tests {
     #[test]
     fn sizes_follow_the_walk() {
         let plain = Entry {
+            kind: 0,
             flags: IN_USE,
             attributes: 0x20,
             data: Some(Stream {
