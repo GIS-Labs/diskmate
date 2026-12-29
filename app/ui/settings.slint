@@ -14,6 +14,9 @@ export global AppSettings {
     in property <[string]> exclude-dirs;
     in property <[IgnoredItem]> ignored;
     in property <int> snapshot-keep: 10;
+    // Size of the newest snapshot of C:, such as "266 KB"; empty before
+    // the first one.
+    in property <string> snapshot-size;
     in property <string> version;
     // Why the last folder could not be added to the excluded list.
     in property <string> exclude-error;
@@ -127,6 +130,19 @@ export component SettingsPage inherits Rectangle {
     // The threshold to come back to when the alert is turned on again.
     property <int> last-threshold: 20;
     property <string> new-exclude;
+    // The appearance and language choices sit in three columns of one
+    // width, wide enough for the longest label, so both rows line up.
+    property <length> choice-gap: 20px;
+    property <length> choice-width: 24px + max(
+        max(measure-follow.preferred-width, measure-dark.preferred-width),
+        max(measure-light.preferred-width, max(measure-zh.preferred-width, measure-en.preferred-width)));
+
+    // Labels measured for choice-width; never shown.
+    measure-follow := Text { text: @tr("Follow Windows"); font-size: Theme.body; visible: false; }
+    measure-dark := Text { text: @tr("Dark"); font-size: Theme.body; visible: false; }
+    measure-light := Text { text: @tr("Light"); font-size: Theme.body; visible: false; }
+    measure-zh := Text { text: "简体中文"; font-size: Theme.body; visible: false; }
+    measure-en := Text { text: "English"; font-size: Theme.body; visible: false; }
 
     VerticalLayout {
         padding-left: 8px;
@@ -215,20 +231,11 @@ export component SettingsPage inherits Rectangle {
                                 icon: Icons.power;
                                 title: @tr("Start with Windows");
                                 detail: @tr("Starts only the tray icon; the window stays closed");
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    Text {
-                                        text: BackgroundSettings.autostart ? @tr("On") : @tr("Off");
-                                        font-size: Theme.caption;
-                                        color: Theme.text-3;
-                                        vertical-alignment: center;
-                                    }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Toggle {
-                                            on: BackgroundSettings.autostart;
-                                            toggled(on) => { BackgroundSettings.set-autostart(on); }
-                                        }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Toggle {
+                                        on: BackgroundSettings.autostart;
+                                        toggled(on) => { BackgroundSettings.set-autostart(on); }
                                     }
                                 }
                             }
@@ -243,18 +250,21 @@ export component SettingsPage inherits Rectangle {
                                 icon: Icons.theme;
                                 title: @tr("Appearance");
                                 HorizontalLayout {
-                                    spacing: 14px;
+                                    spacing: root.choice-gap;
                                     Radio {
+                                        width: root.choice-width;
                                         text: @tr("Follow Windows");
                                         checked: Theme.mode == 0;
                                         clicked => { root.theme-picked(0); }
                                     }
                                     Radio {
+                                        width: root.choice-width;
                                         text: @tr("Dark");
                                         checked: Theme.mode == 1;
                                         clicked => { root.theme-picked(1); }
                                     }
                                     Radio {
+                                        width: root.choice-width;
                                         text: @tr("Light");
                                         checked: Theme.mode == 2;
                                         clicked => { root.theme-picked(2); }
@@ -266,18 +276,21 @@ export component SettingsPage inherits Rectangle {
                                 title: @tr("Language");
                                 detail: @tr("Applies after diskmate restarts");
                                 HorizontalLayout {
-                                    spacing: 14px;
+                                    spacing: root.choice-gap;
                                     Radio {
-                                        text: @tr("System");
+                                        width: root.choice-width;
+                                        text: @tr("Follow Windows");
                                         checked: AppSettings.language == 0;
                                         clicked => { AppSettings.set-language(0); }
                                     }
                                     Radio {
+                                        width: root.choice-width;
                                         text: "简体中文";
                                         checked: AppSettings.language == 1;
                                         clicked => { AppSettings.set-language(1); }
                                     }
                                     Radio {
+                                        width: root.choice-width;
                                         text: "English";
                                         checked: AppSettings.language == 2;
                                         clicked => { AppSettings.set-language(2); }
@@ -383,7 +396,7 @@ export component SettingsPage inherits Rectangle {
                                 first: true;
                                 icon: Icons.history;
                                 title: @tr("Keep the last scans");
-                                detail: @tr("About 2 MB each, kept on this computer");
+                                detail: AppSettings.snapshot-size != "" ? @tr("About {} each, kept on this computer", AppSettings.snapshot-size) : @tr("Kept on this computer");
                                 VerticalLayout {
                                     alignment: center;
                                     NumberBox {
@@ -398,13 +411,13 @@ export component SettingsPage inherits Rectangle {
                             SettingRow {
                                 icon: Icons.info;
                                 title: "diskmate " + AppSettings.version;
-                                detail: @tr("MIT / Apache-2.0 · reads data on this computer only, never goes online");
+                                detail: @tr("MIT / Apache-2.0 · reads data on this computer only, never goes online. \"See new versions\" opens your browser.");
                                 HorizontalLayout {
                                     spacing: 4px;
                                     VerticalLayout {
                                         alignment: center;
                                         LinkButton {
-                                            text: @tr("Check for updates");
+                                            text: @tr("See new versions");
                                             clicked => { AppSettings.check-update(); }
                                         }
                                     }
