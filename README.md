@@ -6,13 +6,12 @@ diskmate is an open-source cleanup tool for the Windows C: drive: it tells
 you what each item taking up space is and whether it can go, cleans up
 safely, moves growing folders to another drive, and can undo.
 
-<img src="docs/screenshots/overview-dark.jpg" alt="diskmate overview page: free space on C:, suggestions and the folders that grew most this week">
+<img src="docs/screenshots/en/overview-dark.jpg" alt="diskmate overview page: free space on C:, suggestions and the folders that grew most this week">
 
 > Status: v0.3 preview
 > ([v0.3.0-preview.1](https://github.com/GIS-Labs/diskmate/releases/tag/v0.3.0-preview.1)).
 > Preview releases are for trying out; things may still change. The
-> screenshots show the Chinese interface with sample data; diskmate is in
-> English too.
+> screenshots show sample data; diskmate is in Chinese too.
 
 ## Features
 
@@ -23,8 +22,8 @@ run low at that pace, the biggest suggestions (each one button) and the
 folders that grew most since the last scan.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.jpg">
-  <img src="docs/screenshots/overview-light.jpg" alt="Overview page">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/overview-dark.jpg">
+  <img src="docs/screenshots/en/overview-light.jpg" alt="Overview page">
 </picture>
 
 **Clean.** Scans what each rule matches on C: (caches, temporary files, chat
@@ -36,8 +35,8 @@ the Recycle Bin. After cleaning you stay on the page: what was cleaned this
 time is listed at the bottom, and you can go on without scanning again.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/clean-dark.jpg">
-  <img src="docs/screenshots/clean-light.jpg" alt="Clean page after cleaning, with the items cleaned this time">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/clean-dark.jpg">
+  <img src="docs/screenshots/en/clean-light.jpg" alt="Clean page after cleaning, with the items cleaned this time">
 </picture>
 
 **Growth.** Every scan that reads the whole drive keeps a snapshot of folder
@@ -45,8 +44,8 @@ sizes. The Growth page compares two snapshots and lists the folders that
 grew, so you see what keeps filling up C:.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/growth-dark.jpg">
-  <img src="docs/screenshots/growth-light.jpg" alt="Growth page">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/growth-dark.jpg">
+  <img src="docs/screenshots/en/growth-light.jpg" alt="Growth page">
 </picture>
 
 **Migrate.** A wizard moves folders that keep growing (Downloads, Videos,
@@ -56,8 +55,8 @@ first, copies and checks the files, and puts everything back if it is
 cancelled or fails. Migrations can be undone.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/migrate-dark.jpg">
-  <img src="docs/screenshots/migrate-light.jpg" alt="Migrate wizard, preview step">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/migrate-dark.jpg">
+  <img src="docs/screenshots/en/migrate-light.jpg" alt="Migrate wizard, preview step">
 </picture>
 
 **Software.** Installed programs sorted by the space they take, with their
@@ -66,8 +65,8 @@ over by programs that are gone. Leftovers are only a guess, so none is
 ticked; ticked ones go to the Recycle Bin.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/software-dark.jpg">
-  <img src="docs/screenshots/software-light.jpg" alt="Software page">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/software-dark.jpg">
+  <img src="docs/screenshots/en/software-light.jpg" alt="Software page">
 </picture>
 
 **Space map.** A treemap of the whole drive: every folder is a block sized by
@@ -78,8 +77,8 @@ its details and its ten biggest items, double-click or click a striped block
 to go in. It is opened from the Disks page.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/space-map-dark.jpg">
-  <img src="docs/screenshots/space-map-light.jpg" alt="Space map of drive C:">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/space-map-dark.jpg">
+  <img src="docs/screenshots/en/space-map-light.jpg" alt="Space map of drive C:">
 </picture>
 
 Also:
@@ -242,7 +241,8 @@ diskmate/
 │  └─ helper/    diskmate-helper.exe: runs administrator actions on request
 ├─ rules/        *.toml rule files (built into the program)
 ├─ docs/         rules.md: rule file format; signing.md: code signing plan;
-│               screenshots/: README screenshots; design/: UI designs
+│               screenshots/: README screenshots (en/: English);
+│               design/: UI designs
 ├─ installer/    Inno Setup script for the installer
 └─ app/          Slint UI and the diskmate program
 ```
