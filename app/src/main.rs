@@ -104,7 +104,7 @@ fn main() -> Result<()> {
         store.clone(),
     );
     window::install(&window, store);
-    preview::apply(&window);
+    preview::apply(&window, lang);
 
     preview::measure(&window, started);
 

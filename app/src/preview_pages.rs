@@ -1,10 +1,12 @@
 //! Sample data of the growth, migrate, software and disks pages for
 //! `DISKMATE_PREVIEW` (see [`crate::preview`]): the design's example
 //! figures, so that the app and docs/design/v0.3 can be compared page by
-//! page. Nothing is read or changed.
+//! page. Nothing is read or changed. Texts with Chinese in them are
+//! `(Chinese, English)` pairs, like in [`crate::preview`].
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use crate::preview::{l, pick};
 use crate::{
     AppLine, AppWindow, ChartDot, ChatPick, DiskCard, DiskFile, DiskFolder, DisksData, DrivePick,
     FolderPick, GrowthData, GrowthLine, LeftoverLine, MenuItem, MigrateData, MovePlan, MoveState,
@@ -31,10 +33,14 @@ pub fn apply(w: &AppWindow, page: &str) -> Option<i32> {
             growth(w);
             let data = w.global::<GrowthData>();
             data.set_state(2);
-            data.set_note(s("C 盘 · 有 1 份快照"));
-            data.set_empty_title(s("再拍一次才能对比增长"));
-            data.set_empty_text(s(
+            data.set_note(l("C 盘 · 有 1 份快照", "C: · 1 snapshot"));
+            data.set_empty_title(l(
+                "再拍一次才能对比增长",
+                "Take one more snapshot to see the growth",
+            ));
+            data.set_empty_text(l(
                 "已有一份快照（今天 09:12）。过几天再拍一次，或者再做一次能读到整个盘的扫描，这里就会列出涨得最多的文件夹。",
+                "There is one snapshot (Today 09:12). Take another in a few days, or scan with administrator rights, and the folders that grew the most show here.",
             ));
             Some(2)
         }
@@ -42,18 +48,21 @@ pub fn apply(w: &AppWindow, page: &str) -> Option<i32> {
             growth(w);
             let data = w.global::<GrowthData>();
             data.set_state(1);
-            data.set_note(s("C 盘 · 还没有快照"));
-            data.set_empty_title(s("还没有可以对比的快照"));
-            data.set_empty_text(s(
+            data.set_note(l("C 盘 · 还没有快照", "C: · no snapshot yet"));
+            data.set_empty_title(l("还没有可以对比的快照", "No snapshot to compare yet"));
+            data.set_empty_text(l(
                 "普通扫描只读清理规则用到的文件夹，拿不到整个盘的目录树，所以不会留下快照。",
+                "A normal scan only reads the folders the cleaning rules need, not the whole drive, so it leaves no snapshot.",
             ));
             data.set_taking(true);
-            data.set_take_title(s(
+            data.set_take_title(l(
                 "没有授权，正在逐个文件夹读取 C 盘，要几分钟，可以随时取消",
+                "No administrator rights: reading C: folder by folder, this takes a few minutes",
             ));
             data.set_take_fraction(0.42);
-            data.set_take_detail(s(
+            data.set_take_detail(l(
                 r"41.2 万 个文件 · 82.1 GB · C:\Users\alex\AppData\Local\Microsoft\Edge",
+                r"412,000 files · 82.1 GB · C:\Users\alex\AppData\Local\Microsoft\Edge",
             ));
             Some(2)
         }
@@ -78,9 +87,12 @@ pub fn apply(w: &AppWindow, page: &str) -> Option<i32> {
                 line.uninstalling = true;
                 data.get_apps().set_row_data(1, line);
             }
-            data.set_message(s("已卸载「Docker Desktop」，发现 2 个可能的残留"));
+            data.set_message(l(
+                "已卸载「Docker Desktop」，发现 2 个可能的残留",
+                "Uninstalled Docker Desktop. Found 2 possible leftovers",
+            ));
             data.set_message_ok(true);
-            data.set_message_link(s("查看卸载残留"));
+            data.set_message_link(l("查看卸载残留", "Show leftovers"));
             Some(4)
         }
         "disks" => {
@@ -91,10 +103,16 @@ pub fn apply(w: &AppWindow, page: &str) -> Option<i32> {
     }
 }
 
+/// A `(Chinese, English)` pair of sample texts.
+type Pair = (&'static str, &'static str);
+
 fn growth(w: &AppWindow) {
     let data = w.global::<GrowthData>();
     data.set_state(3);
-    data.set_note(s("C 盘 · 和上次快照对比"));
+    data.set_note(l(
+        "C 盘 · 和上次快照对比",
+        "C: · compared with the previous snapshot",
+    ));
     data.set_drive(s("C:"));
     data.set_drives(model(vec![
         MenuItem {
@@ -110,12 +128,15 @@ fn growth(w: &AppWindow) {
             enabled: true,
         },
     ]));
-    data.set_pair(s("12月20日 18:30 → 今天 09:12"));
+    data.set_pair(l(
+        "12月20日 18:30 → 今天 09:12",
+        "Dec 20 18:30 → Today 09:12",
+    ));
     data.set_used_delta(s("+5.9 GB"));
     data.set_used_range(s("189.9 GB → 195.8 GB"));
     data.set_top_name(s("Downloads"));
-    data.set_top_detail(s("+2.1 GB，+9.9%"));
-    data.set_new_count(s("1 个"));
+    data.set_top_detail(l("+2.1 GB，+9.9%", "+2.1 GB, +9.9%"));
+    data.set_new_count(l("1 个", "1"));
     data.set_new_detail(s("ms-playwright 980 MB"));
     let used = [
         186.0, 186.4, 186.9, 187.6, 188.0, 188.9, 189.3, 189.9, 191.0, 195.8,
@@ -141,7 +162,7 @@ fn growth(w: &AppWindow) {
         .collect(),
     ));
     data.set_alert_y(y(alert) as f32);
-    data.set_alert_label(s("剩余 20 GB 提醒线"));
+    data.set_alert_label(l("剩余 20 GB 提醒线", "20 GB free alert line"));
     let row = |path: &str, before: &str, after: &str, delta: &str, bar, pct: &str, new, action| {
         GrowthLine {
             path: s(path),
@@ -260,75 +281,87 @@ fn growth(w: &AppWindow) {
 
 fn migrate(w: &AppWindow, page: &str) {
     let data = w.global::<MigrateData>();
-    let folder = |name: &str, path: &str, files: &str, size: &str, checked, icon| FolderPick {
-        name: s(name),
+    let folder = |name, path: &str, files, size: &str, checked, icon| FolderPick {
+        name: s(pick(name)),
         path: s(path),
-        files: s(files),
+        files: s(pick(files)),
         size: s(size),
         checked,
         icon,
     };
     data.set_folders(model(vec![
         folder(
-            "下载",
+            ("下载", "Downloads"),
             r"C:\Users\alex\Downloads",
-            "1,862 个文件",
+            ("1,862 个文件", "1,862 files"),
             "23.4 GB",
             true,
             0,
         ),
         folder(
-            "视频",
+            ("视频", "Videos"),
             r"C:\Users\alex\Videos",
-            "214 个文件",
+            ("214 个文件", "214 files"),
             "18.7 GB",
             true,
             1,
         ),
         folder(
-            "文档",
+            ("文档", "Documents"),
             r"C:\Users\alex\Documents",
-            "9,431 个文件",
+            ("9,431 个文件", "9,431 files"),
             "12.8 GB",
             false,
             2,
         ),
         folder(
-            "图片",
+            ("图片", "Pictures"),
             r"C:\Users\alex\Pictures",
-            "3,120 个文件",
+            ("3,120 个文件", "3,120 files"),
             "6.2 GB",
             false,
             3,
         ),
         folder(
-            "桌面",
+            ("桌面", "Desktop"),
             r"C:\Users\alex\Desktop",
-            "96 个文件",
+            ("96 个文件", "96 files"),
             "4.1 GB",
             false,
             4,
         ),
         folder(
-            "音乐",
+            ("音乐", "Music"),
             r"C:\Users\alex\Music",
-            "188 个文件",
+            ("188 个文件", "188 files"),
             "900 MB",
             false,
             5,
         ),
     ]));
-    let chat = |name: &str, path: &str, size: &str| ChatPick {
-        name: s(name),
+    let chat = |name, path: &str, size: &str| ChatPick {
+        name: s(pick(name)),
         path: s(path),
         size: s(size),
     };
     data.set_chats(model(vec![
-        chat("微信", r"C:\Users\alex\Documents\WeChat Files", "8.4 GB"),
-        chat("QQ", r"C:\Users\alex\Documents\Tencent Files", "1.2 GB"),
-        chat("企业微信", r"C:\Users\alex\Documents\WXWork", "620 MB"),
+        chat(
+            ("微信", "WeChat"),
+            r"C:\Users\alex\Documents\WeChat Files",
+            "8.4 GB",
+        ),
+        chat(
+            ("QQ", "QQ"),
+            r"C:\Users\alex\Documents\Tencent Files",
+            "1.2 GB",
+        ),
+        chat(
+            ("企业微信", "WeCom"),
+            r"C:\Users\alex\Documents\WXWork",
+            "620 MB",
+        ),
     ]));
-    data.set_picked(s("已选 2 个 · 42.1 GB"));
+    data.set_picked(l("已选 2 个 · 42.1 GB", "2 picked · 42.1 GB"));
     data.set_can_next(true);
     let drive =
         |name: &str, free: &str, used, adds, after: &str, enabled, reason: &str, kind| DrivePick {
@@ -343,33 +376,36 @@ fn migrate(w: &AppWindow, page: &str) {
         };
     data.set_drives(model(vec![
         drive(
-            "D: 数据",
-            "剩余 612 GB / 931 GB",
+            pick(("D: 数据", "D: Data")),
+            pick(("剩余 612 GB / 931 GB", "612 GB free of 931 GB")),
             0.34,
             0.045,
-            "迁移后剩余 570 GB",
+            pick(("迁移后剩余 570 GB", "570 GB free after the move")),
             true,
             "",
             0,
         ),
         drive(
-            "E: 工作",
-            "剩余 88.5 GB / 465 GB",
+            pick(("E: 工作", "E: Work")),
+            pick(("剩余 88.5 GB / 465 GB", "88.5 GB free of 465 GB")),
             0.81,
             0.09,
-            "迁移后剩余 46.4 GB",
+            pick(("迁移后剩余 46.4 GB", "46.4 GB free after the move")),
             true,
             "",
             0,
         ),
         drive(
-            "F: U 盘",
-            "剩余 31 GB / 58.6 GB",
+            pick(("F: U 盘", "F: USB drive")),
+            pick(("剩余 31 GB / 58.6 GB", "31 GB free of 58.6 GB")),
             0.47,
             0.0,
             "",
             false,
-            "可移动盘拔掉后文件夹会找不到，不能作为目标",
+            pick((
+                "可移动盘拔掉后文件夹会找不到，不能作为目标",
+                "A removable drive cannot be the target: the folders are lost when it is unplugged",
+            )),
             1,
         ),
         drive(
@@ -379,49 +415,66 @@ fn migrate(w: &AppWindow, page: &str) {
             0.0,
             "",
             false,
-            "网络盘断开后文件夹会找不到，不能作为目标",
+            pick((
+                "网络盘断开后文件夹会找不到，不能作为目标",
+                "A network drive cannot be the target: the folders are lost when it disconnects",
+            )),
             2,
         ),
     ]));
     data.set_drive(0);
-    data.set_need(s(
+    data.set_need(l(
         r"需要 42.1 GB。迁移后的位置：D:\Users\alex\Downloads、D:\Users\alex\Videos，可以改。",
+        r"42.1 GB needed. New locations: D:\Users\alex\Downloads, D:\Users\alex\Videos (you can change them).",
     ));
-    data.set_names(model(vec![s("下载"), s("视频")]));
+    data.set_names(model(vec![l("下载", "Downloads"), l("视频", "Videos")]));
     data.set_destinations(model(vec![
         s(r"D:\Users\alex\Downloads"),
         s(r"D:\Users\alex\Videos"),
     ]));
     data.set_plans(model(vec![
         MovePlan {
-            name: s("下载"),
+            name: l("下载", "Downloads"),
             from: s(r"C:\Users\alex\Downloads"),
             to: s(r"D:\Users\alex\Downloads"),
             files: s("1,862"),
             size: s("23.4 GB"),
         },
         MovePlan {
-            name: s("视频"),
+            name: l("视频", "Videos"),
             from: s(r"C:\Users\alex\Videos"),
             to: s(r"D:\Users\alex\Videos"),
             files: s("214"),
             size: s("18.7 GB"),
         },
     ]));
-    data.set_system_free_label(s("C 盘剩余（清空回收站后）"));
-    data.set_system_free(s("41.2 GB → 83.3 GB"));
-    data.set_target_free_label(s("D 盘剩余"));
-    data.set_target_free(s("612 GB → 570 GB"));
-    data.set_eta(s("约 6 分钟"));
-    data.set_how_copy(s("把文件复制到 D 盘，显示进度"));
-    data.set_how_files(s("处理 C 盘上的原文件（下面选）；写入操作记录，可以撤销"));
-    data.set_cleanup(0);
-    data.set_close_hint(s("迁移中用到这些文件夹的程序最好先关掉"));
-    data.set_safe_text(s(
-        "取消或出错时会把文件夹位置改回去，并删除 D 盘上已复制的部分。",
+    data.set_system_free_label(l(
+        "C 盘剩余（清空回收站后）",
+        "Free on C: (after emptying the Recycle Bin)",
     ));
-    let state = |name: &str, detail: &str, size: &str, state, icon, path: &str| MoveState {
-        name: s(name),
+    data.set_system_free(s("41.2 GB → 83.3 GB"));
+    data.set_target_free_label(l("D 盘剩余", "Free on D:"));
+    data.set_target_free(s("612 GB → 570 GB"));
+    data.set_eta(l("约 6 分钟", "about 6 minutes"));
+    data.set_how_copy(l(
+        "把文件复制到 D 盘，显示进度",
+        "Copy the files to D:, with progress",
+    ));
+    data.set_how_files(l(
+        "处理 C 盘上的原文件（下面选）；写入操作记录，可以撤销",
+        "Handle the original files on C: (choose below); it goes into the history and can be undone",
+    ));
+    data.set_cleanup(0);
+    data.set_close_hint(l(
+        "迁移中用到这些文件夹的程序最好先关掉",
+        "Close programs that use these folders first",
+    ));
+    data.set_safe_text(l(
+        "取消或出错时会把文件夹位置改回去，并删除 D 盘上已复制的部分。",
+        "Cancelling or an error changes the location back and deletes what was copied to D:.",
+    ));
+    let state = |name: Pair, detail: &str, size: &str, state, icon, path: &str| MoveState {
+        name: s(pick(name)),
         detail: s(detail),
         size: s(size),
         state,
@@ -434,23 +487,49 @@ fn migrate(w: &AppWindow, page: &str) {
         "migrate-4" => {
             data.set_step(4);
             data.set_percent(s("58%"));
-            data.set_progress(s("24.4 GB / 42.1 GB · 剩余约 3 分钟"));
+            data.set_progress(l(
+                "24.4 GB / 42.1 GB · 剩余约 3 分钟",
+                "24.4 GB / 42.1 GB · about 3 minutes left",
+            ));
             data.set_fraction(0.58);
-            data.set_current(s("视频 · 正在复制 61 / 214"));
+            data.set_current(l("视频 · 正在复制 61 / 214", "Videos · Copying 61 / 214"));
             data.set_states(model(vec![
-                state("下载", "已复制并核对 1,862 个文件", "23.4 GB", 2, 0, ""),
-                state("视频", "正在复制 61 / 214", "18.7 GB", 1, 1, ""),
+                state(
+                    ("下载", "Downloads"),
+                    pick((
+                        "已复制并核对 1,862 个文件",
+                        "1,862 files copied and checked",
+                    )),
+                    "23.4 GB",
+                    2,
+                    0,
+                    "",
+                ),
+                state(
+                    ("视频", "Videos"),
+                    pick(("正在复制 61 / 214", "Copying 61 / 214")),
+                    "18.7 GB",
+                    1,
+                    1,
+                    "",
+                ),
             ]));
         }
         "migrate-5" => {
             data.set_step(5);
-            data.set_done_title(s("已迁移 42.1 GB 到 D 盘"));
-            data.set_done_free(s("C 盘剩余 41.2 GB → 83.3 GB"));
-            data.set_done_gain(s("+42.1 GB（清空回收站后）"));
-            data.set_done_note(s("C 盘上的原文件在回收站里，确认一切正常后再清空回收站。"));
+            data.set_done_title(l("已迁移 42.1 GB 到 D 盘", "Moved 42.1 GB to D:"));
+            data.set_done_free(l(
+                "C 盘剩余 41.2 GB → 83.3 GB",
+                "Free on C: 41.2 GB → 83.3 GB",
+            ));
+            data.set_done_gain(l(
+                "+42.1 GB（清空回收站后）",
+                "+42.1 GB (once the Recycle Bin is emptied)",
+            ));
+            data.set_done_note(l("C 盘上的原文件在回收站里，确认一切正常后再清空回收站。", "The original files from C: are in the Recycle Bin; empty it once everything works."));
             data.set_states(model(vec![
                 state(
-                    "下载",
+                    ("下载", "Downloads"),
                     r"D:\Users\alex\Downloads",
                     "23.4 GB",
                     2,
@@ -458,7 +537,7 @@ fn migrate(w: &AppWindow, page: &str) {
                     r"D:\Users\alex\Downloads",
                 ),
                 state(
-                    "视频",
+                    ("视频", "Videos"),
                     r"D:\Users\alex\Videos",
                     "18.7 GB",
                     2,
@@ -469,33 +548,71 @@ fn migrate(w: &AppWindow, page: &str) {
         }
         "migrate-fail" => {
             data.set_step(6);
-            data.set_fail_title(s("迁移没有完成，已经回退"));
-            data.set_fail_text(s(
+            data.set_fail_title(l(
+                "迁移没有完成，已经回退",
+                "The move did not finish and was rolled back",
+            ));
+            data.set_fail_text(l(
                 r"迁移「视频」时出错：C:\Users\alex\Videos\IMG_4417.MOV 被其他程序占用。所有文件夹仍在 C 盘原位置，文件完好；目标盘上复制了一半的文件已删除。",
+                r"Moving Videos failed: C:\Users\alex\Videos\IMG_4417.MOV is in use by another program. Every folder is where it was on C:, its files intact; the files half copied to the target drive were deleted.",
             ));
             data.set_states(model(vec![
-                state("下载", r"已改回 C:\Users\alex\Downloads", "", 4, 0, ""),
-                state("视频", "未改动", "", 5, 1, ""),
+                state(
+                    ("下载", "Downloads"),
+                    pick((
+                        r"已改回 C:\Users\alex\Downloads",
+                        r"Back in C:\Users\alex\Downloads",
+                    )),
+                    "",
+                    4,
+                    0,
+                    "",
+                ),
+                state(
+                    ("视频", "Videos"),
+                    pick(("未改动", "Not changed")),
+                    "",
+                    5,
+                    1,
+                    "",
+                ),
             ]));
         }
         "migrate-chat" => {
             data.set_step(7);
-            data.set_chat_title(s("微信：修改聊天文件的位置"));
-            data.set_chat_subtitle(s(
+            data.set_chat_title(l(
+                "微信：修改聊天文件的位置",
+                "WeChat: change where the chat files are",
+            ));
+            data.set_chat_subtitle(l(
                 "diskmate 不直接改，避免微信找不到聊天记录。按下面几步在微信里改，约 2 分钟。",
+                "diskmate does not change it itself, so WeChat never loses its chat history. Follow these steps in WeChat; it takes about 2 minutes.",
             ));
             data.set_chat_current(s(r"C:\Users\alex\Documents\WeChat Files"));
             data.set_chat_current_detail(s("8.4 GB"));
             data.set_chat_suggest(s(r"D:\WeChat Files"));
-            data.set_chat_suggest_detail(s("D 盘剩余 612 GB"));
+            data.set_chat_suggest_detail(l("D 盘剩余 612 GB", "612 GB free on D:"));
             data.set_chat_steps(model(vec![
-                s("在微信左下角点「≡」→「设置」→「文件管理」（4.x 版叫「存储空间」）→「更改」，选其他盘上的文件夹。"),
-                s("微信会自己搬移聊天记录和文件，然后重启。"),
+                l(
+                    "在微信左下角点「≡」→「设置」→「文件管理」（4.x 版叫「存储空间」）→「更改」，选其他盘上的文件夹。",
+                    "In WeChat, click \"≡\" at the bottom left > Settings > Manage Files (Storage in version 4.x) > Change, and pick a folder on another drive.",
+                ),
+                l(
+                    "微信会自己搬移聊天记录和文件，然后重启。",
+                    "WeChat moves the chat history and files itself, then restarts.",
+                ),
             ]));
-            data.set_chat_caution(s("迁移完成前不要删除原文件夹"));
-            data.set_chat_caution_detail(s("不要手动移动或删除原文件夹，否则聊天记录会丢失。"));
-            data.set_chat_other(s(
+            data.set_chat_caution(l(
+                "迁移完成前不要删除原文件夹",
+                "Do not delete the old folder before the move finishes",
+            ));
+            data.set_chat_caution_detail(l(
+                "不要手动移动或删除原文件夹，否则聊天记录会丢失。",
+                "Do not move or delete the old folder by hand, or the chat history is lost.",
+            ));
+            data.set_chat_other(l(
                 "QQ：设置 → 存储管理 → 更改目录。企业微信：设置 → 通用 → 文件存储 → 更改。",
+                "QQ: Settings > Storage > Change. WeCom: Settings > General > File storage > Change.",
             ));
         }
         _ => data.set_step(1),
@@ -505,11 +622,17 @@ fn migrate(w: &AppWindow, page: &str) {
 fn software(w: &AppWindow) {
     let data = w.global::<SoftwareData>();
     data.set_loading(false);
-    data.set_installed_note(s("86 个已安装 · 共 47.3 GB"));
-    data.set_leftover_note(s("卸载残留 · 5 个文件夹 · 共 5.4 GB"));
+    data.set_installed_note(l(
+        "86 个已安装 · 共 47.3 GB",
+        "86 installed · 47.3 GB in all",
+    ));
+    data.set_leftover_note(l(
+        "卸载残留 · 5 个文件夹 · 共 5.4 GB",
+        "Leftovers · 5 folders · 5.4 GB in all",
+    ));
     data.set_app_count(s("86"));
     data.set_leftover_count(s("5"));
-    data.set_sort_label(s("占用"));
+    data.set_sort_label(l("占用", "Size"));
     let app = |name: &str,
                version: &str,
                publisher: &str,
@@ -578,18 +701,21 @@ fn software(w: &AppWindow) {
             0,
         ),
         app(
-            "微信",
+            pick(("微信", "WeChat")),
             "4.0.2",
             "Tencent",
             "2026-12-01",
             "2.6 GB",
             false,
             0.14,
-            "微",
+            pick(("微", "W")),
             4,
         ),
         app(
-            "Microsoft Office 专业增强版 2021",
+            pick((
+                "Microsoft Office 专业增强版 2021",
+                "Microsoft Office Professional Plus 2021",
+            )),
             "16.0.18227",
             "Microsoft Corporation",
             "2024-06-21",
@@ -611,14 +737,14 @@ fn software(w: &AppWindow) {
             1,
         ),
         app(
-            "钉钉",
+            pick(("钉钉", "DingTalk")),
             "7.6.15",
             "Alibaba",
             "2026-04-03",
             "1.1 GB",
             true,
             0.06,
-            "钉",
+            pick(("钉", "DT")),
             0,
         ),
         app(
@@ -634,21 +760,24 @@ fn software(w: &AppWindow) {
         ),
     ]));
     let left =
-        |name: &str, path: &str, reason: &str, modified: &str, size: &str, checked| LeftoverLine {
+        |name: &str, path: &str, reason: &str, modified: Pair, size: &str, checked| LeftoverLine {
             name: s(name),
             path: s(path),
             reason: s(reason),
-            modified: s(modified),
+            modified: s(pick(modified)),
             size: s(size),
             checked,
         };
-    let why = "名字对不上任何已安装的软件，最近没有改动";
+    let why = pick((
+        "名字对不上任何已安装的软件，最近没有改动",
+        "Matches no installed program; unchanged lately",
+    ));
     data.set_leftovers(model(vec![
         left(
             "Premiere Pro",
             r"C:\Users\alex\AppData\Roaming\Adobe\Premiere Pro",
             why,
-            "1 年前",
+            ("1 年前", "1 year ago"),
             "2.3 GB",
             true,
         ),
@@ -656,7 +785,7 @@ fn software(w: &AppWindow) {
             "Autodesk",
             r"C:\ProgramData\Autodesk",
             why,
-            "2 年前",
+            ("2 年前", "2 years ago"),
             "1.4 GB",
             false,
         ),
@@ -664,7 +793,7 @@ fn software(w: &AppWindow) {
             "QQMusic",
             r"C:\Users\alex\AppData\Local\QQMusic",
             why,
-            "9 个月前",
+            ("9 个月前", "9 months ago"),
             "860 MB",
             false,
         ),
@@ -672,7 +801,7 @@ fn software(w: &AppWindow) {
             "Kingsoft",
             r"C:\Users\alex\AppData\Local\Kingsoft",
             why,
-            "5 个月前",
+            ("5 个月前", "5 months ago"),
             "640 MB",
             false,
         ),
@@ -680,57 +809,57 @@ fn software(w: &AppWindow) {
             "Zoom",
             r"C:\Users\alex\AppData\Roaming\Zoom",
             why,
-            "8 个月前",
+            ("8 个月前", "8 months ago"),
             "212 MB",
             false,
         ),
     ]));
-    data.set_picked(s("已选 1 项 · 2.3 GB"));
+    data.set_picked(l("已选 1 项 · 2.3 GB", "1 picked · 2.3 GB"));
     data.set_picked_count(1);
 }
 
 fn disks(w: &AppWindow) {
     let data = w.global::<DisksData>();
-    let card = |name: &str, detail: &str, used, free: &str, scanned: &str, removable| DiskCard {
-        name: s(name),
+    let card = |name: Pair, detail: &str, used, free: Pair, scanned: Pair, removable| DiskCard {
+        name: s(pick(name)),
         detail: s(detail),
         used,
-        free: s(free),
-        scanned: s(scanned),
+        free: s(pick(free)),
+        scanned: s(pick(scanned)),
         removable,
         low: false,
     };
     data.set_cards(model(vec![
         card(
-            "C: 系统",
+            ("C: 系统", "C: System"),
             "NTFS",
             0.83,
-            "剩余 41.2 GB / 237 GB",
-            "扫描于 今天 09:12",
+            ("剩余 41.2 GB / 237 GB", "41.2 GB free of 237 GB"),
+            ("扫描于 今天 09:12", "scanned Today 09:12"),
             false,
         ),
         card(
-            "D: 数据",
+            ("D: 数据", "D: Data"),
             "NTFS",
             0.34,
-            "剩余 612 GB / 931 GB",
-            "扫描于 12月20日 18:30",
+            ("剩余 612 GB / 931 GB", "612 GB free of 931 GB"),
+            ("扫描于 12月20日 18:30", "scanned Dec 20 18:30"),
             false,
         ),
         card(
-            "E: 工作",
+            ("E: 工作", "E: Work"),
             "NTFS",
             0.81,
-            "剩余 88.5 GB / 465 GB",
-            "未扫描",
+            ("剩余 88.5 GB / 465 GB", "88.5 GB free of 465 GB"),
+            ("未扫描", "not scanned"),
             false,
         ),
         card(
-            "F: U 盘",
-            "exFAT · 可移动",
+            ("F: U 盘", "F: USB drive"),
+            pick(("exFAT · 可移动", "exFAT · removable")),
             0.47,
-            "剩余 31.0 GB / 58.6 GB",
-            "默认不扫描",
+            ("剩余 31.0 GB / 58.6 GB", "31.0 GB free of 58.6 GB"),
+            ("默认不扫描", "not scanned by default"),
             true,
         ),
     ]));
@@ -743,8 +872,11 @@ fn disks(w: &AppWindow) {
     }]));
     data.set_free_number(s("612"));
     data.set_free_unit(s("GB"));
-    data.set_used(s("已用 319 GB / 931 GB"));
-    data.set_scan_info(s("扫描于 12月20日 18:30 · MFT 快速扫描 9 秒"));
+    data.set_used(l("已用 319 GB / 931 GB", "Used 319 GB / 931 GB"));
+    data.set_scan_info(l(
+        "扫描于 12月20日 18:30 · MFT 快速扫描 9 秒",
+        "Scanned Dec 20 18:30 · fast MFT scan, 9 s",
+    ));
     data.set_state(1);
     data.set_map_ready(true);
     let folder = |path: &str, size: &str, bar| DiskFolder {
@@ -754,27 +886,42 @@ fn disks(w: &AppWindow) {
     };
     data.set_folders(model(vec![
         folder(r"D:\Games\SteamLibrary", "214.6 GB", 1.0),
-        folder(r"D:\Backup\手机备份", "61.2 GB", 0.53),
+        folder(
+            pick((r"D:\Backup\手机备份", r"D:\Backup\Phone backup")),
+            "61.2 GB",
+            0.53,
+        ),
         folder(r"D:\Projects", "22.8 GB", 0.33),
         folder(r"D:\Users\alex\Videos", "18.7 GB", 0.3),
         folder(r"D:\VMs", "12.4 GB", 0.24),
     ]));
-    let file = |path: &str, ago: &str, size: &str| DiskFile {
+    let file = |path: &str, ago: Pair, size: &str| DiskFile {
         path: s(path),
-        ago: s(ago),
+        ago: s(pick(ago)),
         size: s(size),
     };
     data.set_files(model(vec![
-        file(r"D:\VMs\win11-dev.vhdx", "3 个月前", "12.4 GB"),
-        file(r"D:\Backup\手机备份\2025-iPhone.zip", "1 年前", "9.7 GB"),
+        file(
+            r"D:\VMs\win11-dev.vhdx",
+            ("3 个月前", "3 months ago"),
+            "12.4 GB",
+        ),
+        file(
+            pick((
+                r"D:\Backup\手机备份\2025-iPhone.zip",
+                r"D:\Backup\Phone backup\2025-iPhone.zip",
+            )),
+            ("1 年前", "1 year ago"),
+            "9.7 GB",
+        ),
         file(
             r"D:\Games\SteamLibrary\steamapps\common\SomeGame\data\pak_04.pak",
-            "6 个月前",
+            ("6 个月前", "6 months ago"),
             "6.1 GB",
         ),
         file(
             r"D:\Downloads\ubuntu-22.04.4-live-server-amd64.iso",
-            "2 年前",
+            ("2 年前", "2 years ago"),
             "2.1 GB",
         ),
     ]));
