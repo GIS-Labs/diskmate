@@ -9,7 +9,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -179,6 +179,8 @@ struct Map {
     with_findings: HashSet<String>,
     timer: slint::Timer,
     cancel: Option<CancelToken>,
+    /// The folder to show once the reading under way is done.
+    target: Option<PathBuf>,
 }
 
 thread_local! {
@@ -212,6 +214,7 @@ pub fn install(window: &AppWindow, lang: Lang, exclude_dirs: Vec<PathBuf>) {
             with_findings: HashSet::new(),
             timer: slint::Timer::default(),
             cancel: None,
+            target: None,
         })
     });
     window.set_map_labels(ModelRc::new(VecModel::<MapLabel>::default()));
@@ -1253,24 +1256,64 @@ fn click(w: &AppWindow, x: f32, y: f32, double: bool) {
 /// Goes into the folder at `path` below the drive's root, as far as it
 /// exists (for screenshots).
 pub fn go_into<'a>(w: &AppWindow, path: impl IntoIterator<Item = &'a str>) {
+    with_map(|m| descend(m, path));
+    focus_changed(w);
+}
+
+/// The folder names of `path` below its drive's root (`C:\Users\alex`
+/// gives `Users`, `alex`).
+fn names_below_root(path: &Path) -> Vec<String> {
+    path.components()
+        .filter_map(|c| match c {
+            Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Shows the folder at `path` (on the drive on screen), starting from the
+/// drive's root and going as far down as it exists.
+pub fn show_folder(w: &AppWindow, path: &Path) {
+    let names = names_below_root(path);
     with_map(|m| {
-        let Some(data) = m.data.clone() else { return };
-        for name in path {
-            let Some(&here) = m.stack.last() else { return };
-            let child = data.tree.node(here).children.iter().copied().find(|&c| {
-                data.tree
-                    .node(c)
-                    .name
-                    .to_string_lossy()
-                    .eq_ignore_ascii_case(name)
-            });
-            match child {
-                Some(child) => m.stack.push(child),
-                None => return,
-            }
-        }
+        m.stack.truncate(1);
+        descend(m, names.iter().map(String::as_str));
     });
     focus_changed(w);
+}
+
+/// The root of the drive on screen, if one was read.
+pub fn shown_root() -> Option<PathBuf> {
+    with_map(|m| {
+        let data = m.data.as_ref()?;
+        Some(data.tree.path(data.tree.root()))
+    })
+    .flatten()
+}
+
+/// Reads all of the drive at `root`, then shows the folder at `folder`.
+pub fn read_and_show(w: &AppWindow, root: PathBuf, folder: PathBuf) {
+    with_map(|m| m.target = Some(folder));
+    read(w, root);
+}
+
+/// Pushes the folders called `path`, one level each, onto the focus.
+fn descend<'a>(m: &mut Map, path: impl IntoIterator<Item = &'a str>) {
+    let Some(data) = m.data.clone() else { return };
+    for name in path {
+        let Some(&here) = m.stack.last() else { return };
+        let child = data.tree.node(here).children.iter().copied().find(|&c| {
+            data.tree
+                .node(c)
+                .name
+                .to_string_lossy()
+                .eq_ignore_ascii_case(name)
+        });
+        match child {
+            Some(child) => m.stack.push(child),
+            None => return,
+        }
+    }
 }
 
 /// Shows the tooltip of the first block called `name`, and selects it
@@ -1391,9 +1434,18 @@ fn read(w: &AppWindow, root: PathBuf) {
             Data::build(drive, &resolved, lang)
         });
         let _ = weak.upgrade_in_event_loop(move |w| {
-            with_map(|m| m.cancel = None);
+            let target = with_map(|m| {
+                m.cancel = None;
+                m.target.take()
+            })
+            .flatten();
             match result {
-                Ok(data) => set_data(&w, data),
+                Ok(data) => {
+                    set_data(&w, data);
+                    if let Some(folder) = target {
+                        show_folder(&w, &folder);
+                    }
+                }
                 Err(ScanError::Cancelled) => {
                     w.set_map_state(if previous == READY { READY } else { EMPTY })
                 }
@@ -1495,6 +1547,20 @@ mod tests {
             })
             .collect();
         assert_eq!(legend(&long).len(), 2);
+    }
+
+    #[test]
+    fn folder_paths_become_names_below_the_root() {
+        assert_eq!(
+            names_below_root(Path::new(r"C:\Users\alex")),
+            ["Users", "alex"]
+        );
+        assert_eq!(names_below_root(Path::new(r"D:\Games")), ["Games"]);
+        assert_eq!(
+            names_below_root(Path::new(r"\\?\D:\Games\Steam")),
+            ["Games", "Steam"]
+        );
+        assert!(names_below_root(Path::new(r"C:\")).is_empty());
     }
 
     #[test]
