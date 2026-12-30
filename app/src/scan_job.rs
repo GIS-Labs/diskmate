@@ -72,10 +72,14 @@ pub struct Outcome {
 /// A whole drive read for the space map.
 #[derive(Debug, Clone)]
 pub struct Drive {
-    pub tree: DirTree,
+    /// Shared, so that the space map and the disks page can both show one
+    /// reading without copying it.
+    pub tree: Arc<DirTree>,
     /// Read from the master file table rather than by walking folders.
     pub from_mft: bool,
     pub elapsed: std::time::Duration,
+    /// Folders and files the reading could not read.
+    pub skipped: usize,
 }
 
 /// Runs a scan. Blocks; call it on a worker thread. Returns `None` when
@@ -318,9 +322,10 @@ fn volume_trees(
                 trees.insert(
                     letter,
                     Drive {
-                        tree: output.tree,
+                        tree: Arc::new(output.tree),
                         from_mft: true,
                         elapsed: output.elapsed,
+                        skipped: output.skipped.len(),
                     },
                 );
             }
@@ -366,9 +371,10 @@ pub fn read_drive(
     match read_mft(&options, cancel, &mut on_progress) {
         Ok(output) => {
             return Ok(Drive {
-                tree: output.tree,
+                tree: Arc::new(output.tree),
                 from_mft: true,
                 elapsed: output.elapsed,
+                skipped: output.skipped.len(),
             })
         }
         Err(why) => {
@@ -380,9 +386,10 @@ pub fn read_drive(
     }
     let output = scan(&options, cancel, on_progress)?;
     Ok(Drive {
-        tree: output.tree,
+        tree: Arc::new(output.tree),
         from_mft: false,
         elapsed: output.elapsed,
+        skipped: output.skipped.len(),
     })
 }
 
@@ -580,9 +587,10 @@ mod tests {
         let tree =
             DirTree::from_nodes(Path::new(r"C:\"), diskmate_scan::Usage::default(), nodes).unwrap();
         let drive = Drive {
-            tree,
+            tree: Arc::new(tree),
             from_mft: true,
             elapsed: std::time::Duration::ZERO,
+            skipped: 0,
         };
         let trees = HashMap::from([('C', drive)]);
         let me = Path::new(r"C:\").join("Users").join("me");
@@ -613,9 +621,10 @@ mod tests {
         )
         .unwrap();
         let drive = Drive {
-            tree,
+            tree: Arc::new(tree),
             from_mft: true,
             elapsed: std::time::Duration::ZERO,
+            skipped: 0,
         };
         save_snapshots(&store, &HashMap::from([('C', drive)]), SystemTime::now());
         save_snapshots(&store, &HashMap::new(), SystemTime::now());

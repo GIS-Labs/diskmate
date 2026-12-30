@@ -11,10 +11,11 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use diskmate_rules::{Lang, Resolved, Risk};
-use diskmate_scan::{CancelToken, DirTree, FileKind, KindSizes, NodeId, ScanError};
+use diskmate_scan::{mft, CancelToken, DirTree, FileKind, KindSizes, NodeId, ScanError};
 use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 use crate::exec::{t, Elevator};
@@ -23,7 +24,7 @@ use crate::scan_job::{self, Drive};
 use crate::treemap::{
     self, Block, Colours, FocusFile, Item, Kind, Palette, Params, Rect, NO_CLASS, NO_KIND,
 };
-use crate::{elevated, when, AppWindow, MapLabel, MapPanel, MapRow, MapShare};
+use crate::{disks_page, elevated, when, AppWindow, MapLabel, MapPanel, MapRow, MapShare};
 
 /// Page states, as `SpacePage.state`.
 const EMPTY: i32 = 0;
@@ -55,7 +56,7 @@ pub struct RuleClass {
 
 /// A drive ready to be shown.
 pub struct Data {
-    tree: DirTree,
+    tree: Arc<DirTree>,
     /// Rule class of every node.
     classes: Vec<u32>,
     /// Kind of file taking the most space in every node's subtree; empty
@@ -1291,6 +1292,16 @@ pub fn shown_root() -> Option<PathBuf> {
     .flatten()
 }
 
+/// The tree of the drive on screen, if one was read.
+pub fn shown_tree() -> Option<Arc<DirTree>> {
+    with_map(|m| Some(Arc::clone(&m.data.as_ref()?.tree))).flatten()
+}
+
+/// Whether a drive is being read for the map.
+pub fn is_reading() -> bool {
+    with_map(|m| m.cancel.is_some()).unwrap_or(false)
+}
+
 /// Reads all of the drive at `root`, then shows the folder at `folder`.
 pub fn read_and_show(w: &AppWindow, root: PathBuf, folder: PathBuf) {
     with_map(|m| m.target = Some(folder));
@@ -1427,7 +1438,13 @@ fn read(w: &AppWindow, root: PathBuf) {
                 w.set_map_current(current.into());
             });
         });
+        // A whole drive goes to the disks page too, once its big files
+        // are listed (after the map is shown, so it costs the map no time).
+        let mut for_disks = None;
         let result = result.map(|drive| {
+            if let Some(letter) = mft::drive_letter(&root) {
+                for_disks = Some((letter, drive.clone()));
+            }
             let resolved = scan_job::bundled_rules()
                 .0
                 .resolve(&diskmate_rules::SystemEnvironment);
@@ -1460,6 +1477,15 @@ fn read(w: &AppWindow, root: PathBuf) {
                 }
             }
         });
+        let Some((letter, drive)) = for_disks else {
+            return;
+        };
+        match disks_page::Report::of_reading(drive, &CancelToken::new()) {
+            Ok(report) => {
+                let _ = weak.upgrade_in_event_loop(move |w| disks_page::adopt(&w, letter, report));
+            }
+            Err(err) => tracing::warn!(%err, "cannot list the big files for the disks page"),
+        }
     });
 }
 
@@ -1497,9 +1523,10 @@ mod tests {
         )
         .unwrap();
         let drive = Drive {
-            tree,
+            tree: Arc::new(tree),
             from_mft: false,
             elapsed: Duration::from_millis(93_900),
+            skipped: 0,
         };
         let rules = vec![RuleClass {
             id: "cache".into(),
