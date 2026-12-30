@@ -4,8 +4,13 @@
 //! changed. `DISKMATE_SNAPSHOT=<file.png>` saves what the window shows just
 //! before `DISKMATE_EXIT_AFTER_MS` closes it.
 //!
-//! The sample names are Chinese, like the design's.
+//! The sample texts follow the interface language: Chinese like the
+//! design's, or English with the same figures. Every text with Chinese in
+//! it is written as a `(Chinese, English)` pair, picked with [`l`] or
+//! [`pick`]; `app/tests/preview_text.rs` checks that the English ones have
+//! no Chinese characters.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
@@ -14,6 +19,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use diskmate_rules::Lang;
 use diskmate_scan::{DirTree, FileKind, KindSizes, NodeId, Usage};
 
 use crate::findings::Category;
@@ -42,6 +48,24 @@ pub const MAP_HOVER_ENV: &str = "DISKMATE_MAP_HOVER";
 pub const MAP_DEPTH_ENV: &str = "DISKMATE_MAP_DEPTH";
 /// The sample drive as if read folder by folder.
 pub const MAP_WALK_ENV: &str = "DISKMATE_MAP_WALK";
+
+thread_local! {
+    /// The language of the sample texts, set by [`apply`].
+    static LANG: Cell<Lang> = const { Cell::new(Lang::Zh) };
+}
+
+/// The text of a `(Chinese, English)` pair in the interface language.
+pub(crate) fn pick<'a>(pair: (&'a str, &'a str)) -> &'a str {
+    match LANG.with(Cell::get) {
+        Lang::Zh => pair.0,
+        Lang::En => pair.1,
+    }
+}
+
+/// Sample text in the interface language.
+pub(crate) fn l(zh: &str, en: &str) -> SharedString {
+    pick((zh, en)).into()
+}
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
@@ -73,8 +97,10 @@ fn segments(amounts: [f32; 5], scale: f32) -> ModelRc<Segment> {
     )
 }
 
-/// Applies the preview settings from the environment, if any.
-pub fn apply(window: &AppWindow) {
+/// Applies the preview settings from the environment, if any; sample texts
+/// are in `lang`.
+pub fn apply(window: &AppWindow, lang: Lang) {
+    LANG.with(|l| l.set(lang));
     if let Ok(size) = std::env::var(SIZE_ENV) {
         if let Some((w, h)) = size.split_once('x') {
             if let (Ok(w), Ok(h)) = (w.trim().parse::<f32>(), h.trim().parse::<f32>()) {
@@ -279,12 +305,12 @@ fn disk(w: &AppWindow) {
     }]));
     w.set_drives(model(vec![
         DriveRow {
-            name: s("D: 数据"),
+            name: l("D: 数据", "D: Data"),
             free: s("612 GB"),
             used: 0.35,
         },
         DriveRow {
-            name: s("E: 工作"),
+            name: l("E: 工作", "E: Work"),
             free: s("88.5 GB"),
             used: 0.82,
         },
@@ -293,15 +319,21 @@ fn disk(w: &AppWindow) {
 
 fn overview(w: &AppWindow) {
     w.set_has_scan(true);
-    w.set_scanned_at(s("上次扫描：2 小时前"));
-    w.set_scanned(s("C 盘 · 扫描于2 小时前 · 13 项"));
+    w.set_scanned_at(l("上次扫描：2 小时前", "Last scan: 2 hours ago"));
+    w.set_scanned(l(
+        "C 盘 · 扫描于2 小时前 · 13 项",
+        "C: · scanned 2 hours ago · 13 items",
+    ));
     w.set_growth_known(true);
     w.set_growth_week(s("+5.9 GB"));
-    w.set_growth_forecast(s("按这个速度，约 4 周后剩余低于 20 GB（提醒线）。"));
+    w.set_growth_forecast(l(
+        "按这个速度，约 4 周后剩余低于 20 GB（提醒线）。",
+        "At this speed, free space drops below 20 GB (the alert line) in about 4 weeks.",
+    ));
     let (line, area) = crate::overview::chart(&[180, 183, 184, 186, 189, 196]);
     w.set_chart_line(line.into());
     w.set_chart_area(area.into());
-    w.set_growth_note(s("和7 天前的扫描对比"));
+    w.set_growth_note(l("和7 天前的扫描对比", "compared with the scan 7 days ago"));
     let row = |path: &str, delta: &str, bar| GrowthRow {
         path: s(path),
         delta: s(delta),
@@ -316,10 +348,10 @@ fn overview(w: &AppWindow) {
             0.46,
         ),
     ]));
-    let item = |kind, title: &str, detail: &str, size: &str, category, icon| Suggestion {
+    let item = |kind, title: Pair, detail: Pair, size: &str, category, icon| Suggestion {
         kind,
-        title: s(title),
-        detail: s(detail),
+        title: s(pick(title)),
+        detail: s(pick(detail)),
         size: s(size),
         category,
         icon,
@@ -327,24 +359,33 @@ fn overview(w: &AppWindow) {
     w.set_suggestions(model(vec![
         item(
             2,
-            "把「微信聊天文件」迁到其他盘",
-            "微信收发的文件、图片和视频。迁移后原位置留下链接，微信照常能找到。",
+            ("把「微信聊天文件」迁到其他盘", "Move \"WeChat files\" to another drive"),
+            (
+                "微信收发的文件、图片和视频。迁移后原位置留下链接，微信照常能找到。",
+                "Files, pictures and videos sent or received in WeChat. A link is left in the old place, so WeChat still finds them.",
+            ),
             "9.6 GB",
             4,
             4,
         ),
         item(
             0,
-            "清理 7 项缓存",
-            "npm 缓存、Edge 缓存、Chrome 缓存、pip 缓存 等。缓存直接删除，需要时会自动重新生成。",
+            ("清理 7 项缓存", "Clean 7 caches"),
+            (
+                "npm 缓存、Edge 缓存、Chrome 缓存、pip 缓存 等。缓存直接删除，需要时会自动重新生成。",
+                "npm cache, Edge cache, Chrome cache, pip cache and more. Caches are deleted directly and rebuilt when needed.",
+            ),
             "6.3 GB",
             2,
             5,
         ),
         item(
             1,
-            "下载文件夹里的大文件",
-            "超过 500 MB 或半年没有打开过的下载文件，移到回收站，可找回。",
+            ("下载文件夹里的大文件", "Large files in Downloads"),
+            (
+                "超过 500 MB 或半年没有打开过的下载文件，移到回收站，可找回。",
+                "Downloads over 500 MB or not opened for six months. They go to the Recycle Bin and can be restored.",
+            ),
             "6.1 GB",
             3,
             9,
@@ -375,10 +416,13 @@ fn scanning(w: &AppWindow) {
     ]));
 }
 
+/// A `(Chinese, English)` pair of sample texts.
+type Pair = (&'static str, &'static str);
+
 /// A results row: name, category, icon, how, ticked, size, size kind,
 /// space taken, space taken in GB (for the bar).
 type Row = (
-    &'static str,
+    Pair,
     i32,
     i32,
     i32,
@@ -389,54 +433,27 @@ type Row = (
     f32,
 );
 
+#[rustfmt::skip]
 const SAFE: [Row; 7] = [
-    ("npm 缓存", 2, 5, 1, true, "3.8 GB", 0, "", 3.8),
-    ("Edge 缓存", 1, 1, 1, true, "1.1 GB", 0, "", 1.1),
-    ("Chrome 缓存", 1, 1, 1, true, "687 MB", 0, "", 0.67),
-    ("pip 缓存", 2, 5, 1, true, "248 MB", 0, "", 0.24),
-    ("缩略图缓存", 0, 6, 1, true, "231 MB", 0, "", 0.23),
-    ("崩溃转储", 0, 7, 1, true, "146 MB", 0, "", 0.14),
-    ("用户临时文件", 0, 8, 1, true, "38 MB", 0, "", 0.04),
+    (("npm 缓存", "npm cache"), 2, 5, 1, true, "3.8 GB", 0, "", 3.8),
+    (("Edge 缓存", "Edge cache"), 1, 1, 1, true, "1.1 GB", 0, "", 1.1),
+    (("Chrome 缓存", "Chrome cache"), 1, 1, 1, true, "687 MB", 0, "", 0.67),
+    (("pip 缓存", "pip cache"), 2, 5, 1, true, "248 MB", 0, "", 0.24),
+    (("缩略图缓存", "Thumbnail cache"), 0, 6, 1, true, "231 MB", 0, "", 0.23),
+    (("崩溃转储", "Crash dumps"), 0, 7, 1, true, "146 MB", 0, "", 0.14),
+    (("用户临时文件", "User temporary files"), 0, 8, 1, true, "38 MB", 0, "", 0.04),
 ];
+#[rustfmt::skip]
 const CONFIRM: [Row; 4] = [
-    (
-        "系统组件存储（WinSxS）",
-        0,
-        10,
-        3,
-        false,
-        "17.3 GB",
-        3,
-        "",
-        17.3,
-    ),
-    (
-        "Docker Desktop 虚拟磁盘",
-        2,
-        11,
-        4,
-        false,
-        "11.1 GB",
-        2,
-        "",
-        11.1,
-    ),
-    (
-        "下载文件夹里的大文件",
-        3,
-        9,
-        2,
-        true,
-        "6.1 GB",
-        1,
-        "7.5 GB",
-        7.5,
-    ),
-    ("休眠文件", 0, 12, 3, false, "6.4 GB", 0, "", 6.4),
+    (("系统组件存储（WinSxS）", "Component store (WinSxS)"), 0, 10, 3, false, "17.3 GB", 3, "", 17.3),
+    (("Docker Desktop 虚拟磁盘", "Docker Desktop virtual disk"), 2, 11, 4, false, "11.1 GB", 2, "", 11.1),
+    (("下载文件夹里的大文件", "Large files in Downloads"), 3, 9, 2, true, "6.1 GB", 1, "7.5 GB", 7.5),
+    (("休眠文件", "Hibernation file"), 0, 12, 3, false, "6.4 GB", 0, "", 6.4),
 ];
+#[rustfmt::skip]
 const MIGRATE: [Row; 2] = [
-    ("微信聊天文件", 4, 4, 5, false, "8.4 GB", 5, "", 8.4),
-    ("QQ 聊天文件", 4, 4, 5, false, "1.2 GB", 5, "", 1.2),
+    (("微信聊天文件", "WeChat files"), 4, 4, 5, false, "8.4 GB", 5, "", 8.4),
+    (("QQ 聊天文件", "QQ files"), 4, 4, 5, false, "1.2 GB", 5, "", 1.2),
 ];
 
 fn sample_card(id: usize, header: i32, row: &Row, group: i32) -> Card {
@@ -445,14 +462,14 @@ fn sample_card(id: usize, header: i32, row: &Row, group: i32) -> Card {
         id: id as i32,
         header,
         hidden: false,
-        name: s(name),
+        name: s(pick(name)),
         category,
         icon,
         how,
         checkable: how != 5,
         checked,
         confirmed: group == 1 && checked,
-        admin: how == 3 && name.contains("WinSxS"),
+        admin: how == 3 && name.1.contains("WinSxS"),
         size: s(size),
         size_kind,
         used: s(used),
@@ -501,11 +518,11 @@ fn results(w: &AppWindow) {
     w.set_ignored(model(vec![
         IgnoredItem {
             id: s("docker-vdisk"),
-            name: s("Docker Desktop 虚拟磁盘"),
+            name: l("Docker Desktop 虚拟磁盘", "Docker Desktop virtual disk"),
         },
         IgnoredItem {
             id: s("hibernation-file"),
-            name: s("休眠文件"),
+            name: l("休眠文件", "Hibernation file"),
         },
     ]));
 }
@@ -518,17 +535,18 @@ fn expanded(w: &AppWindow) {
         cards.set_row_data(0, card);
     }
     w.set_drawer_group(0);
-    w.set_drawer_explain(s(
+    w.set_drawer_explain(l(
         "npm 下载过的包。删掉后下次 npm install 会重新下载，项目本身不受影响。",
+        "Packages npm has downloaded. The next npm install downloads them again; projects are not affected.",
     ));
     w.set_drawer_per_path(true);
     w.set_drawer_actionable(true);
     w.set_drawer_runnable(true);
     w.set_drawer_checked_count(3);
-    w.set_drawer_chosen(s("可释放 3.8 GB"));
-    let row = |path: &str, age: &str, size: &str, checked| PathRow {
+    w.set_drawer_chosen(l("可释放 3.8 GB", "frees 3.8 GB"));
+    let row = |path: &str, age: Pair, size: &str, checked| PathRow {
         path: s(path),
-        age: s(age),
+        age: s(pick(age)),
         size: s(size),
         checked,
         blocked: false,
@@ -536,25 +554,25 @@ fn expanded(w: &AppWindow) {
     w.set_drawer_paths(model(vec![
         row(
             r"C:\Users\alex\AppData\Local\npm-cache\_cacache\content-v2",
-            "3 天前",
+            ("3 天前", "3 days ago"),
             "3.4 GB",
             true,
         ),
         row(
             r"C:\Users\alex\AppData\Local\npm-cache\_cacache\index-v5",
-            "3 天前",
+            ("3 天前", "3 days ago"),
             "286 MB",
             true,
         ),
         row(
             r"C:\Users\alex\AppData\Local\npm-cache\_npx",
-            "2 周前",
+            ("2 周前", "2 weeks ago"),
             "104 MB",
             true,
         ),
         row(
             r"C:\Users\alex\AppData\Local\npm-cache\_logs",
-            "3 天前",
+            ("3 天前", "3 days ago"),
             "12 MB",
             false,
         ),
@@ -595,11 +613,11 @@ fn after(w: &AppWindow) {
     w.set_page(1);
     let mut cards = Vec::new();
     for (n, row) in CONFIRM.iter().enumerate() {
-        if row.0.starts_with("下载") {
+        if row.0 .1.starts_with("Large files") {
             continue;
         }
         let mut card = sample_card(cards.len(), if n == 0 { 1 } else { -1 }, row, 1);
-        if row.0 == "休眠文件" {
+        if row.0 .1 == "Hibernation file" {
             card.checked = true;
             card.confirmed = true;
         }
@@ -615,7 +633,7 @@ fn after(w: &AppWindow) {
     }
     let cleaned: Vec<&Row> = SAFE
         .iter()
-        .chain(CONFIRM.iter().filter(|r| r.0.starts_with("下载")))
+        .chain(CONFIRM.iter().filter(|r| r.0 .1.starts_with("Large files")))
         .collect();
     for (n, row) in cleaned.iter().enumerate() {
         let mut card = sample_card(cards.len(), if n == 0 { 3 } else { -1 }, row, 0);
@@ -625,11 +643,11 @@ fn after(w: &AppWindow) {
         card.state = 1;
         card.size_kind = 6;
         card.restorable = row.3 == 2;
-        card.note = s(if row.3 == 2 {
-            "3 个文件已移到回收站"
+        card.note = if row.3 == 2 {
+            l("3 个文件已移到回收站", "3 files moved to the Recycle Bin")
         } else {
-            "已直接删除"
-        });
+            l("已直接删除", "Deleted directly")
+        };
         cards.push(card);
     }
     w.set_cards(model(cards));
@@ -658,12 +676,19 @@ fn after(w: &AppWindow) {
     ]));
     w.set_free_number(s("47.5"));
     w.set_free_gb(47.5);
-    w.set_session(s("本次已清理 12.4 GB"));
-    w.set_session_detail(s("C 盘剩余 41.2 GB → 47.5 GB · 6.1 GB 在回收站"));
-    w.set_toast_text(s(
-        "已清理 12.4 GB：6.3 GB 已直接删除（缓存，可自动重新生成），6.1 GB 在回收站",
+    w.set_session(l("本次已清理 12.4 GB", "Cleaned 12.4 GB this time"));
+    w.set_session_detail(l(
+        "C 盘剩余 41.2 GB → 47.5 GB · 6.1 GB 在回收站",
+        "Free on C: 41.2 GB → 47.5 GB · 6.1 GB in the Recycle Bin",
     ));
-    w.set_toast_restore(s("恢复回收站中的 6.1 GB"));
+    w.set_toast_text(l(
+        "已清理 12.4 GB：6.3 GB 已直接删除（缓存，可自动重新生成），6.1 GB 在回收站",
+        "Cleaned 12.4 GB: 6.3 GB deleted directly (caches, rebuilt when needed), 6.1 GB in the Recycle Bin",
+    ));
+    w.set_toast_restore(l(
+        "恢复回收站中的 6.1 GB",
+        "Restore the 6.1 GB in the Recycle Bin",
+    ));
     w.set_toast_shown(true);
 }
 
@@ -677,11 +702,11 @@ fn settings(w: &AppWindow) {
     settings.set_ignored(model(vec![
         IgnoredItem {
             id: s("docker-vdisk"),
-            name: s("Docker Desktop 虚拟磁盘"),
+            name: l("Docker Desktop 虚拟磁盘", "Docker Desktop virtual disk"),
         },
         IgnoredItem {
             id: s("hibernation-file"),
-            name: s("休眠文件"),
+            name: l("休眠文件", "Hibernation file"),
         },
     ]));
     settings.set_version(s("0.3.0"));
@@ -694,80 +719,112 @@ fn settings(w: &AppWindow) {
     background.set_low_space_gb(20);
 }
 
-/// Folders of the made-up drive: path under `C:\`, size in GB, and the
-/// rule that covers it (id, name, category).
-type SampleFolder = (
-    &'static str,
-    f64,
-    Option<(&'static str, &'static str, Category)>,
-);
+/// Folders of the made-up drive: path under `C:\` (English names, see
+/// [`FOLDER_NAMES`]), size in GB, and the rule that covers it (id, name,
+/// category).
+type SampleFolder = (&'static str, f64, Option<(&'static str, Pair, Category)>);
+
+/// Folder names of [`DRIVE`] that the Chinese sample shows in Chinese.
+const FOLDER_NAMES: [Pair; 1] = [("项目", "Projects")];
+
+/// A folder name of [`DRIVE`] in the interface language.
+fn folder_name(name: &str) -> &str {
+    FOLDER_NAMES
+        .iter()
+        .find(|pair| pair.1 == name)
+        .map_or(name, |&pair| pick(pair))
+}
 
 const DRIVE: [SampleFolder; 37] = [
     (
         "Users/alex/AppData/Local/Docker",
         11.1,
-        Some(("docker-vdisk", "Docker Desktop 虚拟磁盘", Category::Dev)),
+        Some((
+            "docker-vdisk",
+            ("Docker Desktop 虚拟磁盘", "Docker Desktop virtual disk"),
+            Category::Dev,
+        )),
     ),
     ("Users/alex/AppData/Local/Programs", 4.5, None),
     (
         "Users/alex/AppData/Local/npm-cache",
         3.8,
-        Some(("npm-cache", "npm 缓存", Category::Dev)),
+        Some(("npm-cache", ("npm 缓存", "npm cache"), Category::Dev)),
     ),
     ("Users/alex/AppData/Local/Packages", 3.2, None),
     ("Users/alex/AppData/Local/JetBrains", 2.4, None),
     (
         "Users/alex/AppData/Local/Microsoft/Edge",
         1.1,
-        Some(("edge-cache", "Edge 缓存", Category::Browser)),
+        Some(("edge-cache", ("Edge 缓存", "Edge cache"), Category::Browser)),
     ),
     ("Users/alex/AppData/Local/Microsoft/OneDrive", 0.9, None),
     (
         "Users/alex/AppData/Local/Google/Chrome",
         0.69,
-        Some(("chrome-cache", "Chrome 缓存", Category::Browser)),
+        Some((
+            "chrome-cache",
+            ("Chrome 缓存", "Chrome cache"),
+            Category::Browser,
+        )),
     ),
     (
         "Users/alex/AppData/Local/Temp",
         0.6,
-        Some(("user-temp", "用户临时文件", Category::System)),
+        Some((
+            "user-temp",
+            ("用户临时文件", "User temporary files"),
+            Category::System,
+        )),
     ),
     (
         "Users/alex/AppData/Local/pip",
         0.25,
-        Some(("pip-cache", "pip 缓存", Category::Dev)),
+        Some(("pip-cache", ("pip 缓存", "pip cache"), Category::Dev)),
     ),
     ("Users/alex/AppData/Roaming/Tencent", 2.1, None),
     ("Users/alex/AppData/Roaming/Code", 1.6, None),
     (
         "Users/alex/Documents/WeChat Files",
         8.4,
-        Some(("wechat-files", "微信聊天文件", Category::Chat)),
+        Some((
+            "wechat-files",
+            ("微信聊天文件", "WeChat files"),
+            Category::Chat,
+        )),
     ),
     (
         "Users/alex/Documents/Tencent Files",
         1.2,
-        Some(("qq-files", "QQ 聊天文件", Category::Chat)),
+        Some(("qq-files", ("QQ 聊天文件", "QQ files"), Category::Chat)),
     ),
-    ("Users/alex/Documents/项目", 3.1, None),
+    ("Users/alex/Documents/Projects", 3.1, None),
     (
         "Users/alex/Downloads",
         9.2,
         Some((
             "downloads-large",
-            "下载文件夹里的大文件",
+            ("下载文件夹里的大文件", "Large files in Downloads"),
             Category::Personal,
         )),
     ),
     (
         "Users/alex/.gradle",
         2.2,
-        Some(("gradle-cache", "Gradle 缓存", Category::Dev)),
+        Some((
+            "gradle-cache",
+            ("Gradle 缓存", "Gradle cache"),
+            Category::Dev,
+        )),
     ),
     (
         "Users/alex/.m2",
         1.1,
-        Some(("maven-repo", "Maven 本地仓库", Category::Dev)),
+        Some((
+            "maven-repo",
+            ("Maven 本地仓库", "Maven local repository"),
+            Category::Dev,
+        )),
     ),
     ("Users/alex/Pictures", 3.0, None),
     ("Users/alex/Videos", 2.2, None),
@@ -775,7 +832,11 @@ const DRIVE: [SampleFolder; 37] = [
     (
         "Windows/WinSxS",
         17.3,
-        Some(("winsxs", "系统组件存储（WinSxS）", Category::System)),
+        Some((
+            "winsxs",
+            ("系统组件存储（WinSxS）", "Component store (WinSxS)"),
+            Category::System,
+        )),
     ),
     ("Windows/System32", 9.8, None),
     ("Windows/Installer", 4.2, None),
@@ -783,13 +844,21 @@ const DRIVE: [SampleFolder; 37] = [
     (
         "Windows/SoftwareDistribution",
         1.6,
-        Some(("windows-update-cache", "Windows 更新缓存", Category::System)),
+        Some((
+            "windows-update-cache",
+            ("Windows 更新缓存", "Windows Update download cache"),
+            Category::System,
+        )),
     ),
     ("Windows/Fonts", 0.6, None),
     (
         "Windows/Temp",
         0.4,
-        Some(("windows-temp", "Windows 临时文件", Category::System)),
+        Some((
+            "windows-temp",
+            ("Windows 临时文件", "Windows temporary files"),
+            Category::System,
+        )),
     ),
     ("Program Files/Adobe", 5.2, None),
     ("Program Files/Microsoft Office", 3.8, None),
@@ -836,7 +905,7 @@ fn mix_for(path: &str) -> Mix {
             &[(Image, 40), (Video, 35), (Document, 15), (Archive, 10)],
         ),
         ("Tencent Files", &[(Image, 45), (Video, 30), (Document, 25)]),
-        ("项目", &[(Document, 45), (Image, 25), (Other, 30)]),
+        ("Projects", &[(Document, 45), (Image, 25), (Other, 30)]),
         ("Docker", &[(Archive, 85), (Program, 15)]),
         ("npm-cache", &[(Cache, 75), (Archive, 25)]),
         ("Temp", &[(Cache, 80), (Installer, 20)]),
@@ -962,7 +1031,7 @@ fn treemap(w: &AppWindow, folders: usize) {
             parent = match index.get(&so_far) {
                 Some(&node) => node,
                 None => {
-                    let node = drive.add(parent, part);
+                    let node = drive.add(parent, folder_name(part));
                     index.insert(so_far.clone(), node);
                     node
                 }
@@ -972,7 +1041,7 @@ fn treemap(w: &AppWindow, folders: usize) {
             marks.push((parent, rules.len() as u32));
             rules.push(RuleClass {
                 id: id.to_string(),
-                name: name.to_string(),
+                name: pick(name).to_string(),
                 category,
             });
         }

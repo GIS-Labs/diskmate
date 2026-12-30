@@ -149,7 +149,8 @@ diskmate/
 │  └─ helper/    diskmate-helper.exe：按请求执行需要管理员权限的操作
 ├─ rules/        *.toml 规则文件（构建时打包进程序）
 ├─ docs/         rules.md：规则文件格式；signing.md：代码签名计划；
-│               screenshots/：README 截图；design/：界面设计稿
+│               screenshots/：README 截图（en/ 下是英文版）；
+│               design/：界面设计稿
 ├─ installer/    安装包的 Inno Setup 脚本
 └─ app/          Slint 界面和 diskmate 程序本身
 ```
