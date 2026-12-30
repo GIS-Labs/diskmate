@@ -154,6 +154,9 @@ pub fn apply(window: &AppWindow) {
                 }
             });
         }
+        // The disks page after the made-up drive was read whole on the
+        // space map: its folders and big files come from that reading.
+        "disks-after-map" => disks_after_map(window),
         // The space map of a made-up drive: `treemap` with 400 000
         // folders, `treemap-<n>` with n.
         p if p.starts_with("treemap") => {
@@ -939,6 +942,53 @@ impl SampleDrive {
     }
 }
 
+/// The made-up drive read on the space map, then the disks page as opened
+/// from the navigation (the cards are this computer's drives).
+fn disks_after_map(w: &AppWindow) {
+    treemap(w, 20_000);
+    let Some(tree) = space::shown_tree() else {
+        return;
+    };
+    let gb = |size: f64| (size * 1024.0 * 1024.0 * 1024.0) as u64;
+    let drive = Drive {
+        tree,
+        from_mft: true,
+        elapsed: Duration::from_millis(6200),
+        skipped: 0,
+    };
+    let report = crate::disks_page::Report::sample(
+        drive,
+        &[
+            (r"C:\pagefile.sys", gb(9.6), 0),
+            (
+                r"C:\Users\alex\AppData\Local\Docker\wsl\disk\docker_data.vhdx",
+                gb(8.7),
+                2,
+            ),
+            (
+                r"C:\Users\alex\Downloads\ubuntu-24.04-desktop-amd64.iso",
+                gb(5.7),
+                95,
+            ),
+            (r"C:\hiberfil.sys", gb(4.8), 0),
+            (
+                r"C:\Users\alex\Documents\WeChat Files\wxid_a1\FileStorage\Video\家庭聚会.mp4",
+                gb(1.3),
+                40,
+            ),
+            // Under 1 GB: not listed.
+            (r"C:\Users\alex\Videos\clip.mp4", gb(0.6), 3),
+        ],
+    );
+    crate::disks_page::adopt(w, 'C', report);
+    let weak = w.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(300), move || {
+        if let Some(w) = weak.upgrade() {
+            w.invoke_go(crate::ui::page::DISKS);
+        }
+    });
+}
+
 /// Shows the space map of a made-up drive with about `folders` folders.
 fn treemap(w: &AppWindow, folders: usize) {
     let started = Instant::now();
@@ -1016,9 +1066,10 @@ fn treemap(w: &AppWindow, folders: usize) {
     let walked = std::env::var_os(MAP_WALK_ENV).is_some();
     let data = space::Data::new(
         Drive {
-            tree,
+            tree: std::sync::Arc::new(tree),
             from_mft: !walked,
             elapsed: Duration::from_millis(if walked { 93_900 } else { 6200 }),
+            skipped: 0,
         },
         rules,
         &marks,

@@ -7,16 +7,25 @@
 //! here) and walks the folders otherwise; it also leaves a growth snapshot.
 //! Until a drive is scanned in this session, its biggest folders come from
 //! its newest snapshot, if there is one.
+//!
+//! A drive is read once for both pages: a scan here goes to the space map
+//! too, and a drive read whole on the space map comes here with its big
+//! files ([`Report::of_reading`], [`adopt`]), as if it had been scanned
+//! here.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use diskmate_drives::{scan_drive, DriveInfo, DriveKind, ScanRequest, Stage};
 use diskmate_growth::{Snapshot, SnapshotStore};
 use diskmate_rules::{Lang, SystemEnvironment};
-use diskmate_scan::{CancelToken, DirTree, Progress, ScanOptions, ScanOutput};
+use diskmate_scan::{
+    largest_files, CancelToken, DirTree, LargeFile, LargestFiles, Progress, ScanError, ScanOptions,
+    ScanOutput,
+};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::exec::t;
@@ -35,16 +44,105 @@ const BIG_FILE: u64 = GB;
 /// At most this many big files and top folders are listed.
 const MAX_FILES: usize = 5;
 const MAX_FOLDERS: usize = 5;
+/// How many of the biggest files a reading lists before keeping those of
+/// [`BIG_FILE`] and more.
+const LARGE_FILES: usize = 60;
 
-/// What a scan of a drive in this session found.
-struct Report {
+/// What a reading of a whole drive in this session found: a scan here, or
+/// a reading on the space map.
+pub struct Report {
     scanned_ms: u64,
     from_mft: bool,
     elapsed: Duration,
     folders: Vec<(PathBuf, u64)>,
     files: Vec<(PathBuf, u64, Option<SystemTime>)>,
     unreadable: usize,
-    tree: DirTree,
+    tree: Arc<DirTree>,
+}
+
+impl Report {
+    /// The page's view of `drive`, read whole, whose biggest files are
+    /// `large` (listed in `large_elapsed`); `modified` gives a file's last
+    /// change. A scan here and a reading on the space map both end here,
+    /// so the page shows them the same way.
+    fn new(
+        drive: Drive,
+        large: &LargestFiles,
+        large_elapsed: Duration,
+        scanned_ms: u64,
+        modified: impl Fn(&Path) -> Option<SystemTime>,
+    ) -> Report {
+        let files = large
+            .files
+            .iter()
+            .filter(|f| f.allocated >= BIG_FILE)
+            .take(MAX_FILES)
+            .map(|f| (f.path.clone(), f.allocated, modified(&f.path)))
+            .collect();
+        Report {
+            scanned_ms,
+            from_mft: drive.from_mft,
+            elapsed: drive.elapsed + large_elapsed,
+            folders: biggest_folders(&drive.tree),
+            files,
+            unreadable: large.unreadable.len() + drive.skipped,
+            tree: drive.tree,
+        }
+    }
+
+    /// For a drive read whole on the space map: lists its big files the
+    /// way a scan here does. Blocks; run it on a worker thread once the
+    /// map is shown (after reading every folder this takes well under a
+    /// second; after an MFT reading of a cold disk, a few seconds).
+    pub fn of_reading(drive: Drive, cancel: &CancelToken) -> Result<Report, ScanError> {
+        let started = Instant::now();
+        let large = largest_files(&drive.tree, LARGE_FILES, cancel)?;
+        Ok(Report::new(
+            drive,
+            &large,
+            started.elapsed(),
+            history::now_ms(),
+            modified_on_disk,
+        ))
+    }
+
+    /// Sample data for screenshots: `files` as the biggest files of
+    /// `drive`, each `(path, bytes, days since its last change)`.
+    pub fn sample(drive: Drive, files: &[(&str, u64, u64)]) -> Report {
+        let large = LargestFiles {
+            files: files
+                .iter()
+                .map(|&(path, bytes, _)| LargeFile {
+                    path: PathBuf::from(path),
+                    logical: bytes,
+                    allocated: bytes,
+                })
+                .collect(),
+            ..LargestFiles::default()
+        };
+        let now = SystemTime::now();
+        Report::new(drive, &large, Duration::ZERO, history::now_ms(), |path| {
+            let days = files.iter().find(|f| Path::new(f.0) == path)?.2;
+            now.checked_sub(Duration::from_secs(days * 86_400))
+        })
+    }
+}
+
+fn modified_on_disk(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// The biggest folders directly in the root of `tree`, by on-disk size.
+fn biggest_folders(tree: &DirTree) -> Folders {
+    let root = tree.node(tree.root());
+    let mut folders: Folders = root
+        .children
+        .iter()
+        .map(|&id| (tree.path(id), tree.node(id).total.allocated))
+        .collect();
+    folders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    folders.truncate(MAX_FOLDERS);
+    folders
 }
 
 /// Folders with their on-disk size.
@@ -69,6 +167,11 @@ struct Page {
     /// A folder row clicked on a drive not scanned in this session: the
     /// drive and folder to show on the space map once the scan is done.
     target: Option<(char, PathBuf)>,
+    /// Drives read on the space map before the page listed them.
+    adopted: HashMap<char, Report>,
+    /// The drive to pick when the page is next listed: the one last read
+    /// on the space map.
+    prefer: Option<char>,
 }
 
 thread_local! {
@@ -91,6 +194,8 @@ pub fn install(window: &AppWindow, lang: Lang, store: SnapshotStore, exclude_dir
             cancel: None,
             error: String::new(),
             target: None,
+            adopted: HashMap::new(),
+            prefer: None,
         })
     });
     let data = window.global::<DisksData>();
@@ -166,26 +271,7 @@ fn shown_drives(drives: Vec<DriveInfo>) -> Vec<DriveInfo> {
 pub fn page_shown(w: &AppWindow) {
     let drives = shown_drives(diskmate_drives::list());
     let Some(store) = with(|p| {
-        let selected = p.disks.get(p.selected).map(|d| d.info.letter);
-        let mut old: HashMap<char, Disk> = p.disks.drain(..).map(|d| (d.info.letter, d)).collect();
-        p.disks = drives
-            .into_iter()
-            .map(|info| match old.remove(&info.letter) {
-                Some(mut d) => {
-                    d.info = info;
-                    d
-                }
-                None => Disk {
-                    info,
-                    snapshot: None,
-                    report: None,
-                },
-            })
-            .collect();
-        p.selected = selected
-            .and_then(|l| p.disks.iter().position(|d| d.info.letter == l))
-            .or_else(|| p.disks.iter().position(|d| !d.info.system))
-            .unwrap_or(0);
+        p.list(drives);
         p.store.clone()
     }) else {
         return;
@@ -213,6 +299,66 @@ pub fn page_shown(w: &AppWindow) {
             show(&w);
         });
     });
+}
+
+impl Page {
+    /// Sets the drives on the page, keeping what is known of those already
+    /// there and taking the drives read on the space map meanwhile.
+    fn list(&mut self, drives: Vec<DriveInfo>) {
+        let selected = self
+            .prefer
+            .take()
+            .or(self.disks.get(self.selected).map(|d| d.info.letter));
+        let mut old: HashMap<char, Disk> =
+            self.disks.drain(..).map(|d| (d.info.letter, d)).collect();
+        self.disks = drives
+            .into_iter()
+            .map(|info| {
+                let mut d = match old.remove(&info.letter) {
+                    Some(mut d) => {
+                        d.info = info;
+                        d
+                    }
+                    None => Disk {
+                        info,
+                        snapshot: None,
+                        report: None,
+                    },
+                };
+                if let Some(report) = self.adopted.remove(&d.info.letter) {
+                    d.report = Some(report);
+                }
+                d
+            })
+            .collect();
+        self.selected = selected
+            .and_then(|l| self.disks.iter().position(|d| d.info.letter == l))
+            .or_else(|| self.disks.iter().position(|d| !d.info.system))
+            .unwrap_or(0);
+    }
+
+    /// Takes a reading of drive `letter` on the space map as if the drive
+    /// had been scanned here, and picks the drive.
+    fn adopt(&mut self, letter: char, report: Report) {
+        self.prefer = Some(letter);
+        match self.disks.iter().position(|d| d.info.letter == letter) {
+            Some(i) => {
+                self.disks[i].report = Some(report);
+                self.selected = i;
+                self.error.clear();
+            }
+            None => {
+                self.adopted.insert(letter, report);
+            }
+        }
+    }
+}
+
+/// A drive read whole on the space map: its biggest folders, big files and
+/// reading time replace what the page had for it.
+pub fn adopt(w: &AppWindow, letter: char, report: Report) {
+    with(|p| p.adopt(letter, report));
+    show(w);
 }
 
 /// The biggest folders directly in the drive's root.
@@ -511,7 +657,7 @@ fn scan(w: &AppWindow) {
     std::thread::spawn(move || {
         let request = ScanRequest {
             exclude_dirs: excludes,
-            large_files: 60,
+            large_files: LARGE_FILES,
             top_folders: MAX_FOLDERS,
             ..ScanRequest::default()
         };
@@ -563,17 +709,6 @@ fn scan(w: &AppWindow) {
             },
         );
         let outcome = result.map(|report| {
-            let files = report
-                .large_files
-                .files
-                .iter()
-                .filter(|f| f.allocated >= BIG_FILE)
-                .take(MAX_FILES)
-                .map(|f| {
-                    let modified = std::fs::metadata(&f.path).and_then(|m| m.modified()).ok();
-                    (f.path.clone(), f.allocated, modified)
-                })
-                .collect();
             tracing::info!(
                 drive = %letter,
                 from_mft = report.from_mft,
@@ -581,30 +716,35 @@ fn scan(w: &AppWindow) {
                 snapshot = ?report.snapshot,
                 "drive scanned from the disks page"
             );
-            Report {
-                scanned_ms: history::now_ms(),
+            let drive = Drive {
+                tree: Arc::new(report.tree),
                 from_mft: report.from_mft,
-                elapsed: report.read_elapsed + report.large_files_elapsed,
-                folders: report
-                    .summary
-                    .top_folders
-                    .iter()
-                    .map(|f| (f.path.clone(), f.usage.allocated))
-                    .collect(),
-                files,
-                unreadable: report.large_files.unreadable.len() + report.skipped.len(),
-                tree: report.tree,
-            }
+                elapsed: report.read_elapsed,
+                skipped: report.skipped.len(),
+            };
+            let report = Report::new(
+                drive,
+                &report.large_files,
+                report.large_files_elapsed,
+                history::now_ms(),
+                modified_on_disk,
+            );
+            // The space map shows this reading too. Colouring it by the
+            // rules looks up every rule path, so not on the UI thread.
+            let map = map_data(&report, info.system, lang);
+            (report, map)
         });
         let _ = weak.upgrade_in_event_loop(move |w| {
+            let mut map = None;
             let target = with(|p| {
                 p.scanning = None;
                 p.cancel = None;
                 let target = p.target.take().filter(|t| t.0 == letter);
                 match outcome {
-                    Ok(report) => {
+                    Ok((report, data)) => {
                         if let Some(d) = p.disks.iter_mut().find(|d| d.info.letter == letter) {
                             d.report = Some(report);
+                            map = Some((d.info.root.clone(), data));
                         }
                         target
                     }
@@ -620,6 +760,14 @@ fn scan(w: &AppWindow) {
                 }
             })
             .flatten();
+            // The space map shows the drive from now on, unless it shows
+            // another drive or is reading one.
+            if let Some((root, data)) = map {
+                if !space::is_reading() && space::shown_root().is_none_or(|r| same_path(&r, &root))
+                {
+                    space::set_data(&w, data);
+                }
+            }
             show(&w);
             w.invoke_snapshots_changed();
             // A folder row started the scan: show that folder, unless the
@@ -636,9 +784,10 @@ fn scan(w: &AppWindow) {
 /// The space map's data for a drive scanned here.
 fn map_data(report: &Report, system: bool, lang: Lang) -> space::Data {
     let drive = Drive {
-        tree: report.tree.clone(),
+        tree: Arc::clone(&report.tree),
         from_mft: report.from_mft,
         elapsed: report.elapsed,
+        skipped: report.unreadable,
     };
     if system {
         // The system drive is coloured by the cleaning rules.
@@ -752,6 +901,184 @@ mod tests {
             card_name(&DriveInfo::new('E', DriveKind::Fixed), Lang::En),
             "E:"
         );
+    }
+
+    fn usage(allocated: u64) -> diskmate_scan::Usage {
+        diskmate_scan::Usage {
+            files: 1,
+            logical: allocated,
+            allocated,
+        }
+    }
+
+    /// C: as read on the space map: `Users` (40 GB), `Windows` (25 GB),
+    /// and five smaller folders.
+    fn reading() -> Drive {
+        let mut nodes = vec![
+            (0, "Users".into(), usage(40 * GB)),
+            (0, "Windows".into(), usage(25 * GB)),
+        ];
+        for (i, gb) in [7, 6, 5, 4, 3].into_iter().enumerate() {
+            nodes.push((0, format!("f{i}").into(), usage(gb * GB)));
+        }
+        let tree = DirTree::from_nodes(Path::new(r"C:\"), usage(GB), nodes).unwrap();
+        Drive {
+            tree: Arc::new(tree),
+            from_mft: true,
+            elapsed: Duration::from_secs(6),
+            skipped: 2,
+        }
+    }
+
+    fn large(files: &[(&str, u64)]) -> LargestFiles {
+        LargestFiles {
+            files: files
+                .iter()
+                .map(|&(path, allocated)| LargeFile {
+                    path: PathBuf::from(path),
+                    logical: allocated,
+                    allocated,
+                })
+                .collect(),
+            unreadable: vec![diskmate_scan::Skipped {
+                path: PathBuf::from(r"C:\System Volume Information"),
+                reason: "Access is denied.".into(),
+            }],
+            ..LargestFiles::default()
+        }
+    }
+
+    #[test]
+    fn a_reading_on_the_space_map_fills_the_big_files() {
+        let files = large(&[
+            (r"C:\pagefile.sys", 9 * GB),
+            (r"C:\Users\a\disk.vhdx", 8 * GB),
+            (r"C:\Users\a\x.iso", 5 * GB),
+            (r"C:\hiberfil.sys", 4 * GB),
+            (r"C:\Users\a\b.zip", 3 * GB),
+            (r"C:\Users\a\c.zip", 2 * GB),
+            (r"C:\Users\a\small.mp4", GB - 1),
+        ]);
+        let changed = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let report = Report::new(reading(), &files, Duration::from_secs(1), 42, |path| {
+            (path == Path::new(r"C:\pagefile.sys")).then_some(changed)
+        });
+
+        // The five biggest files of 1 GB or more, biggest first.
+        let listed: Vec<_> = report.files.iter().map(|f| f.0.clone()).collect();
+        assert_eq!(
+            listed,
+            [
+                r"C:\pagefile.sys",
+                r"C:\Users\a\disk.vhdx",
+                r"C:\Users\a\x.iso",
+                r"C:\hiberfil.sys",
+                r"C:\Users\a\b.zip",
+            ]
+            .map(PathBuf::from)
+        );
+        assert_eq!(report.files[0].1, 9 * GB);
+        assert_eq!(report.files[0].2, Some(changed));
+        assert_eq!(report.files[1].2, None);
+        // The five biggest folders in the root, biggest first.
+        let folders: Vec<_> = report.folders.iter().map(|f| f.0.clone()).collect();
+        assert_eq!(
+            folders,
+            [r"C:\Users", r"C:\Windows", r"C:\f0", r"C:\f1", r"C:\f2"].map(PathBuf::from)
+        );
+        assert_eq!(report.folders[0].1, 40 * GB);
+        // As a scan here would show it: when, how and how long.
+        assert_eq!(report.scanned_ms, 42);
+        assert!(report.from_mft);
+        assert_eq!(report.elapsed, Duration::from_secs(7));
+        assert_eq!(report.unreadable, 3);
+    }
+
+    #[test]
+    fn a_reading_of_real_folders_lists_their_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Games")).unwrap();
+        std::fs::write(dir.path().join("Games/big.pak"), vec![1u8; 300_000]).unwrap();
+        std::fs::write(dir.path().join("notes.txt"), b"hi").unwrap();
+        let output =
+            diskmate_scan::scan(&ScanOptions::new(dir.path()), &CancelToken::new(), |_| {})
+                .unwrap();
+        let drive = Drive {
+            tree: Arc::new(output.tree),
+            from_mft: false,
+            elapsed: output.elapsed,
+            skipped: 0,
+        };
+        let report = Report::of_reading(drive, &CancelToken::new()).unwrap();
+        assert_eq!(report.folders.len(), 1);
+        assert!(report.folders[0].0.ends_with("Games"));
+        // Nothing reaches 1 GB here.
+        assert!(report.files.is_empty());
+        assert!(!report.from_mft);
+        assert!(report.scanned_ms > 0);
+    }
+
+    fn page() -> (Page, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let page = Page {
+            lang: Lang::En,
+            store: SnapshotStore::new(dir.path(), 10),
+            exclude_dirs: Vec::new(),
+            disks: Vec::new(),
+            selected: 0,
+            scanning: None,
+            cancel: None,
+            error: String::new(),
+            target: None,
+            adopted: HashMap::new(),
+            prefer: None,
+        };
+        (page, dir)
+    }
+
+    fn drives() -> Vec<DriveInfo> {
+        let mut c = DriveInfo::new('C', DriveKind::Fixed);
+        c.system = true;
+        vec![c, DriveInfo::new('D', DriveKind::Fixed)]
+    }
+
+    fn report_of(page: &Page, letter: char) -> Option<&Report> {
+        page.disks
+            .iter()
+            .find(|d| d.info.letter == letter)?
+            .report
+            .as_ref()
+    }
+
+    #[test]
+    fn a_reading_before_the_page_was_opened_waits_for_it() {
+        let (mut page, _dir) = page();
+        let report = Report::new(reading(), &large(&[]), Duration::ZERO, 7, |_| None);
+        page.adopt('C', report);
+        page.list(drives());
+        assert_eq!(report_of(&page, 'C').map(|r| r.scanned_ms), Some(7));
+        assert!(report_of(&page, 'D').is_none());
+        // The drive just read is picked, not the first other drive.
+        assert_eq!(page.disks[page.selected].info.letter, 'C');
+        assert!(page.adopted.is_empty());
+        // Listing again keeps the reading and the pick.
+        page.list(drives());
+        assert_eq!(report_of(&page, 'C').map(|r| r.scanned_ms), Some(7));
+        assert_eq!(page.disks[page.selected].info.letter, 'C');
+    }
+
+    #[test]
+    fn a_reading_replaces_what_the_page_had() {
+        let (mut page, _dir) = page();
+        page.list(drives());
+        assert_eq!(page.disks[page.selected].info.letter, 'D');
+        page.error = "old error".into();
+        let report = Report::new(reading(), &large(&[]), Duration::ZERO, 9, |_| None);
+        page.adopt('C', report);
+        assert_eq!(report_of(&page, 'C').map(|r| r.scanned_ms), Some(9));
+        assert_eq!(page.disks[page.selected].info.letter, 'C');
+        assert!(page.error.is_empty());
+        assert!(page.adopted.is_empty());
     }
 
     #[test]
