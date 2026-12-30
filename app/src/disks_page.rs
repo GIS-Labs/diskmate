@@ -66,6 +66,9 @@ struct Page {
     scanning: Option<char>,
     cancel: Option<CancelToken>,
     error: String,
+    /// A folder row clicked on a drive not scanned in this session: the
+    /// drive and folder to show on the space map once the scan is done.
+    target: Option<(char, PathBuf)>,
 }
 
 thread_local! {
@@ -87,6 +90,7 @@ pub fn install(window: &AppWindow, lang: Lang, store: SnapshotStore, exclude_dir
             scanning: None,
             cancel: None,
             error: String::new(),
+            target: None,
         })
     });
     let data = window.global::<DisksData>();
@@ -118,6 +122,12 @@ pub fn install(window: &AppWindow, lang: Lang, store: SnapshotStore, exclude_dir
     data.on_open_map(move || {
         if let Some(w) = weak.upgrade() {
             open_map(&w);
+        }
+    });
+    let weak = window.as_weak();
+    data.on_open_folder(move |path| {
+        if let Some(w) = weak.upgrade() {
+            open_folder(&w, PathBuf::from(path.as_str()));
         }
     });
     data.on_open_path(|path| ui::show_in_explorer(Path::new(path.as_str())));
@@ -587,65 +597,131 @@ fn scan(w: &AppWindow) {
             }
         });
         let _ = weak.upgrade_in_event_loop(move |w| {
-            with(|p| {
+            let target = with(|p| {
                 p.scanning = None;
                 p.cancel = None;
+                let target = p.target.take().filter(|t| t.0 == letter);
                 match outcome {
                     Ok(report) => {
                         if let Some(d) = p.disks.iter_mut().find(|d| d.info.letter == letter) {
                             d.report = Some(report);
                         }
+                        target
                     }
-                    Err(diskmate_drives::DriveScanError::Cancelled) => {}
+                    Err(diskmate_drives::DriveScanError::Cancelled) => None,
                     Err(err) => {
                         tracing::warn!(drive = %letter, %err, "drive scan failed");
                         p.error = match p.lang {
                             Lang::Zh => format!("扫描 {letter} 盘没有完成：{err}"),
                             Lang::En => format!("The scan of {letter}: did not finish: {err}"),
                         };
+                        None
                     }
                 }
-            });
+            })
+            .flatten();
             show(&w);
             w.invoke_snapshots_changed();
+            // A folder row started the scan: show that folder, unless the
+            // page was left meanwhile.
+            if let Some((letter, folder)) = target {
+                if w.get_page() == ui::page::DISKS {
+                    open_folder_on(&w, letter, folder);
+                }
+            }
         });
     });
 }
 
-/// "Open the space map": the scanned drive's tree on the space map page;
-/// C: without a scan here is read on that page.
-fn open_map(w: &AppWindow) {
-    let Some((tree, system, lang)) = with(|p| {
-        let d = p.disks.get(p.selected)?;
-        Some((
-            d.report
-                .as_ref()
-                .map(|r| (r.tree.clone(), r.from_mft, r.elapsed)),
-            d.info.system,
-            p.lang,
-        ))
-    })
-    .flatten() else {
-        return;
-    };
-    let Some((tree, from_mft, elapsed)) = tree else {
-        w.invoke_go(ui::page::SPACE_MAP);
-        return;
-    };
+/// The space map's data for a drive scanned here.
+fn map_data(report: &Report, system: bool, lang: Lang) -> space::Data {
     let drive = Drive {
-        tree,
-        from_mft,
-        elapsed,
+        tree: report.tree.clone(),
+        from_mft: report.from_mft,
+        elapsed: report.elapsed,
     };
-    let data = if system {
+    if system {
         // The system drive is coloured by the cleaning rules.
         let resolved = scan_job::bundled_rules().0.resolve(&SystemEnvironment);
         space::Data::build(drive, &resolved, lang)
     } else {
         space::Data::new(drive, Vec::new(), &[], HashMap::new())
+    }
+}
+
+/// "Open the space map": the scanned drive's tree on the space map page;
+/// C: without a scan here is read on that page.
+fn open_map(w: &AppWindow) {
+    let Some(data) = with(|p| {
+        let d = p.disks.get(p.selected)?;
+        Some(
+            d.report
+                .as_ref()
+                .map(|r| map_data(r, d.info.system, p.lang)),
+        )
+    })
+    .flatten() else {
+        return;
     };
-    space::set_data(w, data);
+    if let Some(data) = data {
+        space::set_data(w, data);
+    }
     w.invoke_go(ui::page::SPACE_MAP);
+}
+
+/// A row of the biggest folders: the space map of the picked drive, at
+/// that folder.
+fn open_folder(w: &AppWindow, folder: PathBuf) {
+    let Some(letter) = with(|p| p.disks.get(p.selected).map(|d| d.info.letter)).flatten() else {
+        return;
+    };
+    open_folder_on(w, letter, folder);
+}
+
+/// The space map of drive `letter` at `folder`. Without a scan of the
+/// drive in this session it is read first, the way it would be without a
+/// folder: C: on the space map page, other drives by a scan here.
+fn open_folder_on(w: &AppWindow, letter: char, folder: PathBuf) {
+    let Some((data, system)) = with(|p| {
+        let d = p.disks.iter().find(|d| d.info.letter == letter)?;
+        Some((
+            d.report
+                .as_ref()
+                .map(|r| map_data(r, d.info.system, p.lang)),
+            d.info.system,
+        ))
+    })
+    .flatten() else {
+        return;
+    };
+    match data {
+        Some(data) => {
+            space::set_data(w, data);
+            space::show_folder(w, &folder);
+            w.invoke_go(ui::page::SPACE_MAP);
+        }
+        None if system => {
+            let root = ui::system_root();
+            w.invoke_go(ui::page::SPACE_MAP);
+            if space::shown_root().is_some_and(|r| same_path(&r, &root)) {
+                space::show_folder(w, &folder);
+            } else if !w.get_scanning() && !w.get_exec_running() {
+                space::read_and_show(w, root, folder);
+            }
+            // While a scan or a cleaning runs, the page says to wait.
+        }
+        None => {
+            with(|p| p.target = Some((letter, folder)));
+            scan(w);
+        }
+    }
+}
+
+/// Whether two paths name the same folder, ignoring case.
+fn same_path(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches(['\\', '/']))
 }
 
 #[cfg(test)]
@@ -676,5 +752,12 @@ mod tests {
             card_name(&DriveInfo::new('E', DriveKind::Fixed), Lang::En),
             "E:"
         );
+    }
+
+    #[test]
+    fn same_path_ignores_case_and_the_last_backslash() {
+        assert!(same_path(Path::new(r"C:\"), Path::new("c:")));
+        assert!(same_path(Path::new(r"C:\"), Path::new(r"c:\")));
+        assert!(!same_path(Path::new(r"C:\"), Path::new(r"D:\")));
     }
 }

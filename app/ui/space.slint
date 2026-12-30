@@ -501,6 +501,8 @@ export component SpacePage inherits Rectangle {
     callback cancel();
     callback up();
     callback crumb(int);
+    // Back to the Disks page: the first breadcrumb, or up from the root.
+    callback back();
     callback rule(int);
     // The map's size, or the theme, changed: it has to be drawn again.
     callback resized(length, length, bool);
@@ -607,6 +609,25 @@ export component SpacePage inherits Rectangle {
                 }
             }
 
+            // Nothing to show yet: still a way back to the Disks page.
+            if root.state != 2: HorizontalLayout {
+                x: Theme.page-padding;
+                y: 8px;
+                height: 34px;
+                spacing: 8px;
+                IconButton {
+                    icon: Icons.arrow-up;
+                    clicked => { root.back(); }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    CrumbItem {
+                        text: @tr("Disks");
+                        clicked => { root.back(); }
+                    }
+                }
+            }
+
             if root.state == 2: VerticalLayout {
                 padding: Theme.page-padding;
                 padding-top: 8px;
@@ -619,13 +640,25 @@ export component SpacePage inherits Rectangle {
                     spacing: 8px;
                     IconButton {
                         icon: Icons.arrow-up;
-                        enabled: root.crumbs.length > 1;
-                        clicked => { root.up(); }
+                        clicked => {
+                            if root.crumbs.length > 1 {
+                                root.up();
+                            } else {
+                                root.back();
+                            }
+                        }
                     }
                     HorizontalLayout {
                         spacing: 0px;
+                        VerticalLayout {
+                            alignment: center;
+                            CrumbItem {
+                                text: @tr("Disks");
+                                clicked => { root.back(); }
+                            }
+                        }
                         for name[i] in root.crumbs: HorizontalLayout {
-                            if i > 0: VerticalLayout {
+                            VerticalLayout {
                                 alignment: center;
                                 Image {
                                     source: Icons.chevron;

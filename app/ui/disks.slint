@@ -60,6 +60,8 @@ export global DisksData {
     callback scan();
     callback cancel();
     callback open-map();
+    // A row of the biggest folders: the space map, at that folder.
+    callback open-folder(string);
     callback open-path(string);
     callback copy-path(string);
 }
@@ -336,7 +338,7 @@ export component DisksPage inherits Rectangle {
                             background: folder-touch.has-hover ? Theme.hover : transparent;
                             folder-touch := TouchArea {
                                 mouse-cursor: pointer;
-                                clicked => { DisksData.open-path(folder.path); }
+                                clicked => { DisksData.open-folder(folder.path); }
                                 pointer-event(event) => {
                                     if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
                                         DisksData.copy-path(folder.path);
@@ -345,7 +347,7 @@ export component DisksPage inherits Rectangle {
                             }
                             HorizontalLayout {
                                 padding-left: 16px;
-                                padding-right: 16px;
+                                padding-right: 10px;
                                 spacing: 16px;
                                 Text {
                                     text: folder.path;
@@ -380,6 +382,13 @@ export component DisksPage inherits Rectangle {
                                     color: Theme.text;
                                     horizontal-alignment: right;
                                     vertical-alignment: center;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconButton {
+                                        icon: Icons.folder;
+                                        clicked => { DisksData.open-path(folder.path); }
+                                    }
                                 }
                             }
                         }
