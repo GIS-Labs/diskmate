@@ -663,6 +663,7 @@ export component AppWindow inherits Window {
                         cancel => { root.map-cancel(); }
                         up => { root.map-up(); }
                         crumb(i) => { root.map-crumb(i); }
+                        back => { root.go(5); }
                         rule(c) => { root.map-rule(c); }
                         resized(w, h, dark) => { root.map-resized(w, h, dark); }
                         hovered(x, y) => { root.map-hovered(x, y); }
