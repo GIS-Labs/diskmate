@@ -76,6 +76,9 @@ export global MigrateData {
     in property <string> need;
     in property <[string]> names;
     in property <[string]> destinations;
+    // Width of the folder name column (steps 2, 3 and 5): English names
+    // such as "Downloads" need more room than the Chinese ones.
+    in property <length> name-width: 64px;
     // Step 3
     in property <bool> checking;
     in property <string> problem;
@@ -435,7 +438,7 @@ component StateRow inherits Rectangle {
             }
         }
         if root.compact: Text {
-            width: 64px;
+            width: MigrateData.name-width;
             text: root.item.name;
             font-size: Theme.body;
             font-weight: 600;
@@ -596,7 +599,7 @@ component Step2 inherits VerticalLayout {
         for name[i] in MigrateData.names: HorizontalLayout {
             spacing: 12px;
             Text {
-                width: 64px;
+                width: MigrateData.name-width;
                 text: name;
                 font-size: Theme.body;
                 color: Theme.text;
@@ -637,7 +640,7 @@ component Step3 inherits VerticalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
                 spacing: 12px;
-                HeadText { width: 64px; text: @tr("Folder"); }
+                HeadText { width: MigrateData.name-width; text: @tr("Folder"); }
                 HeadText { horizontal-stretch: 1; text: @tr("From"); }
                 HeadText { width: 16px; text: ""; }
                 HeadText { horizontal-stretch: 1; text: @tr("To"); }
@@ -652,7 +655,7 @@ component Step3 inherits VerticalLayout {
                     padding-right: 16px;
                     spacing: 12px;
                     Text {
-                        width: 64px;
+                        width: MigrateData.name-width;
                         text: plan.name;
                         font-size: Theme.body;
                         font-weight: 600;

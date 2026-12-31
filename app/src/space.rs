@@ -469,7 +469,7 @@ pub fn kind_name(kind: FileKind, lang: Lang) -> &'static str {
         (FileKind::Video, Lang::En) => "Video",
         (FileKind::Image, Lang::En) => "Images",
         (FileKind::Audio, Lang::En) => "Audio",
-        (FileKind::Archive, Lang::En) => "Archives and images",
+        (FileKind::Archive, Lang::En) => "Archives and disk images",
         (FileKind::Installer, Lang::En) => "Installers",
         (FileKind::Program, Lang::En) => "Programs",
         (FileKind::Cache, Lang::En) => "Caches and temp files",
@@ -1045,9 +1045,10 @@ fn show_details(w: &AppWindow) {
     p.set_size(d.size.into());
     p.set_time(d.time.into());
     p.set_file_kind(d.file_kind);
-    let legend = legend(&d.shares);
+    let (legend, legend_2) = legend(&d.shares);
     p.set_shares(ModelRc::new(VecModel::from(d.shares)));
     p.set_legend(ModelRc::new(VecModel::from(legend)));
+    p.set_legend_2(ModelRc::new(VecModel::from(legend_2)));
     p.set_rule(d.rule.into());
     p.set_category(d.category);
     p.set_clean_class(d.clean);
@@ -1134,18 +1135,25 @@ fn shares(kinds: &KindSizes, lang: Lang) -> Vec<MapShare> {
     out
 }
 
-/// The parts of the bar that fit under it on one line, in order.
-fn legend(shares: &[MapShare]) -> Vec<MapShare> {
-    let mut used = 0.0;
-    shares
-        .iter()
-        .take_while(|part| {
-            // Swatch and gap, the text at 11 px, the gap to the next.
-            used += 12.0 + treemap::text_width(&part.text) * 11.0 / 12.0 + 12.0;
-            used <= PANEL_TEXT + 12.0
-        })
-        .cloned()
-        .collect()
+/// The parts of the bar named under it, in order, on up to two lines: as
+/// many as fit on the first line, then on the second. Two lines leave room
+/// for the longer English names ("Archives and disk images").
+fn legend(shares: &[MapShare]) -> (Vec<MapShare>, Vec<MapShare>) {
+    let line = |parts: &[MapShare]| -> Vec<MapShare> {
+        let mut used = 0.0;
+        parts
+            .iter()
+            .take_while(|part| {
+                // Swatch and gap, the text at 11 px, the gap to the next.
+                used += 12.0 + treemap::text_width(&part.text) * 11.0 / 12.0 + 12.0;
+                used <= PANEL_TEXT + 12.0
+            })
+            .cloned()
+            .collect()
+    };
+    let first = line(shares);
+    let second = line(&shares[first.len()..]);
+    (first, second)
 }
 
 /// Outlines the block of list row `row` on the map (-1: none).
@@ -1564,8 +1572,9 @@ mod tests {
         assert_eq!(kind_line(&k, Lang::Zh), "主要是视频（62%）");
         assert_eq!(kind_line(&k, Lang::En), "Mostly video (62 %)");
         assert!(shares(&KindSizes::default(), Lang::En).is_empty());
-        // Under the bar: what fits on one line.
-        assert_eq!(legend(&parts).len(), 3);
+        // Under the bar: what fits on one line, then the rest on a second.
+        assert_eq!(legend(&parts).0.len(), 3);
+        assert!(legend(&parts).1.is_empty());
         let long: Vec<MapShare> = (0..4)
             .map(|_| MapShare {
                 kind: 6,
@@ -1573,7 +1582,8 @@ mod tests {
                 text: "缓存和临时文件 25%".into(),
             })
             .collect();
-        assert_eq!(legend(&long).len(), 2);
+        let (first, second) = legend(&long);
+        assert_eq!((first.len(), second.len()), (2, 2));
     }
 
     #[test]

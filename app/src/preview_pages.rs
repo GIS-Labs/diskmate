@@ -404,7 +404,7 @@ fn migrate(w: &AppWindow, page: &str) {
             false,
             pick((
                 "可移动盘拔掉后文件夹会找不到，不能作为目标",
-                "A removable drive cannot be the target: the folders are lost when it is unplugged",
+                "A removable drive: unplugged, the folders would be gone",
             )),
             1,
         ),
@@ -417,7 +417,7 @@ fn migrate(w: &AppWindow, page: &str) {
             false,
             pick((
                 "网络盘断开后文件夹会找不到，不能作为目标",
-                "A network drive cannot be the target: the folders are lost when it disconnects",
+                "A network drive: disconnected, the folders would be gone",
             )),
             2,
         ),
@@ -770,7 +770,7 @@ fn software(w: &AppWindow) {
         };
     let why = pick((
         "名字对不上任何已安装的软件，最近没有改动",
-        "Matches no installed program; unchanged lately",
+        "Matches no program; unchanged lately",
     ));
     data.set_leftovers(model(vec![
         left(
@@ -859,7 +859,7 @@ fn disks(w: &AppWindow) {
             pick(("exFAT · 可移动", "exFAT · removable")),
             0.47,
             ("剩余 31.0 GB / 58.6 GB", "31.0 GB free of 58.6 GB"),
-            ("默认不扫描", "not scanned by default"),
+            ("默认不扫描", "not auto-scanned"),
             true,
         ),
     ]));

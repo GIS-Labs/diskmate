@@ -289,6 +289,12 @@ pub fn install(window: &AppWindow, lang: Lang, journal_dir: PathBuf, store: Snap
         })
     });
     let data = window.global::<MigrateData>();
+    // Room for the longest folder name: "Downloads" / "Documents" in
+    // English, two characters in Chinese.
+    data.set_name_width(match lang {
+        Lang::Zh => 64.0,
+        Lang::En => 96.0,
+    });
 
     let weak = window.as_weak();
     data.on_toggle_folder(move |i| {

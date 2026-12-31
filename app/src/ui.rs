@@ -2204,8 +2204,8 @@ fn recycle_entries(journal: &Journal, rule: &str, since_ms: u64) -> Vec<String> 
     }
 }
 
-/// "Cleaned 12.4 GB: 6.3 GB deleted directly (caches, rebuilt when
-/// needed), 6.1 GB in the Recycle Bin".
+/// "Cleaned 12.4 GB: 6.3 GB deleted directly (caches), 6.1 GB in the
+/// Recycle Bin".
 fn toast_text(totals: exec::Totals, lang: Lang) -> String {
     let total = totals.freed.saturating_add(totals.recycled);
     match (lang, totals.freed, totals.recycled) {
@@ -2227,7 +2227,7 @@ fn toast_text(totals: exec::Totals, lang: Lang) -> String {
             format_bytes(recycled)
         ),
         (Lang::En, freed, recycled) => format!(
-            "Cleaned {}: {} deleted directly (caches, rebuilt when needed), {} in the Recycle Bin",
+            "Cleaned {}: {} deleted directly (caches), {} in the Recycle Bin",
             format_bytes(total),
             format_bytes(freed),
             format_bytes(recycled)

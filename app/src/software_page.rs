@@ -758,7 +758,7 @@ fn reason(l: &Leftover, now_ms: u64, lang: Lang) -> String {
     match (lang, quiet) {
         (Lang::Zh, Some(_)) => "名字对不上任何已安装的软件，最近没有改动".into(),
         (Lang::Zh, None) => "名字对不上任何已安装的软件".into(),
-        (Lang::En, Some(_)) => "Matches no installed program; unchanged lately".into(),
+        (Lang::En, Some(_)) => "Matches no program; unchanged lately".into(),
         (Lang::En, None) => "Matches no installed program".into(),
     }
 }

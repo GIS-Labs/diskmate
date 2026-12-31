@@ -332,7 +332,7 @@ export component ContextMenu inherits Rectangle {
             if root.kind == 1: ContextLine {
                 icon: Icons.eye-off;
                 text: @tr("Ignore, don't show again");
-                detail: @tr("Later scans no longer list it. Restore it in Settings → Excluded and ignored.");
+                detail: @tr("Later scans skip it. Restore it in Settings → Excluded and ignored.");
                 clicked => { root.picked(3); }
             }
         }

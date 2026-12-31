@@ -232,7 +232,7 @@ msgstr "直接删除，可重新生成"
 msgid "Deleted permanently"
 msgstr "彻底删除"
 
-msgid "deleted, cannot be undone"
+msgid "deleted for good"
 msgstr "已删除，不能撤销"
 
 msgid "Development"
@@ -430,7 +430,7 @@ msgstr "按能腾出的空间排序，每条一键执行"
 msgid "Last week"
 msgstr "最近一周"
 
-msgid "Later scans no longer list it. Restore it in Settings → Excluded and ignored."
+msgid "Later scans skip it. Restore it in Settings → Excluded and ignored."
 msgstr "以后扫描不再列出。可在「设置 → 排除和忽略」里恢复。"
 
 msgid "Leftovers"
@@ -970,10 +970,10 @@ msgstr "已用 {} / {}"
 msgid "uses {}"
 msgstr "占用 {}"
 
-msgid "uses · admin needed to estimate"
+msgid "uses · needs admin"
 msgstr "占用 · 需管理员估算"
 
-msgid "uses · known after compacting"
+msgid "uses · compact to see"
 msgstr "占用 · 压缩后才知道"
 
 msgid "uses · known afterwards"
@@ -1003,7 +1003,7 @@ msgstr "剩下的需要你确认或迁移。过几天再扫一次，看看有没
 msgid "What {} can free is only known afterwards; not counted"
 msgstr "{} 的可回收量执行后才知道，不计入"
 
-msgid "When C: has less than {} GB free, the tray shows a Windows notification. Free space is read every 10 minutes; nothing is scanned."
+msgid "Under {} GB free on C:, you get a Windows notification. Only the free space is read, every 10 minutes."
 msgstr "C 盘剩余低于 {} GB 时，托盘弹 Windows 通知。每 10 分钟只读一次剩余空间，不扫描。"
 
 msgid "Where folders can move to"
@@ -1042,7 +1042,7 @@ msgstr "已忽略 {} 项"
 msgid "{} items"
 msgstr "{} 项"
 
-msgid "{} items · gone after the next scan. Direct deletions cannot be undone; Recycle Bin items can be restored one by one and return above"
+msgid "{} items · gone after the next scan. Direct deletions are final; Recycle Bin items can be restored one by one"
 msgstr "{} 项 · 重新扫描后不再显示。直接删除的不能撤销；回收站里的可单独恢复，恢复后回到上面"
 
 msgid "{} {} free on C:"
