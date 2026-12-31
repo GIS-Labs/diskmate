@@ -6,6 +6,9 @@ action = { type = "delete" }
 admin = true
 delete = "permanent"
 paths = ["%WINDIR%/Temp/*"]
+verdict = "clean"
+recover = "none"
+classify = true
 
 [rule.name]
 zh = "Windows 临时文件"
@@ -14,3 +17,7 @@ en = "Windows temporary files"
 [rule.explain]
 zh = "系统服务和安装程序放在 C:\\Windows\\Temp 里的临时文件。删除后需要时会重新生成；正在使用的文件会被跳过。需要管理员权限。直接删除，不进回收站，空间立即释放，不能撤销。"
 en = "Temporary files that system services and installers keep in C:\\Windows\\Temp. They are recreated when needed; files in use are skipped. Needs administrator rights. They are deleted directly, not moved to the Recycle Bin, so the space is freed at once; this cannot be undone."
+
+[rule.effect]
+zh = "没有影响，程序需要时会重新生成。"
+en = "No effect; programs recreate them when needed."

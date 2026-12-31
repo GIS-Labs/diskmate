@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
-use diskmate_rules::{Action, Deletion, Lang, Resolved};
+use diskmate_rules::{Action, Deletion, Lang, Recover, Resolved, Verdict};
 use diskmate_scan::CancelToken;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, VecModel, Weak};
 
@@ -24,8 +24,8 @@ use crate::component_store::Unavailable;
 use crate::config::{self, Store};
 use crate::exec::{self, t, Task};
 use crate::findings::{
-    format_bytes, select_all, select_all_count, shown_path, split_bytes, ActionKind, Category,
-    Finding, Group, Reclaim,
+    detail_rows, format_bytes, select_all, select_all_count, shown_path, split_bytes, ActionKind,
+    Category, DetailRow, Finding, FoundPath, Group, Reclaim,
 };
 use crate::low_space;
 use crate::overview::{self, Plan};
@@ -88,6 +88,8 @@ struct State {
     expanded: Option<usize>,
     /// Its path ticks when it opened, restored when it folds unsaved.
     expanded_ticks: Vec<bool>,
+    /// What each row of its list of files shows.
+    detail_rows: Vec<DetailRow>,
     /// Category picked in the legend of the summary card.
     filter: Option<Category>,
     /// Toolbar of the clean page.
@@ -209,6 +211,7 @@ pub fn install(window: &AppWindow, options: Options, store: Rc<Store>) {
         scanned_at: None,
         expanded: None,
         expanded_ticks: Vec::new(),
+        detail_rows: Vec::new(),
         filter: None,
         search: String::new(),
         sort: 0,
@@ -553,16 +556,37 @@ fn install_clean(window: &AppWindow, state: &Shared) {
         let mut st = lock(&s);
         let lang = st.lang;
         let Some(i) = st.expanded else { return };
-        let Some(path) = st.findings[i].paths.get_mut(row as usize) else {
+        let st = &mut *st;
+        let Some(clicked) = st.detail_rows.get(row as usize) else {
             return;
         };
-        if path.blocked {
-            return;
+        // A group heading ticks or unticks the whole group.
+        let targets: std::collections::HashSet<usize> = match clicked {
+            DetailRow::Path(p) => [*p].into(),
+            DetailRow::Header { paths, .. } => paths.iter().copied().collect(),
+        };
+        let f = &mut st.findings[i];
+        for &p in &targets {
+            if let Some(path) = f.paths.get_mut(p) {
+                if !path.blocked {
+                    path.checked = on;
+                }
+            }
         }
-        path.checked = on;
-        let row_data = path_row(path, lang, SystemTime::now());
-        w.get_drawer_paths().set_row_data(row as usize, row_data);
-        update_detail_selection(&w, &st.findings[i], st.lang);
+        let f = &st.findings[i];
+        let now = SystemTime::now();
+        let model = w.get_drawer_paths();
+        for (r, detail) in st.detail_rows.iter().enumerate() {
+            // Headings show whether all of their group is ticked.
+            let changed = match detail {
+                DetailRow::Header { .. } => true,
+                DetailRow::Path(p) => targets.contains(p),
+            };
+            if changed {
+                model.set_row_data(r, detail_row(f, detail, lang, now));
+            }
+        }
+        update_detail_selection(&w, f, lang);
     });
 
     let weak = window.as_weak();
@@ -688,8 +712,17 @@ fn install_menus(window: &AppWindow, state: &Shared, store: &Rc<Store>) {
     window.on_path_menu(move |row, x, y| {
         let Some(w) = weak.upgrade() else { return };
         let mut st = lock(&s);
+        let path = match st.detail_rows.get(row as usize) {
+            Some(DetailRow::Path(p)) => *p,
+            // A group heading: its first entry.
+            Some(DetailRow::Header { paths, .. }) => match paths.first() {
+                Some(p) => *p,
+                None => return,
+            },
+            None => return,
+        };
         if let Some(i) = st.expanded {
-            st.context = Some((i, Some(row as usize)));
+            st.context = Some((i, Some(path)));
             w.set_context_kind(2);
             w.set_context_x(x);
             w.set_context_y(y);
@@ -1388,6 +1421,15 @@ fn card(f: &Finding, look: &RowLook, lang: Lang) -> Card {
         category: f.category().index() as i32,
         icon: item_icon(f),
         how: how(f),
+        verdict: verdict_index(f.rule.verdict()),
+        effect: f
+            .rule
+            .effect
+            .as_ref()
+            .map(|e| e.get(lang))
+            .unwrap_or_default()
+            .into(),
+        recover: f.rule.recover().map_or(-1, recover_index),
         checkable: f.actionable
             && state != 1
             && !matches!(f.kind, ActionKind::Migrate | ActionKind::None),
@@ -1760,10 +1802,63 @@ fn short_name(name: &str) -> String {
     name.to_string()
 }
 
-fn path_row(path: &crate::findings::FoundPath, lang: Lang, now: SystemTime) -> PathRow {
-    let age = std::fs::symlink_metadata(&path.path)
-        .and_then(|m| m.modified())
-        .ok()
+/// `Card.verdict` and `PathRow.verdict` in the UI.
+fn verdict_index(verdict: Verdict) -> i32 {
+    match verdict {
+        Verdict::Clean => 0,
+        Verdict::Depends => 1,
+        Verdict::Keep => 2,
+    }
+}
+
+/// `Card.recover` in the UI.
+fn recover_index(recover: Recover) -> i32 {
+    match recover {
+        Recover::RecycleBin => 0,
+        Recover::None => 1,
+        Recover::MoveBack => 2,
+        Recover::Unchanged => 3,
+        Recover::ReEnable => 4,
+    }
+}
+
+/// One row of the expanded item's list: a group heading or a path.
+fn detail_row(f: &Finding, row: &DetailRow, lang: Lang, now: SystemTime) -> PathRow {
+    match row {
+        DetailRow::Path(p) => path_row(&f.paths[*p], lang, now),
+        DetailRow::Header { bucket, paths } => {
+            let members = || paths.iter().filter_map(|&p| f.paths.get(p));
+            let size = members()
+                .filter_map(|p| p.size)
+                .fold(0u64, u64::saturating_add);
+            let count = paths.len();
+            let open: Vec<&FoundPath> = members().filter(|p| !p.blocked).collect();
+            PathRow {
+                header: true,
+                path: bucket.name(lang).into(),
+                age: bucket.explain(lang).into(),
+                size: match lang {
+                    Lang::Zh => format!("{count} 项 · {}", format_bytes(size)),
+                    Lang::En if count == 1 => format!("1 item · {}", format_bytes(size)),
+                    Lang::En => format!("{count} items · {}", format_bytes(size)),
+                }
+                .into(),
+                checked: !open.is_empty() && open.iter().all(|p| p.checked),
+                blocked: open.is_empty(),
+                verdict: verdict_index(bucket.verdict(f.rule.verdict())),
+            }
+        }
+    }
+}
+
+fn path_row(path: &FoundPath, lang: Lang, now: SystemTime) -> PathRow {
+    let modified = match &path.entry {
+        Some(entry) => entry.modified,
+        None => std::fs::symlink_metadata(&path.path)
+            .and_then(|m| m.modified())
+            .ok(),
+    };
+    let age = modified
         .and_then(|modified| {
             let now = now.duration_since(SystemTime::UNIX_EPOCH).ok()?;
             let then = modified.duration_since(SystemTime::UNIX_EPOCH).ok()?;
@@ -1775,11 +1870,18 @@ fn path_row(path: &crate::findings::FoundPath, lang: Lang, now: SystemTime) -> P
         })
         .unwrap_or_default();
     PathRow {
+        header: false,
         path: shown_path(&path.path).into(),
         age: age.into(),
         size: path.size.map(format_bytes).unwrap_or_default().into(),
         checked: path.checked,
         blocked: path.blocked,
+        // Only "better keep" is tagged on single entries; the rest follow
+        // their group heading.
+        verdict: match &path.entry {
+            Some(entry) if entry.verdict == Verdict::Keep => verdict_index(Verdict::Keep),
+            _ => -1,
+        },
     }
 }
 
@@ -1823,9 +1925,13 @@ fn expand(w: &AppWindow, st: &mut State, i: usize) {
     w.set_drawer_per_path(f.kind.per_path());
     w.set_drawer_actionable(f.actionable && f.kind != ActionKind::None && !f.cleaned());
     let now = SystemTime::now();
+    let rows = detail_rows(f);
     w.set_drawer_paths(model(
-        f.paths.iter().map(|p| path_row(p, lang, now)).collect(),
+        rows.iter().map(|r| detail_row(f, r, lang, now)).collect(),
     ));
+    w.set_drawer_path_total(i32::try_from(f.paths.len()).unwrap_or(i32::MAX));
+    st.detail_rows = rows;
+    let f = &st.findings[i];
     w.set_drawer_destination(destination.into());
     update_detail_selection(w, f, lang);
     refresh_results(w, st);

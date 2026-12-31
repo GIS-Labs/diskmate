@@ -7,7 +7,9 @@ use serde::Deserialize;
 use crate::detect::RegistryKey;
 use crate::error::RuleError;
 use crate::filter::{parse_size, Filter};
-use crate::model::{Action, Deletion, Detect, Estimate, LocalizedText, Risk, Rule, RuleSet};
+use crate::model::{
+    Action, Deletion, Detect, Estimate, LocalizedText, Recover, Risk, Rule, RuleSet, Verdict,
+};
 use crate::pattern::PathPattern;
 
 /// Result of loading a directory: the rules that loaded fine, and a list of
@@ -127,8 +129,16 @@ struct RawRule {
     delete: Option<String>,
     #[serde(default)]
     admin: bool,
+    #[serde(default)]
+    verdict: Option<Verdict>,
+    #[serde(default)]
+    recover: Option<Recover>,
+    #[serde(default)]
+    classify: bool,
     name: LocalizedText,
     explain: LocalizedText,
+    #[serde(default)]
+    effect: Option<LocalizedText>,
 }
 
 #[derive(Deserialize)]
@@ -268,10 +278,49 @@ impl RawRule {
             );
         }
 
-        for (field, text) in [("name", &self.name), ("explain", &self.explain)] {
-            if text.zh.trim().is_empty() || text.en.trim().is_empty() {
+        for (field, text) in [
+            ("name", Some(&self.name)),
+            ("explain", Some(&self.explain)),
+            ("effect", self.effect.as_ref()),
+        ] {
+            if text.is_some_and(|t| t.zh.trim().is_empty() || t.en.trim().is_empty()) {
                 return Err(format!("`{field}` needs non-empty `zh` and `en` text"));
             }
+        }
+
+        if self.risk == Risk::Forbidden
+            && (self.verdict.is_some()
+                || self.effect.is_some()
+                || self.recover.is_some()
+                || self.classify)
+        {
+            return Err(
+                "a rule with risk = \"forbidden\" is never cleaned: leave out `verdict`, `effect`, `recover` and `classify`"
+                    .into(),
+            );
+        }
+        if let Some(recover) = self.recover {
+            let fits = match recover {
+                Recover::RecycleBin => action == Action::Delete && deletion == Deletion::Recycle,
+                // A deletion to the Recycle Bin may still be for good: a
+                // folder too large for the Recycle Bin.
+                Recover::None => matches!(action, Action::Delete | Action::Command { .. }),
+                Recover::MoveBack => action == Action::Migrate,
+                Recover::Unchanged => action == Action::CompactVdisk,
+                Recover::ReEnable => matches!(action, Action::Command { .. }),
+            };
+            if !fits {
+                return Err(format!(
+                    "`recover` = \"{}\" does not fit the action: recycle-bin needs delete to the Recycle Bin, none delete or command, move-back migrate, unchanged compact-vdisk, re-enable command",
+                    recover_name(recover)
+                ));
+            }
+        }
+        if self.classify && action != Action::Delete {
+            return Err(
+                "`classify` only applies to action type \"delete\", which acts on single entries"
+                    .into(),
+            );
         }
 
         Ok(Rule {
@@ -287,8 +336,22 @@ impl RawRule {
             admin: self.admin,
             name: self.name,
             explain: self.explain,
+            verdict: self.verdict,
+            effect: self.effect,
+            recover: self.recover,
+            classify: self.classify,
             origin: origin.to_string(),
         })
+    }
+}
+
+fn recover_name(recover: Recover) -> &'static str {
+    match recover {
+        Recover::RecycleBin => "recycle-bin",
+        Recover::None => "none",
+        Recover::MoveBack => "move-back",
+        Recover::Unchanged => "unchanged",
+        Recover::ReEnable => "re-enable",
     }
 }
 
@@ -594,6 +657,58 @@ admin = true"
             parse_rule(&negative, "x.toml"),
             Err(RuleError::Parse { .. })
         ));
+    }
+
+    #[test]
+    fn parses_the_verdict_effect_and_recovery() {
+        let text = format!(
+            "{}\n[rule.effect]\nzh = \"没有影响\"\nen = \"No effect\"\n",
+            rule_with(
+                "risk = \"safe\"\naction = { type = \"delete\" }\ndelete = \"permanent\"\npaths = [\"C:/x\"]\nverdict = \"clean\"\nrecover = \"none\"\nclassify = true"
+            )
+        );
+        let rule = parse_rule(&text, "t").unwrap();
+        assert_eq!(rule.verdict, Some(Verdict::Clean));
+        assert_eq!(rule.recover, Some(Recover::None));
+        assert!(rule.classify);
+        assert_eq!(rule.effect.unwrap().get(crate::Lang::Zh), "没有影响");
+
+        // Without them, the risk and the action stand in.
+        let text =
+            rule_with("risk = \"confirm\"\naction = { type = \"delete\" }\npaths = [\"C:/x\"]");
+        let rule = parse_rule(&text, "t").unwrap();
+        assert_eq!(rule.verdict(), Verdict::Depends);
+        assert_eq!(rule.recover(), Some(Recover::RecycleBin));
+        assert!(rule.effect.is_none() && !rule.classify);
+        let text = rule_with("risk = \"safe\"\naction = { type = \"delete\" }\ndelete = \"permanent\"\npaths = [\"C:/x\"]");
+        let rule = parse_rule(&text, "t").unwrap();
+        assert_eq!(rule.verdict(), Verdict::Clean);
+        assert_eq!(rule.recover(), Some(Recover::None));
+    }
+
+    #[test]
+    fn verdict_fields_are_checked() {
+        let cases = [
+            // a deletion for good cannot be got back from the Recycle Bin
+            ("risk = \"safe\"\naction = { type = \"delete\" }\ndelete = \"permanent\"\npaths = [\"C:/x\"]\nrecover = \"recycle-bin\"", "recover"),
+            ("risk = \"migrate\"\naction = { type = \"migrate\" }\npaths = [\"C:/x\"]\nrecover = \"none\"", "recover"),
+            ("risk = \"safe\"\naction = { type = \"command\", run = \"x\" }\npaths = [\"C:/x\"]\nclassify = true", "classify"),
+            ("risk = \"forbidden\"\npaths = [\"C:/x\"]\nverdict = \"keep\"", "forbidden"),
+        ];
+        for (extra, word) in cases {
+            let message = invalid_message(&rule_with(extra));
+            assert!(message.contains(word), "{extra}: {message}");
+        }
+        let unknown = rule_with("risk = \"safe\"\npaths = [\"C:/x\"]\nverdict = \"maybe\"");
+        assert!(matches!(
+            parse_rule(&unknown, "t"),
+            Err(RuleError::Parse { .. })
+        ));
+        let empty = format!(
+            "{}\n[rule.effect]\nzh = \" \"\nen = \"x\"\n",
+            rule_with("risk = \"safe\"\npaths = [\"C:/x\"]")
+        );
+        assert!(invalid_message(&empty).contains("effect"));
     }
 
     #[test]

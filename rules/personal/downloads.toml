@@ -4,6 +4,8 @@ group = "personal"
 risk = "confirm"
 action = { type = "delete" }
 paths = ["%USERPROFILE%/Downloads/*"]
+verdict = "depends"
+recover = "recycle-bin"
 
 [rule.name]
 zh = "下载文件夹"
@@ -12,3 +14,7 @@ en = "Downloads folder"
 [rule.explain]
 zh = "浏览器和其他程序下载的文件，常堆着用过的安装包、压缩包和视频。这些是你自己的文件，diskmate 只列出来，不会自动勾选，请逐个看过再决定删哪些。删除默认移到回收站，可以还原。"
 en = "Files downloaded by your browser and other programs; often old installers, archives and videos pile up here. These are your own files: diskmate only lists them and selects nothing by default, so look through them and pick what to delete. Deleted files go to the Recycle Bin by default and can be restored."
+
+[rule.effect]
+zh = "这些是你自己的文件，删了要用只能重新下载。"
+en = "These are your own files; to use one again you have to download it again."

@@ -5,6 +5,8 @@ risk = "confirm"
 action = { type = "command", run = "powercfg /hibernate off", timeout_secs = 60 }
 admin = true
 paths = ["%SYSTEMDRIVE%/hiberfil.sys"]
+verdict = "depends"
+recover = "re-enable"
 
 [rule.name]
 zh = "休眠文件"
@@ -13,3 +15,7 @@ en = "Hibernation file"
 [rule.explain]
 zh = "休眠时用来保存内存内容的文件，大小约为内存的 40%–75%。用 powercfg 关闭休眠后系统会删掉它，同时「休眠」和「快速启动」不能再用，开机可能稍慢；经常休眠的笔记本不建议关。需要管理员权限。随时可以用 powercfg /hibernate on 重新开启。"
 en = "File that holds memory contents during hibernation, about 40-75% of your RAM. Turning hibernation off with powercfg removes it; Hibernate and Fast Startup then stop working and booting may be a little slower. Not recommended on laptops that hibernate often. Needs administrator rights. Turn it back on any time with powercfg /hibernate on."
+
+[rule.effect]
+zh = "「休眠」和「快速启动」不能再用，开机可能稍慢。"
+en = "Hibernate and fast startup stop working; starting up may be a little slower."

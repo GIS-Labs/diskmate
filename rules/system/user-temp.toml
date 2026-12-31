@@ -5,6 +5,9 @@ risk = "safe"
 action = { type = "delete" }
 delete = "permanent"
 paths = ["%TEMP%/*"]
+verdict = "clean"
+recover = "none"
+classify = true
 
 [rule.name]
 zh = "用户临时文件"
@@ -13,3 +16,7 @@ en = "User temporary files"
 [rule.explain]
 zh = "程序运行时留在你的临时文件夹（%TEMP%）里的文件：解压的安装包、日志、缓存等。删除后程序需要时会重新生成；正在使用的文件会被跳过。直接删除，不进回收站，空间立即释放，不能撤销。"
 en = "Files that programs leave in your temporary folder (%TEMP%): unpacked installers, logs, caches. Programs recreate them when needed; files in use are skipped. They are deleted directly, not moved to the Recycle Bin, so the space is freed at once; this cannot be undone."
+
+[rule.effect]
+zh = "没有影响，程序需要时会重新生成。"
+en = "No effect; programs recreate them when needed."

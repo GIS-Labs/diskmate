@@ -2,11 +2,13 @@
 //! sized, with the user's selection.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
-use diskmate_rules::{Action, Deletion, Estimate, Lang, Risk, Rule, RuleMatch};
+use diskmate_rules::{Action, Deletion, Estimate, Lang, Risk, Rule, RuleMatch, Verdict};
 
 use crate::component_store::{Analysis, Unavailable};
 use crate::exec::Status;
+use crate::sources::{self, Bucket};
 
 /// The three groups of cards on the results page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -140,6 +142,20 @@ pub struct FoundPath {
     pub blocked: bool,
     /// Ticked in the details drawer.
     pub checked: bool,
+    /// For rules that classify their entries (temporary folders): where it
+    /// comes from and what to do with it.
+    pub entry: Option<Entry>,
+}
+
+/// An entry of a temporary folder, classified (see `sources.rs`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub bucket: Bucket,
+    /// Last changed; `None` when it could not be read.
+    pub modified: Option<SystemTime>,
+    /// "Better keep" when it changed in the last 24 hours, otherwise its
+    /// group's verdict.
+    pub verdict: Verdict,
 }
 
 /// A rule with what it found on this machine.
@@ -359,9 +375,12 @@ impl Finding {
 /// Whether the select-all box of the "safe to clean" group ticks it: a safe
 /// item left to clean that its own check box can tick without opening its
 /// details. Items that need administrator rights count too; cleaning asks
-/// for them once, as usual.
+/// for them once, as usual. Items judged "depends" count as well (the box
+/// ticks everything shown, and their cards say what it costs); single files
+/// judged "better keep" stay unticked inside them.
 pub fn select_all_ticks(f: &Finding) -> bool {
     f.group == Group::Safe
+        && f.rule.verdict() != Verdict::Keep
         && f.actionable
         && !f.cleaned()
         && !matches!(f.kind, ActionKind::Migrate | ActionKind::None)
@@ -395,14 +414,78 @@ pub fn select_all(findings: &mut [Finding], shown: &[usize]) {
     }
 }
 
+/// One row of an expanded item's list of files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetailRow {
+    /// The heading of a group of entries from the same source, with the
+    /// indexes of its paths (which follow it).
+    Header { bucket: Bucket, paths: Vec<usize> },
+    /// A path, by index into `Finding::paths`.
+    Path(usize),
+}
+
+/// The rows of an item's list of files. Temporary folders (rules that
+/// classify their entries) are grouped by source, the largest group first,
+/// each under a heading; other items list their paths as they are.
+pub fn detail_rows(f: &Finding) -> Vec<DetailRow> {
+    if !f.rule.classify {
+        return (0..f.paths.len()).map(DetailRow::Path).collect();
+    }
+    let mut groups: Vec<(Bucket, Vec<usize>, u64)> = Vec::new();
+    for (i, p) in f.paths.iter().enumerate() {
+        let bucket = p.entry.as_ref().map_or(Bucket::NoExt, |e| e.bucket.clone());
+        let size = p.size.unwrap_or(0);
+        match groups.iter_mut().find(|(b, _, _)| *b == bucket) {
+            Some((_, paths, total)) => {
+                paths.push(i);
+                *total = total.saturating_add(size);
+            }
+            None => groups.push((bucket, vec![i], size)),
+        }
+    }
+    groups.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    let mut rows = Vec::with_capacity(f.paths.len() + groups.len());
+    for (bucket, paths, _) in groups {
+        let members = paths.clone();
+        rows.push(DetailRow::Header { bucket, paths });
+        rows.extend(members.into_iter().map(DetailRow::Path));
+    }
+    rows
+}
+
 /// A path as shown to the user: with `\` separators, as Windows shows it.
 pub fn shown_path(path: &Path) -> String {
     path.display().to_string().replace('/', "\\")
 }
 
+/// Last-changed time and whether it is a folder, read from disk without
+/// following links.
+pub fn stat_on_disk(path: &Path) -> (Option<SystemTime>, bool) {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => (meta.modified().ok(), meta.is_dir()),
+        Err(_) => (None, false),
+    }
+}
+
 /// Turns rule matches into findings: forbidden rules and rules that found
 /// nothing are left out; the rest is sorted largest first.
 pub fn build(matches: &[RuleMatch<'_>]) -> Vec<Finding> {
+    build_at(matches, SystemTime::now(), &stat_on_disk)
+}
+
+/// [`build`], at time `now`, with `stat` telling an entry's last-changed
+/// time and whether it is a folder (only asked for rules that classify
+/// their entries).
+///
+/// What is ticked by default follows the verdicts: a safe item is ticked
+/// when its rule says "safe to clean"; inside it, every path is ticked
+/// except, for temporary folders, entries judged "depends" or "better
+/// keep" (changed in the last 24 hours).
+pub fn build_at(
+    matches: &[RuleMatch<'_>],
+    now: SystemTime,
+    stat: &dyn Fn(&Path) -> (Option<SystemTime>, bool),
+) -> Vec<Finding> {
     let mut findings: Vec<Finding> = matches
         .iter()
         .filter_map(|m| {
@@ -410,14 +493,29 @@ pub fn build(matches: &[RuleMatch<'_>]) -> Vec<Finding> {
             let kind = ActionKind::of(&m.rule.action);
             // Personal files are listed, never ticked for the user.
             let tick = m.rule.group != "personal";
+            let rule_verdict = m.rule.verdict();
             let mut paths: Vec<FoundPath> = m
                 .paths
                 .iter()
-                .map(|p| FoundPath {
-                    path: p.path.clone(),
-                    size: p.usage.map(|u| u.allocated),
-                    blocked: p.blocked_by.is_some(),
-                    checked: tick && p.blocked_by.is_none(),
+                .map(|p| {
+                    let entry = m.rule.classify.then(|| {
+                        let (modified, dir) = stat(&p.path);
+                        let bucket = Bucket::of(&p.path, dir);
+                        let verdict = sources::verdict(&bucket, rule_verdict, modified, now);
+                        Entry {
+                            bucket,
+                            modified,
+                            verdict,
+                        }
+                    });
+                    let judged_clean = entry.as_ref().is_none_or(|e| e.verdict == Verdict::Clean);
+                    FoundPath {
+                        path: p.path.clone(),
+                        size: p.usage.map(|u| u.allocated),
+                        blocked: p.blocked_by.is_some(),
+                        checked: tick && p.blocked_by.is_none() && judged_clean,
+                        entry,
+                    }
                 })
                 .collect();
             paths.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
@@ -434,7 +532,7 @@ pub fn build(matches: &[RuleMatch<'_>]) -> Vec<Finding> {
                 total,
                 reclaim: Reclaim::of(m.rule.estimate),
                 actionable,
-                selected: group == Group::Safe && actionable,
+                selected: group == Group::Safe && actionable && m.rule.verdict() == Verdict::Clean,
                 confirmed: false,
                 last_run: None,
             })
@@ -606,6 +704,7 @@ en = "explain"
             size: Some(5),
             blocked: name == "blocked",
             checked: name == "ticked",
+            entry: None,
         };
         let rule = rule("r", "system", "safe", DELETE, &[Path::new("C:/x")]);
         let mut finding = Finding {
@@ -728,6 +827,7 @@ en = "explain"
             size: Some(size),
             blocked: false,
             checked: name != "c",
+            entry: None,
         };
         Finding {
             rule: rule("r", "system", "safe", DELETE, &[Path::new("C:/x")]),
@@ -886,6 +986,7 @@ en = "explain"
                 size: Some(10),
                 blocked: false,
                 checked: true,
+                entry: None,
             }],
             total: 10,
             reclaim: Reclaim::Measured,
@@ -971,5 +1072,218 @@ en = "explain"
 
         select_all(&mut findings, &shown);
         assert_eq!(ticks(&findings), vec![true, false, false, false]);
+    }
+
+    /// Matches of a rule over `entries` (name, size), built by hand under
+    /// `C:\Temp`.
+    fn matches_of<'a>(rule: &'a Rule, entries: &[(&str, u64)]) -> RuleMatch<'a> {
+        let paths: Vec<PathMatch> = entries
+            .iter()
+            .map(|(name, size)| PathMatch {
+                path: PathBuf::from(format!(r"C:\Temp\{name}")),
+                usage: Some(Usage {
+                    logical: *size,
+                    allocated: *size,
+                }),
+                blocked_by: None,
+            })
+            .collect();
+        let total: u64 = entries.iter().map(|(_, size)| size).sum();
+        let usage = Usage {
+            logical: total,
+            allocated: total,
+        };
+        RuleMatch {
+            rule,
+            paths,
+            total: usage,
+            reclaimable: Some(usage),
+        }
+    }
+
+    const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+    /// A temporary folder like the one in the GT-214 screenshot. Names
+    /// without a dot are folders.
+    fn temp_folder() -> (Rule, Vec<(&'static str, u64)>) {
+        let mut temp = rule(
+            "user-temp",
+            "system",
+            "safe",
+            DELETE,
+            &[Path::new("C:/Temp")],
+        );
+        temp.classify = true;
+        temp.verdict = Some(Verdict::Clean);
+        let entries = vec![
+            ("037106fa-4e50-4887-a7ec-c56d200d5291.tmp", 110),
+            ("cdcb7d1b-88d4-4473-8b14-3befed854ccb.tmp", 96),
+            ("hhdl", 90),
+            ("claude-session-monitor-AzCvcX", 65),
+            ("claude-session-monitor-LSxZlL", 64),
+            (".bun-1440683196-ec0fa178f1aa34c.dll", 60),
+            ("WeChatTmp", 50),
+            ("old.log", 40),
+            ("new.log", 30),
+            ("cdl", 20),
+        ];
+        (temp, entries)
+    }
+
+    fn now() -> SystemTime {
+        SystemTime::UNIX_EPOCH + 1000 * DAY
+    }
+
+    fn temp_stat(path: &Path) -> (Option<SystemTime>, bool) {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let minutes = |m: u64| Some(now() - std::time::Duration::from_secs(m * 60));
+        let modified = match name.as_str() {
+            "037106fa-4e50-4887-a7ec-c56d200d5291.tmp" => minutes(2),
+            "cdcb7d1b-88d4-4473-8b14-3befed854ccb.tmp" => minutes(29),
+            "hhdl" | "new.log" => minutes(18 * 60),
+            ".bun-1440683196-ec0fa178f1aa34c.dll" => minutes(25 * 60),
+            "cdl" => None,
+            _ => Some(now() - 30 * DAY),
+        };
+        (modified, !name.contains('.'))
+    }
+
+    fn entry_verdicts(f: &Finding) -> Vec<(String, Verdict, bool)> {
+        f.paths
+            .iter()
+            .map(|p| {
+                (
+                    p.path.file_name().unwrap().to_string_lossy().into_owned(),
+                    p.entry.as_ref().unwrap().verdict,
+                    p.checked,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn temporary_files_are_ticked_by_their_verdict() {
+        let (temp, entries) = temp_folder();
+        let findings = build_at(&[matches_of(&temp, &entries)], now(), &temp_stat);
+        let f = &findings[0];
+        assert!(f.selected, "a rule judged clean is ticked");
+        use Verdict::*;
+        let expected = [
+            // Changed 2 and 29 minutes ago: kept, whatever the source.
+            ("037106fa-4e50-4887-a7ec-c56d200d5291.tmp", Keep, false),
+            ("cdcb7d1b-88d4-4473-8b14-3befed854ccb.tmp", Keep, false),
+            // Unknown, 18 hours: kept.
+            ("hhdl", Keep, false),
+            ("claude-session-monitor-AzCvcX", Clean, true),
+            ("claude-session-monitor-LSxZlL", Clean, true),
+            // 25 hours: past the 24-hour line.
+            (".bun-1440683196-ec0fa178f1aa34c.dll", Clean, true),
+            // A source judged "depends": not ticked.
+            ("WeChatTmp", Depends, false),
+            // Unknown and old: the rule's verdict.
+            ("old.log", Clean, true),
+            ("new.log", Keep, false),
+            // Time unknown: kept.
+            ("cdl", Keep, false),
+        ];
+        let expected: Vec<(String, Verdict, bool)> = expected
+            .iter()
+            .map(|(n, v, c)| (n.to_string(), *v, *c))
+            .collect();
+        assert_eq!(entry_verdicts(f), expected);
+        // What is selected counts only the ticked entries.
+        assert_eq!(f.chosen_size(), Some(65 + 64 + 60 + 40));
+        assert_eq!(f.reclaimable(), 625);
+    }
+
+    #[test]
+    fn the_list_of_a_temporary_folder_is_grouped_by_source() {
+        let (temp, entries) = temp_folder();
+        let findings = build_at(&[matches_of(&temp, &entries)], now(), &temp_stat);
+        let f = &findings[0];
+        let rows = detail_rows(f);
+        let headers: Vec<(String, Vec<usize>)> = rows
+            .iter()
+            .filter_map(|r| match r {
+                DetailRow::Header { bucket, paths } => Some((bucket.name(Lang::En), paths.clone())),
+                DetailRow::Path(_) => None,
+            })
+            .collect();
+        let names: Vec<&str> = headers.iter().map(|(n, _)| n.as_str()).collect();
+        // Largest group first.
+        assert_eq!(
+            names,
+            [
+                "Installer files (GUID names)",
+                "Claude Code session files",
+                "Other folders",
+                "Other .log files",
+                "Libraries unpacked by Bun",
+                "WeChat and QQ temporary files",
+            ]
+        );
+        // Every path appears once, right after its heading.
+        assert_eq!(rows.len(), f.paths.len() + headers.len());
+        let mut seen = vec![false; f.paths.len()];
+        let mut current: Option<&Vec<usize>> = None;
+        for row in &rows {
+            match row {
+                DetailRow::Header { paths, .. } => current = Some(paths),
+                DetailRow::Path(p) => {
+                    assert!(current.unwrap().contains(p));
+                    assert!(!seen[*p]);
+                    seen[*p] = true;
+                }
+            }
+        }
+        assert!(seen.iter().all(|s| *s));
+    }
+
+    #[test]
+    fn other_items_list_their_paths_without_groups() {
+        let f = three_paths();
+        assert_eq!(
+            detail_rows(&f),
+            vec![DetailRow::Path(0), DetailRow::Path(1), DetailRow::Path(2)]
+        );
+    }
+
+    #[test]
+    fn items_judged_depends_are_not_ticked_by_default() {
+        let mut npm = rule(
+            "npm-cache",
+            "dev",
+            "safe",
+            r#"action = { type = "command", run = "x" }"#,
+            &[Path::new("C:/cache")],
+        );
+        npm.verdict = Some(Verdict::Depends);
+        let clean = rule(
+            "chrome-cache",
+            "browser",
+            "safe",
+            DELETE,
+            &[Path::new("C:/c")],
+        );
+        let m = [
+            matches_of(&npm, &[("npm", 10)]),
+            matches_of(&clean, &[("chrome", 5)]),
+        ];
+        let mut findings = build_at(&m, now(), &temp_stat);
+        assert_eq!(findings[0].rule.id, "npm-cache");
+        assert_eq!(findings[0].group, Group::Safe);
+        assert!(!findings[0].selected, "depends: not ticked");
+        assert!(findings[1].selected, "clean: ticked");
+        assert!(
+            findings[0].paths[0].entry.is_none(),
+            "only temporary folders classify"
+        );
+        // Select-all ticks everything shown, "depends" too...
+        select_all(&mut findings, &[0, 1]);
+        assert!(findings[0].selected && findings[1].selected);
+        // ...but never an item judged "better keep".
+        let mut keep = item("keep", Group::Safe);
+        keep.rule.verdict = Some(Verdict::Keep);
+        assert!(!select_all_ticks(&keep));
     }
 }

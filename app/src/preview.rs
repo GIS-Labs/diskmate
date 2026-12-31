@@ -14,12 +14,13 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use diskmate_rules::Lang;
+use diskmate_rules::{Lang, Recover, Rule, RuleSet, Verdict};
 use diskmate_scan::{DirTree, FileKind, KindSizes, NodeId, Usage};
 
 use crate::findings::Category;
@@ -379,12 +380,12 @@ fn overview(w: &AppWindow) {
         ),
         item(
             0,
-            ("清理 7 项缓存", "Clean 7 caches"),
+            ("清理 5 项缓存", "Clean 5 caches"),
             (
-                "npm 缓存、Edge 缓存、Chrome 缓存、pip 缓存 等。缓存直接删除，需要时会自动重新生成。",
-                "npm cache, Edge cache, Chrome cache, pip cache and more. Caches are deleted directly and rebuilt when needed.",
+                "用户临时文件、Edge 缓存、Chrome 缓存、缩略图缓存 等。缓存直接删除，需要时会自动重新生成。",
+                "User temporary files, Edge cache, Chrome cache, Thumbnail cache and more. Caches are deleted directly and rebuilt when needed.",
             ),
-            "6.3 GB",
+            "5.5 GB",
             2,
             5,
         ),
@@ -442,15 +443,18 @@ type Row = (
     f32,
 );
 
+// Ticked as the verdicts of the bundled rules say: the package caches
+// ("depends") are not; the temporary files only partly (entries changed in
+// the last 24 hours are kept).
 #[rustfmt::skip]
 const SAFE: [Row; 7] = [
-    (("npm 缓存", "npm cache"), 2, 5, 1, true, "3.8 GB", 0, "", 3.8),
+    (("用户临时文件", "User temporary files"), 0, 8, 1, true, "3.4 GB", 1, "4.2 GB", 4.2),
+    (("npm 缓存", "npm cache"), 2, 5, 1, false, "3.8 GB", 0, "", 3.8),
     (("Edge 缓存", "Edge cache"), 1, 1, 1, true, "1.1 GB", 0, "", 1.1),
     (("Chrome 缓存", "Chrome cache"), 1, 1, 1, true, "687 MB", 0, "", 0.67),
-    (("pip 缓存", "pip cache"), 2, 5, 1, true, "248 MB", 0, "", 0.24),
+    (("pip 缓存", "pip cache"), 2, 5, 1, false, "248 MB", 0, "", 0.24),
     (("缩略图缓存", "Thumbnail cache"), 0, 6, 1, true, "231 MB", 0, "", 0.23),
     (("崩溃转储", "Crash dumps"), 0, 7, 1, true, "146 MB", 0, "", 0.14),
-    (("用户临时文件", "User temporary files"), 0, 8, 1, true, "38 MB", 0, "", 0.04),
 ];
 #[rustfmt::skip]
 const CONFIRM: [Row; 4] = [
@@ -465,8 +469,34 @@ const MIGRATE: [Row; 2] = [
     (("QQ 聊天文件", "QQ files"), 4, 4, 5, false, "1.2 GB", 5, "", 1.2),
 ];
 
+/// The bundled rule a sample row stands for, by its English name.
+fn sample_rule(name: &str) -> Option<&'static Rule> {
+    static RULES: OnceLock<RuleSet> = OnceLock::new();
+    let id = match name {
+        "User temporary files" => "user-temp",
+        "npm cache" => "npm-cache",
+        "Edge cache" => "edge-cache",
+        "Chrome cache" => "chrome-cache",
+        "pip cache" => "pip-cache",
+        "Thumbnail cache" => "thumbnail-cache",
+        "Crash dumps" => "crash-dumps",
+        "Component store (WinSxS)" => "winsxs",
+        "Docker Desktop virtual disk" => "docker-vdisk",
+        "Large files in Downloads" => "downloads-large-old",
+        "Hibernation file" => "hibernation-file",
+        "WeChat files" => "wechat-xwechat-files",
+        "QQ files" => "qq-files",
+        _ => return None,
+    };
+    RULES
+        .get_or_init(|| diskmate_rules::bundled_rules().0)
+        .get(id)
+}
+
 fn sample_card(id: usize, header: i32, row: &Row, group: i32) -> Card {
     let &(name, category, icon, how, checked, size, size_kind, used, gb) = row;
+    let rule = sample_rule(name.1);
+    let lang = LANG.with(Cell::get);
     Card {
         id: id as i32,
         header,
@@ -475,6 +505,23 @@ fn sample_card(id: usize, header: i32, row: &Row, group: i32) -> Card {
         category,
         icon,
         how,
+        verdict: match rule.map(Rule::verdict) {
+            Some(Verdict::Depends) => 1,
+            Some(Verdict::Keep) => 2,
+            _ => 0,
+        },
+        effect: rule
+            .and_then(|r| r.effect.as_ref())
+            .map(|e| s(e.get(lang)))
+            .unwrap_or_default(),
+        recover: match rule.and_then(Rule::recover) {
+            Some(Recover::RecycleBin) => 0,
+            Some(Recover::None) => 1,
+            Some(Recover::MoveBack) => 2,
+            Some(Recover::Unchanged) => 3,
+            Some(Recover::ReEnable) => 4,
+            None => -1,
+        },
         checkable: how != 5,
         checked,
         confirmed: group == 1 && checked,
@@ -506,24 +553,24 @@ fn results(w: &AppWindow) {
     w.set_safe_ticked(ticked as i32);
     w.set_safe_total(SAFE.len() as i32);
     w.set_any_results(true);
-    w.set_chosen_number(s("12.4"));
+    w.set_chosen_number(s("11.6"));
     w.set_chosen_unit(s("GB"));
-    w.set_chosen(s("12.4 GB"));
-    w.set_chosen_count(8);
-    w.set_chosen_direct(s("6.3 GB"));
+    w.set_chosen(s("11.6 GB"));
+    w.set_chosen_count(6);
+    w.set_chosen_direct(s("5.5 GB"));
     w.set_chosen_recycled(s("6.1 GB"));
     w.set_unknown_names(s(""));
     w.set_runnable(true);
-    w.set_result_segments(segments([0.415, 1.8, 4.05, 6.1, 0.0], 1.0));
+    w.set_result_segments(segments([3.77, 1.8, 0.0, 6.1, 0.0], 1.0));
     let legend = |category, value: &str, migrate| LegendItem {
         category,
         value: s(value),
         migrate,
     };
     w.set_legend(model(vec![
-        legend(0, "415 MB", false),
+        legend(0, "3.8 GB", false),
         legend(1, "1.8 GB", false),
-        legend(2, "4.0 GB", false),
+        legend(2, "0 B", false),
         legend(3, "6.1 GB", false),
         legend(4, "9.6 GB", true),
     ]));
@@ -539,55 +586,121 @@ fn results(w: &AppWindow) {
     ]));
 }
 
-/// The npm cache expanded in place, three of its four folders ticked.
+/// The user's temporary files expanded in place, grouped by source: what
+/// changed in the last 24 hours is kept, WeChat's files depend.
 fn expanded(w: &AppWindow) {
     let cards = w.get_cards();
     if let Some(mut card) = cards.row_data(0) {
         card.expanded = true;
         cards.set_row_data(0, card);
     }
+    let lang = LANG.with(Cell::get);
     w.set_drawer_group(0);
-    w.set_drawer_explain(l(
-        "npm 下载过的包。删掉后下次 npm install 会重新下载，项目本身不受影响。",
-        "Packages npm has downloaded. The next npm install downloads them again; projects are not affected.",
-    ));
+    w.set_drawer_explain(
+        sample_rule("User temporary files")
+            .map(|r| s(r.explain.get(lang)))
+            .unwrap_or_default(),
+    );
     w.set_drawer_per_path(true);
     w.set_drawer_actionable(true);
     w.set_drawer_runnable(true);
-    w.set_drawer_checked_count(3);
-    w.set_drawer_chosen(l("可释放 3.8 GB", "frees 3.8 GB"));
+    w.set_drawer_checked_count(9);
+    w.set_drawer_path_total(12);
+    w.set_drawer_chosen(l("可释放 3.4 GB", "frees 3.4 GB"));
+    let header = |name: Pair, explain: Pair, size: Pair, checked, verdict| PathRow {
+        header: true,
+        path: s(pick(name)),
+        age: s(pick(explain)),
+        size: s(pick(size)),
+        checked,
+        blocked: false,
+        verdict,
+    };
     let row = |path: &str, age: Pair, size: &str, checked| PathRow {
-        path: s(path),
+        header: false,
+        path: s(&format!(r"C:\Users\alex\AppData\Local\Temp\{path}")),
         age: s(pick(age)),
         size: s(size),
         checked,
         blocked: false,
+        // Changed in the last 24 hours: better keep, not ticked.
+        verdict: if checked || path.starts_with("WeChat") {
+            -1
+        } else {
+            2
+        },
     };
+    let unknown = (
+        "来源不明，只按改动时间判断：24 小时内改过的建议保留，更早的可以清。",
+        "Source unknown, judged by age only: changed in the last 24 hours, better keep; older, safe to clean.",
+    );
     w.set_drawer_paths(model(vec![
-        row(
-            r"C:\Users\alex\AppData\Local\npm-cache\_cacache\content-v2",
-            ("3 天前", "3 days ago"),
-            "3.4 GB",
-            true,
-        ),
-        row(
-            r"C:\Users\alex\AppData\Local\npm-cache\_cacache\index-v5",
-            ("3 天前", "3 days ago"),
-            "286 MB",
-            true,
-        ),
-        row(
-            r"C:\Users\alex\AppData\Local\npm-cache\_npx",
-            ("2 周前", "2 weeks ago"),
-            "104 MB",
-            true,
-        ),
-        row(
-            r"C:\Users\alex\AppData\Local\npm-cache\_logs",
-            ("3 天前", "3 days ago"),
-            "12 MB",
+        header(
+            ("安装程序临时文件（GUID 命名）", "Installer files (GUID names)"),
+            (
+                "安装程序和更新程序解压用的临时文件，名字是一串随机编号，装完就不再需要。",
+                "Files that installers and updaters unpack, named with a random ID; not needed once installed.",
+            ),
+            ("2 项 · 2.1 GB", "2 items · 2.1 GB"),
             false,
+            0,
         ),
+        row("{6E2F1A0B-7C3D-4E5F-9A1B-2C3D4E5F6A7B}", ("2 周前", "2 weeks ago"), "2.1 GB", true),
+        row("037106fa-4e50-4887-a7ec-c56d200d5291.tmp", ("2 分钟前", "2 minutes ago"), "11.0 MB", false),
+        header(
+            ("其他文件夹", "Other folders"),
+            unknown,
+            ("2 项 · 1.1 GB", "2 items · 1.1 GB"),
+            false,
+            0,
+        ),
+        row("WinGet", ("3 周前", "3 weeks ago"), "1.1 GB", true),
+        row("hhdl", ("18 小时前", "18 hours ago"), "9.0 MB", false),
+        header(
+            ("微信、QQ 临时文件", "WeChat and QQ temporary files"),
+            (
+                "微信、QQ 等腾讯软件收发和打开文件时用的临时文件，可能有还没另存的图片或文件。",
+                "Files WeChat, QQ and other Tencent apps use while sending and opening files; may hold pictures or files not saved elsewhere.",
+            ),
+            ("1 项 · 820 MB", "1 item · 820 MB"),
+            false,
+            1,
+        ),
+        row("WeChatOCR", ("5 天前", "5 days ago"), "820 MB", false),
+        header(
+            ("其他 .log 文件", "Other .log files"),
+            unknown,
+            ("2 项 · 120 MB", "2 items · 120 MB"),
+            true,
+            0,
+        ),
+        row("setup-20261202.log", ("4 周前", "4 weeks ago"), "96 MB", true),
+        row("MpCmdRun.log", ("3 天前", "3 days ago"), "24 MB", true),
+        header(
+            ("Claude Code 会话临时文件", "Claude Code session files"),
+            (
+                "Claude Code 运行时为会话留下的临时文件，会话结束后就不再需要。",
+                "Temporary files Claude Code keeps for its sessions; not needed once a session ends.",
+            ),
+            ("3 项 · 19.5 MB", "3 items · 19.5 MB"),
+            true,
+            0,
+        ),
+        row("claude-session-monitor-AzCvcX", ("1 个月前", "1 month ago"), "6.5 MB", true),
+        row("claude-session-monitor-LSxZlL", ("1 个月前", "1 month ago"), "6.5 MB", true),
+        row("claude-session-monitor-HRv3ZG", ("1 个月前", "1 month ago"), "6.5 MB", true),
+        header(
+            ("Bun 运行时解压的库", "Libraries unpacked by Bun"),
+            (
+                "用 Bun 打包的程序（如 Claude Code）启动时解压的库，下次启动会重新解压。",
+                "Libraries that programs built with Bun (such as Claude Code) unpack when they start; unpacked again next time.",
+            ),
+            ("2 项 · 12.0 MB", "2 items · 12.0 MB"),
+            true,
+            0,
+        ),
+        row(".bun-1440683196-ec0fa178f1aa34c.dll", ("2 天前", "2 days ago"), "6.0 MB", true),
+        row(".bun-1440683196-7d2e91b04c5a3f1.dll", ("3 天前", "3 days ago"), "6.0 MB", true),
     ]));
 }
 
@@ -624,6 +737,15 @@ fn running(w: &AppWindow) {
 fn after(w: &AppWindow) {
     w.set_page(1);
     let mut cards = Vec::new();
+    // The safe items left unticked ("depends") are still there.
+    for (n, row) in SAFE.iter().filter(|r| !r.4).enumerate() {
+        cards.push(sample_card(
+            cards.len(),
+            if n == 0 { 0 } else { -1 },
+            row,
+            0,
+        ));
+    }
     for (n, row) in CONFIRM.iter().enumerate() {
         if row.0 .1.starts_with("Large files") {
             continue;
@@ -645,6 +767,7 @@ fn after(w: &AppWindow) {
     }
     let cleaned: Vec<&Row> = SAFE
         .iter()
+        .filter(|r| r.4)
         .chain(CONFIRM.iter().filter(|r| r.0 .1.starts_with("Large files")))
         .collect();
     for (n, row) in cleaned.iter().enumerate() {
@@ -664,9 +787,9 @@ fn after(w: &AppWindow) {
     }
     w.set_cards(model(cards));
     w.set_safe_ticked(0);
-    w.set_safe_total(0);
+    w.set_safe_total(2);
     w.set_cleaned_open(true);
-    w.set_cleaned_count(8);
+    w.set_cleaned_count(6);
     w.set_any_results(true);
     w.set_chosen_number(s("6.4"));
     w.set_chosen_unit(s("GB"));
@@ -688,16 +811,16 @@ fn after(w: &AppWindow) {
         legend(3, "0 B", false),
         legend(4, "9.6 GB", true),
     ]));
-    w.set_free_number(s("47.5"));
-    w.set_free_gb(47.5);
-    w.set_session(l("本次已清理 12.4 GB", "Cleaned 12.4 GB this time"));
+    w.set_free_number(s("46.7"));
+    w.set_free_gb(46.7);
+    w.set_session(l("本次已清理 11.6 GB", "Cleaned 11.6 GB this time"));
     w.set_session_detail(l(
-        "C 盘剩余 41.2 GB → 47.5 GB · 6.1 GB 在回收站",
-        "Free on C: 41.2 GB → 47.5 GB · 6.1 GB in the Recycle Bin",
+        "C 盘剩余 41.2 GB → 46.7 GB · 6.1 GB 在回收站",
+        "Free on C: 41.2 GB → 46.7 GB · 6.1 GB in the Recycle Bin",
     ));
     w.set_toast_text(l(
-        "已清理 12.4 GB：6.3 GB 已直接删除（缓存，可自动重新生成），6.1 GB 在回收站",
-        "Cleaned 12.4 GB: 6.3 GB deleted directly (caches), 6.1 GB in the Recycle Bin",
+        "已清理 11.6 GB：5.5 GB 已直接删除（缓存，可自动重新生成），6.1 GB 在回收站",
+        "Cleaned 11.6 GB: 5.5 GB deleted directly (caches), 6.1 GB in the Recycle Bin",
     ));
     w.set_toast_restore(l(
         "恢复回收站中的 6.1 GB",

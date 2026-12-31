@@ -138,6 +138,7 @@ export component AppWindow inherits Window {
     in property <bool> drawer-actionable;
     in property <bool> drawer-runnable;
     in property <int> drawer-checked-count;
+    in property <int> drawer-path-total;
     in property <[PathRow]> drawer-paths;
     in-out property <string> drawer-destination;
 
@@ -582,6 +583,7 @@ export component AppWindow inherits Window {
                         detail-actionable: root.drawer-actionable;
                         detail-runnable: root.drawer-runnable;
                         detail-checked-count: root.drawer-checked-count;
+                        detail-path-total: root.drawer-path-total;
                         detail-chosen: root.drawer-chosen;
                         detail-paths: root.drawer-paths;
                         detail-group: root.drawer-group;

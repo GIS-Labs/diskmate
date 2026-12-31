@@ -11,6 +11,8 @@ paths = [
     "%PROGRAMDATA%/Microsoft/Windows/WER/ReportArchive/*",
     "%PROGRAMDATA%/Microsoft/Windows/WER/ReportQueue/*",
 ]
+verdict = "clean"
+recover = "none"
 
 [rule.name]
 zh = "Windows 错误报告"
@@ -19,3 +21,7 @@ en = "Windows error reports"
 [rule.explain]
 zh = "Windows 错误报告（WER）收集的问题报告，已经发送或排队等待发送给微软。删除后不影响使用，只是「可靠性监视器」里看不到这些报告的详情。ProgramData 下的需要管理员权限。直接删除，不进回收站，空间立即释放，不能撤销。"
 en = "Problem reports collected by Windows Error Reporting (WER), sent or waiting to be sent to Microsoft. Removing them affects nothing except that Reliability Monitor loses the report details. Those under ProgramData need administrator rights. They are deleted directly, not moved to the Recycle Bin, so the space is freed at once; this cannot be undone."
+
+[rule.effect]
+zh = "没有影响，只是看不到这些问题报告的详情。"
+en = "No effect; the details of these problem reports are just no longer available."

@@ -21,6 +21,7 @@ mod preview_pages;
 mod read_rights;
 mod scan_job;
 mod software_page;
+mod sources;
 mod space;
 mod tray;
 mod treemap;

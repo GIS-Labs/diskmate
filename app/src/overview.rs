@@ -4,7 +4,7 @@
 //! Everything here is plain data; `ui.rs` puts it into the window.
 
 use diskmate_growth::{compare, CompareOptions, Snapshot};
-use diskmate_rules::Lang;
+use diskmate_rules::{Lang, Verdict};
 
 use crate::findings::{format_bytes, ActionKind, Finding, Group};
 
@@ -56,6 +56,13 @@ impl Plan {
     }
 }
 
+/// Space the one-click cleaning frees from a safe item: its ticked paths,
+/// so files judged "better keep" (changed in the last 24 hours) are left
+/// out.
+fn default_size(f: &Finding) -> u64 {
+    f.chosen_size().unwrap_or(0)
+}
+
 /// The first sentence of a text.
 fn first_sentence(text: &str) -> String {
     let end = text
@@ -77,13 +84,18 @@ pub fn suggestions(findings: &[Finding], ignored: &[String], lang: Lang) -> Vec<
     let safe: Vec<usize> = findings
         .iter()
         .enumerate()
-        .filter(|(_, f)| f.group == Group::Safe && open(f) && f.reclaimable() > 0)
+        .filter(|(_, f)| {
+            f.group == Group::Safe
+                && f.rule.verdict() == Verdict::Clean
+                && open(f)
+                && default_size(f) > 0
+        })
         .map(|(i, _)| i)
         .collect();
     if let Some(&first) = safe.first() {
         let size = safe
             .iter()
-            .map(|&i| findings[i].reclaimable())
+            .map(|&i| default_size(&findings[i]))
             .fold(0u64, u64::saturating_add);
         let names: Vec<&str> = safe
             .iter()

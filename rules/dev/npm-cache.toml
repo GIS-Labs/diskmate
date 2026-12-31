@@ -5,6 +5,8 @@ risk = "safe"
 action = { type = "command", run = "npm cache clean --force", timeout_secs = 600 }
 paths = ["%LOCALAPPDATA%/npm-cache"]
 detect = { command = "npm" }
+verdict = "depends"
+recover = "none"
 
 [rule.name]
 zh = "npm 缓存"
@@ -13,3 +15,7 @@ en = "npm cache"
 [rule.explain]
 zh = "npm 下载过的包副本。用 npm 自带命令清理，删除后需要时会重新下载，已经装进项目的包不受影响。清理不能撤销，但包可以重新下载。"
 en = "Copies of packages npm has downloaded. Cleared with npm's own command; packages are downloaded again when needed, and those already installed in projects are not affected. Cannot be undone, but the packages can be downloaded again."
+
+[rule.effect]
+zh = "下次安装包时要重新下载，需要联网；已经装进项目的包不受影响。"
+en = "Packages are downloaded again on the next install, which needs the internet; packages already in projects are not affected."
