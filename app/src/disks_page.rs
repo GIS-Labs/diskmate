@@ -390,154 +390,155 @@ fn top_folders(snapshot: &Snapshot) -> Vec<(PathBuf, u64)> {
 fn show(w: &AppWindow) {
     let threshold = u64::try_from(w.global::<BackgroundSettings>().get_low_space_gb()).unwrap_or(0);
     let data = w.global::<DisksData>();
-    let Some(()) = with(|p| {
-        let lang = p.lang;
-        let now = history::now_ms();
-        let low = |d: &DriveInfo| {
-            threshold > 0 && d.free.is_some_and(|f| f < threshold.saturating_mul(GB))
-        };
-        let cards: Vec<DiskCard> = p
-            .disks
-            .iter()
-            .map(|d| {
-                let i = &d.info;
-                let (free, total) = (i.free.unwrap_or(0), i.total.unwrap_or(0));
-                let scanned = d
-                    .report
-                    .as_ref()
-                    .map(|r| r.scanned_ms)
-                    .or(d.snapshot.as_ref().map(|s| s.0));
-                DiskCard {
-                    name: card_name(i, lang).into(),
-                    detail: match (i.file_system.as_deref(), i.kind, lang) {
-                        (fs, DriveKind::Removable, Lang::Zh) => {
-                            format!("{} · 可移动", fs.unwrap_or("—"))
-                        }
-                        (fs, DriveKind::Removable, Lang::En) => {
-                            format!("{} · removable", fs.unwrap_or("—"))
-                        }
-                        (fs, _, _) => fs.unwrap_or("").to_string(),
-                    }
-                    .into(),
-                    used: if total > 0 {
-                        total.saturating_sub(free) as f32 / total as f32
-                    } else {
-                        0.0
-                    },
-                    free: match (i.total, lang) {
-                        (Some(_), Lang::Zh) => {
-                            format!("剩余 {} / {}", format_bytes(free), format_bytes(total))
-                        }
-                        (Some(_), Lang::En) => {
-                            format!("{} free of {}", format_bytes(free), format_bytes(total))
-                        }
-                        (None, _) => t(lang, "没有介质", "No media"),
-                    }
-                    .into(),
-                    scanned: match (scanned, i.kind, lang) {
-                        (Some(ms), _, Lang::Zh) => {
-                            format!("扫描于 {}", when::day_time(ms, now, lang))
-                        }
-                        (Some(ms), _, Lang::En) => {
-                            format!("scanned {}", when::day_time(ms, now, lang))
-                        }
-                        (None, DriveKind::Removable, _) => {
-                            t(lang, "默认不扫描", "not scanned by default")
-                        }
-                        (None, _, _) => t(lang, "未扫描", "not scanned"),
-                    }
-                    .into(),
-                    removable: i.kind == DriveKind::Removable,
-                    low: low(i),
-                }
-            })
-            .collect();
-        data.set_cards(ModelRc::new(VecModel::from(cards)));
-        data.set_selected(p.selected as i32);
-        data.set_only_system(p.disks.iter().all(|d| d.info.system));
-        data.set_error(p.error.as_str().into());
-        let Some(d) = p.disks.get(p.selected) else {
-            return;
-        };
-        let i = &d.info;
-        let (free, total) = (i.free.unwrap_or(0), i.total.unwrap_or(0));
-        let letter = i.letter.to_string();
-        data.set_letter(letter.into());
-        let (number, unit) = match i.free {
-            Some(f) => split_bytes(f),
-            None => ("—".into(), String::new()),
-        };
-        data.set_free_number(number.into());
-        data.set_free_unit(unit.into());
-        data.set_used(
-            match (i.total, lang) {
-                (Some(_), Lang::Zh) => format!(
-                    "已用 {} / {}",
-                    format_bytes(total.saturating_sub(free)),
-                    format_bytes(total)
-                ),
-                (Some(_), Lang::En) => format!(
-                    "Used {} / {}",
-                    format_bytes(total.saturating_sub(free)),
-                    format_bytes(total)
-                ),
-                _ => String::new(),
-            }
-            .into(),
-        );
-        data.set_low(low(i));
-        data.set_segments(ModelRc::new(VecModel::from(vec![Segment {
-            start: 0.0,
-            length: if total > 0 {
-                total.saturating_sub(free) as f32 / total as f32
-            } else {
-                0.0
-            },
-            category: -1,
-        }])));
-        let scanning = p.scanning == Some(i.letter);
-        let folders: &[(PathBuf, u64)] = match (&d.report, &d.snapshot) {
-            (Some(r), _) => &r.folders,
-            (None, Some(s)) => &s.1,
-            _ => &[],
-        };
-        data.set_state(if scanning {
-            2
-        } else if d.report.is_some() || !folders.is_empty() {
-            1
-        } else {
-            0
-        });
-        let max = folders.iter().map(|f| f.1).max().unwrap_or(1).max(1) as f64;
-        data.set_folders(ModelRc::new(VecModel::from(
-            folders
+    let Some(()) =
+        with(|p| {
+            let lang = p.lang;
+            let now = history::now_ms();
+            let low = |d: &DriveInfo| {
+                threshold > 0 && d.free.is_some_and(|f| f < threshold.saturating_mul(GB))
+            };
+            let cards: Vec<DiskCard> = p
+                .disks
                 .iter()
-                .map(|(path, size)| DiskFolder {
-                    path: path.to_string_lossy().into_owned().into(),
-                    size: format_bytes(*size).into(),
-                    bar: ((*size as f64).sqrt() / max.sqrt()) as f32,
+                .map(|d| {
+                    let i = &d.info;
+                    let (free, total) = (i.free.unwrap_or(0), i.total.unwrap_or(0));
+                    let scanned = d
+                        .report
+                        .as_ref()
+                        .map(|r| r.scanned_ms)
+                        .or(d.snapshot.as_ref().map(|s| s.0));
+                    DiskCard {
+                        name: card_name(i, lang).into(),
+                        detail: match (i.file_system.as_deref(), i.kind, lang) {
+                            (fs, DriveKind::Removable, Lang::Zh) => {
+                                format!("{} · 可移动", fs.unwrap_or("—"))
+                            }
+                            (fs, DriveKind::Removable, Lang::En) => {
+                                format!("{} · removable", fs.unwrap_or("—"))
+                            }
+                            (fs, _, _) => fs.unwrap_or("").to_string(),
+                        }
+                        .into(),
+                        used: if total > 0 {
+                            total.saturating_sub(free) as f32 / total as f32
+                        } else {
+                            0.0
+                        },
+                        free: match (i.total, lang) {
+                            (Some(_), Lang::Zh) => {
+                                format!("剩余 {} / {}", format_bytes(free), format_bytes(total))
+                            }
+                            (Some(_), Lang::En) => {
+                                format!("{} free of {}", format_bytes(free), format_bytes(total))
+                            }
+                            (None, _) => t(lang, "没有介质", "No media"),
+                        }
+                        .into(),
+                        scanned: match (scanned, i.kind, lang) {
+                            (Some(ms), _, Lang::Zh) => {
+                                format!("扫描于 {}", when::day_time(ms, now, lang))
+                            }
+                            (Some(ms), _, Lang::En) => {
+                                format!("scanned {}", when::day_time(ms, now, lang))
+                            }
+                            (None, DriveKind::Removable, _) => {
+                                t(lang, "默认不扫描", "not scanned by default")
+                            }
+                            (None, _, _) => t(lang, "未扫描", "not scanned"),
+                        }
+                        .into(),
+                        removable: i.kind == DriveKind::Removable,
+                        low: low(i),
+                    }
                 })
-                .collect::<Vec<_>>(),
-        )));
-        let files: Vec<DiskFile> = d
-            .report
-            .as_ref()
-            .map(|r| {
-                r.files
+                .collect();
+            data.set_cards(ModelRc::new(VecModel::from(cards)));
+            data.set_selected(p.selected as i32);
+            data.set_only_system(p.disks.iter().all(|d| d.info.system));
+            data.set_error(p.error.as_str().into());
+            let Some(d) = p.disks.get(p.selected) else {
+                return;
+            };
+            let i = &d.info;
+            let (free, total) = (i.free.unwrap_or(0), i.total.unwrap_or(0));
+            let letter = i.letter.to_string();
+            data.set_letter(letter.into());
+            let (number, unit) = match i.free {
+                Some(f) => split_bytes(f),
+                None => ("—".into(), String::new()),
+            };
+            data.set_free_number(number.into());
+            data.set_free_unit(unit.into());
+            data.set_used(
+                match (i.total, lang) {
+                    (Some(_), Lang::Zh) => format!(
+                        "已用 {} / {}",
+                        format_bytes(total.saturating_sub(free)),
+                        format_bytes(total)
+                    ),
+                    (Some(_), Lang::En) => format!(
+                        "Used {} / {}",
+                        format_bytes(total.saturating_sub(free)),
+                        format_bytes(total)
+                    ),
+                    _ => String::new(),
+                }
+                .into(),
+            );
+            data.set_low(low(i));
+            data.set_segments(ModelRc::new(VecModel::from(vec![Segment {
+                start: 0.0,
+                length: if total > 0 {
+                    total.saturating_sub(free) as f32 / total as f32
+                } else {
+                    0.0
+                },
+                category: -1,
+            }])));
+            let scanning = p.scanning == Some(i.letter);
+            let folders: &[(PathBuf, u64)] = match (&d.report, &d.snapshot) {
+                (Some(r), _) => &r.folders,
+                (None, Some(s)) => &s.1,
+                _ => &[],
+            };
+            data.set_state(if scanning {
+                2
+            } else if d.report.is_some() || !folders.is_empty() {
+                1
+            } else {
+                0
+            });
+            let max = folders.iter().map(|f| f.1).max().unwrap_or(1).max(1) as f64;
+            data.set_folders(ModelRc::new(VecModel::from(
+                folders
                     .iter()
-                    .map(|(path, size, modified)| DiskFile {
+                    .map(|(path, size)| DiskFolder {
                         path: path.to_string_lossy().into_owned().into(),
-                        ago: modified
-                            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
-                            .map(|m| history::ago(now, m.as_millis() as u64, lang))
-                            .unwrap_or_default()
-                            .into(),
                         size: format_bytes(*size).into(),
+                        bar: ((*size as f64).sqrt() / max.sqrt()) as f32,
                     })
-                    .collect()
-            })
-            .unwrap_or_default();
-        data.set_files_note(
+                    .collect::<Vec<_>>(),
+            )));
+            let files: Vec<DiskFile> = d
+                .report
+                .as_ref()
+                .map(|r| {
+                    r.files
+                        .iter()
+                        .map(|(path, size, modified)| DiskFile {
+                            path: path.to_string_lossy().into_owned().into(),
+                            ago: modified
+                                .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+                                .map(|m| history::ago(now, m.as_millis() as u64, lang))
+                                .unwrap_or_default()
+                                .into(),
+                            size: format_bytes(*size).into(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            data.set_files_note(
             match (&d.report, files.is_empty(), lang) {
                 (None, _, _) => t(
                     lang,
@@ -554,10 +555,7 @@ fn show(w: &AppWindow) {
                 ),
                 (Some(_), true, _) => t(lang, "没有超过 1 GB 的文件。", "No file over 1 GB."),
                 (Some(r), false, Lang::Zh) if r.unreadable > 0 => {
-                    format!(
-                        "有 {} 个文件夹没有权限读取，里面的文件没有列出。",
-                        r.unreadable
-                    )
+                    format!("有 {} 个文件夹没有权限读取，里面的文件没有列出。", r.unreadable)
                 }
                 (Some(r), false, Lang::En) if r.unreadable > 0 => format!(
                     "{} folders could not be read; files in them are not listed.",
@@ -567,8 +565,8 @@ fn show(w: &AppWindow) {
             }
             .into(),
         );
-        data.set_files(ModelRc::new(VecModel::from(files)));
-        data.set_scan_info(
+            data.set_files(ModelRc::new(VecModel::from(files)));
+            data.set_scan_info(
                 match (&d.report, &d.snapshot) {
                     (Some(r), _) => {
                         let how = match (r.from_mft, lang) {
@@ -578,22 +576,14 @@ fn show(w: &AppWindow) {
                             (false, Lang::En) => "folder by folder",
                         };
                         let secs = r.elapsed.as_secs_f32();
-                        let refused = !r.from_mft && r.access == Access::Refused;
+                        let why = refused_note(r, lang);
                         match lang {
-                            Lang::Zh if refused => format!(
-                                "扫描于 {} · {how} {secs:.0} 秒（没有获得管理员授权）",
-                                when::day_time(r.scanned_ms, now, lang)
-                            ),
-                            Lang::En if refused => format!(
-                                "Scanned {} · {how}, {secs:.0} s (no administrator rights were granted)",
-                                when::day_time(r.scanned_ms, now, lang)
-                            ),
                             Lang::Zh => format!(
-                                "扫描于 {} · {how} {secs:.0} 秒",
+                                "扫描于 {} · {how} {secs:.0} 秒{why}",
                                 when::day_time(r.scanned_ms, now, lang)
                             ),
                             Lang::En => format!(
-                                "Scanned {} · {how}, {secs:.0} s",
+                                "Scanned {} · {how}, {secs:.0} s{why}",
                                 when::day_time(r.scanned_ms, now, lang)
                             ),
                         }
@@ -606,11 +596,24 @@ fn show(w: &AppWindow) {
                 }
                 .into(),
             );
-        // C: can always be read from the space map page itself.
-        data.set_map_ready(i.system || d.report.is_some());
-    }) else {
+            // C: can always be read from the space map page itself.
+            data.set_map_ready(i.system || d.report.is_some());
+        })
+    else {
         return;
     };
+}
+
+/// After the scan line: why the drive was read folder by folder, when the
+/// UAC prompt was refused.
+fn refused_note(r: &Report, lang: Lang) -> &'static str {
+    if r.from_mft || r.access != Access::Refused {
+        return "";
+    }
+    match lang {
+        Lang::Zh => "（没有获得管理员授权）",
+        Lang::En => " (no administrator rights were granted)",
+    }
 }
 
 fn card_name(i: &DriveInfo, lang: Lang) -> String {
