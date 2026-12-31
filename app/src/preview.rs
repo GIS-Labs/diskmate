@@ -686,7 +686,7 @@ fn after(w: &AppWindow) {
     ));
     w.set_toast_text(l(
         "已清理 12.4 GB：6.3 GB 已直接删除（缓存，可自动重新生成），6.1 GB 在回收站",
-        "Cleaned 12.4 GB: 6.3 GB deleted directly (caches, rebuilt when needed), 6.1 GB in the Recycle Bin",
+        "Cleaned 12.4 GB: 6.3 GB deleted directly (caches), 6.1 GB in the Recycle Bin",
     ));
     w.set_toast_restore(l(
         "恢复回收站中的 6.1 GB",
@@ -1041,7 +1041,10 @@ fn disks_after_map(w: &AppWindow) {
             ),
             (r"C:\hiberfil.sys", gb(4.8), 0),
             (
-                r"C:\Users\alex\Documents\WeChat Files\wxid_a1\FileStorage\Video\家庭聚会.mp4",
+                pick((
+                    r"C:\Users\alex\Documents\WeChat Files\wxid_a1\FileStorage\Video\家庭聚会.mp4",
+                    r"C:\Users\alex\Documents\WeChat Files\wxid_a1\FileStorage\Video\family-dinner.mp4",
+                )),
                 gb(1.3),
                 40,
             ),
