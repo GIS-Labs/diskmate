@@ -8,7 +8,7 @@ import { Theme, Icons } from "theme.slint";
 import { Ring, Segment, EmptyState } from "widgets.slint";
 import { HomePage, CategoryChip } from "scan.slint";
 import { ResultsPage, Card, LegendItem, PathRow, IgnoredItem } from "results.slint";
-import { HistoryPage, AboutPage, ConfirmDialog, ThemeMenu, HistoryRow } from "other.slint";
+import { HistoryPage, AboutPage, ConfirmDialog, ReadAskDialog, ThemeMenu, HistoryRow } from "other.slint";
 import { BackgroundSettings } from "background.slint";
 import { SpacePage, MapLabel, MapPanel, MapRow, MapShare } from "space.slint";
 import { OverviewPage, DriveRow, Suggestion, GrowthRow } from "overview.slint";
@@ -190,6 +190,9 @@ export component AppWindow inherits Window {
     in-out property <bool> confirm-open;
     in property <string> confirm-message;
 
+    // Before reading a whole drive: authorize or read folder by folder.
+    in-out property <bool> read-ask-open;
+
     // History page
     in property <[HistoryRow]> history-rows;
     in property <bool> history-busy;
@@ -208,6 +211,9 @@ export component AppWindow inherits Window {
     callback cancel-clean();
     callback drawer-accept();
     callback confirm-accepted();
+    callback read-ask-authorize();
+    callback read-ask-walk();
+    callback read-ask-cancel();
     callback restart-admin();
     callback open-history();
     callback search-edited(string);
@@ -312,6 +318,9 @@ export component AppWindow inherits Window {
                     root.shortcuts-open = false;
                 } else if root.confirm-open {
                     root.confirm-open = false;
+                } else if root.read-ask-open {
+                    root.read-ask-open = false;
+                    root.read-ask-cancel();
                 } else if root.page == 1 {
                     root.collapse-card();
                 }
@@ -322,7 +331,7 @@ export component AppWindow inherits Window {
                 root.shortcuts-open = !root.shortcuts-open;
                 return accept;
             }
-            if root.confirm-open || root.onboarding-open {
+            if root.confirm-open || root.read-ask-open || root.onboarding-open {
                 return reject;
             }
             if event.text == Key.F5 {
@@ -699,6 +708,23 @@ export component AppWindow inherits Window {
         }
         rejected => {
             root.confirm-open = false;
+            keys.focus();
+        }
+    }
+    if root.read-ask-open: ReadAskDialog {
+        width: parent.width;
+        height: parent.height;
+        authorize => {
+            root.read-ask-authorize();
+            keys.focus();
+        }
+        walk => {
+            root.read-ask-walk();
+            keys.focus();
+        }
+        cancelled => {
+            root.read-ask-open = false;
+            root.read-ask-cancel();
             keys.focus();
         }
     }

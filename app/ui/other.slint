@@ -276,6 +276,84 @@ export component ConfirmDialog inherits Rectangle {
     }
 }
 
+// Before reading a whole drive without administrator rights: read the
+// master file table in seconds after one UAC prompt, or every folder in
+// turn without one (app/src/read_rights.rs).
+export component ReadAskDialog inherits Rectangle {
+    callback authorize();
+    callback walk();
+    callback cancelled();
+    background: Theme.scrim;
+    TouchArea { }
+    Rectangle {
+        width: min(520px, parent.width - 40px);
+        height: self.preferred-height;
+        background: Theme.card;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow;
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            Text {
+                text: @tr("Read the whole drive with administrator rights?");
+                font-size: Theme.drawer-title;
+                font-weight: 600;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            Text {
+                text: @tr("With administrator rights diskmate reads the master file table (MFT): a few seconds. Without them it reads every folder in turn, which can take minutes.");
+                font-size: Theme.body;
+                wrap: word-wrap;
+                color: Theme.text-2;
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: start;
+                    Image {
+                        source: Icons.shield;
+                        colorize: Theme.accent;
+                        width: 16px;
+                        height: 16px;
+                    }
+                }
+                Text {
+                    text: @tr("Windows asks once (UAC). The rights last only while you use diskmate: after 5 idle minutes or once diskmate closes, they are asked for again. To skip this question, turn on \"Always ask for administrator rights before reading a whole drive\" in Settings.");
+                    font-size: Theme.caption;
+                    wrap: word-wrap;
+                    color: Theme.text-2;
+                    horizontal-stretch: 1;
+                }
+            }
+            VerticalLayout {
+                spacing: 8px;
+                Button {
+                    text: @tr("Authorize: read the MFT in seconds");
+                    icon: Icons.shield;
+                    primary: true;
+                    clicked => { root.authorize(); }
+                }
+                Button {
+                    text: @tr("Don't authorize: read folder by folder (slower)");
+                    clicked => { root.walk(); }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                Button {
+                    text: @tr("Cancel");
+                    clicked => { root.cancelled(); }
+                }
+            }
+        }
+    }
+}
+
 // The appearance menu under the title bar button.
 export component ThemeMenu inherits Rectangle {
     in property <int> mode;

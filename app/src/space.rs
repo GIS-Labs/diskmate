@@ -20,6 +20,7 @@ use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedStrin
 
 use crate::exec::{t, Elevator};
 use crate::findings::{format_bytes, shown_path, Category};
+use crate::read_rights::{self, Access};
 use crate::scan_job::{self, Drive};
 use crate::treemap::{
     self, Block, Colours, FocusFile, Item, Kind, Palette, Params, Rect, NO_CLASS, NO_KIND,
@@ -67,6 +68,9 @@ pub struct Data {
     /// (files such as `hiberfil.sys`), by [`scan_job::key`].
     file_rules: HashMap<String, u32>,
     from_mft: bool,
+    /// Why the drive was read folder by folder, if it was for lack of
+    /// rights: the hint under the toolbar says so.
+    access: Access,
     elapsed: Duration,
     /// Whether the folders exist on this computer, so that the files of
     /// the folder in focus can be listed and dates looked up (not for
@@ -117,6 +121,7 @@ impl Data {
             rules,
             file_rules,
             from_mft: drive.from_mft,
+            access: Access::Granted,
             elapsed: drive.elapsed,
             real: true,
         }
@@ -128,9 +133,17 @@ impl Data {
         self
     }
 
-    /// As if read folder by folder (for screenshots of the hint).
+    /// As if read folder by folder, as the user chose (for screenshots of
+    /// the hint).
     pub fn walked(mut self) -> Data {
         self.from_mft = false;
+        self.access = Access::Skipped;
+        self
+    }
+
+    /// Records why the drive was read the way it was.
+    pub fn with_access(mut self, access: Access) -> Data {
+        self.access = access;
         self
     }
 
@@ -345,7 +358,7 @@ pub fn set_data(w: &AppWindow, data: Data) {
     let lang = with_map(|m| m.lang).unwrap_or(Lang::En);
     let root = data.tree.node(data.tree.root()).total;
     w.set_map_summary(summary(&data, lang).into());
-    let note = walk_note(&data, lang);
+    let (note, offer) = walk_note(&data, lang);
     tracing::info!(
         folders = data.tree.len(),
         files = root.files,
@@ -364,24 +377,38 @@ pub fn set_data(w: &AppWindow, data: Data) {
     });
     let panel = w.global::<MapPanel>();
     panel.set_walk_note(note.into());
+    panel.set_offer_authorize(offer);
     panel.set_authorizing(false);
     focus_changed(w);
     w.set_map_state(READY);
 }
 
 /// "This time every folder was read in turn, which took 93.9 s": shown
-/// when the drive was not read from its MFT for lack of rights.
-fn walk_note(data: &Data, lang: Lang) -> String {
-    if data.from_mft || (data.real && (diskmate_actions::is_elevated() || elevated::is_running())) {
-        return String::new();
+/// when the drive was not read from its MFT for lack of rights, and
+/// whether to offer "Authorize and read again" (only when the user chose
+/// to read folder by folder, not after a refused UAC prompt).
+fn walk_note(data: &Data, lang: Lang) -> (String, bool) {
+    if data.from_mft || (data.real && read_rights::has_rights()) {
+        return (String::new(), false);
     }
     let seconds = data.elapsed.as_secs_f32();
-    match lang {
-        Lang::Zh => format!(
-            "这次逐个文件夹读取用了 {seconds:.1} 秒。授权后改读主文件表（MFT），几秒就能读完。"
+    match (data.access, lang) {
+        (Access::Granted, _) => (String::new(), false),
+        (Access::Skipped, Lang::Zh) => (
+            format!("这次逐个文件夹读取用了 {seconds:.1} 秒。授权后改读主文件表（MFT），几秒就能读完。"),
+            true,
         ),
-        Lang::En => format!(
-            "Reading every folder in turn took {seconds:.1} s this time. With administrator rights the master file table is read instead, in seconds."
+        (Access::Skipped, Lang::En) => (
+            format!("Reading every folder in turn took {seconds:.1} s this time. With administrator rights the master file table is read instead, in seconds."),
+            true,
+        ),
+        (Access::Refused, Lang::Zh) => (
+            format!("没有获得管理员授权（Windows 的授权提示被拒绝或关闭），所以改为逐个文件夹读取，用了 {seconds:.1} 秒。"),
+            false,
+        ),
+        (Access::Refused, Lang::En) => (
+            format!("No administrator rights were granted (the Windows prompt was refused or closed), so every folder was read in turn, in {seconds:.1} s."),
+            false,
         ),
     }
 }
@@ -1397,8 +1424,35 @@ fn authorize(w: &AppWindow) {
     });
 }
 
-/// Reads all of the drive at `root` on a worker thread.
+/// Reads all of the drive at `root`, once administrator rights are settled
+/// (see [`read_rights`]).
 fn read(w: &AppWindow, root: PathBuf) {
+    if with_map(|m| m.cancel.is_some()).unwrap_or(true) {
+        return;
+    }
+    let lang = with_map(|m| m.lang).unwrap_or(Lang::En);
+    let previous = w.get_map_state();
+    read_rights::then_read(
+        w,
+        move |w| {
+            w.set_map_state(READING);
+            w.set_map_progress(
+                t(
+                    lang,
+                    "正在等待 Windows 的管理员授权提示…",
+                    "Waiting for the Windows administrator prompt…",
+                )
+                .into(),
+            );
+            w.set_map_current(SharedString::new());
+        },
+        move |w, access| read_now(w, root, access, previous),
+    );
+}
+
+/// Reads all of the drive at `root` on a worker thread; `previous` is the
+/// page state to go back to if the reading is cancelled.
+fn read_now(w: &AppWindow, root: PathBuf, access: Access, previous: i32) {
     let Some((lang, excludes, cancel)) = with_map(|m| {
         if m.cancel.is_some() {
             return None;
@@ -1410,15 +1464,36 @@ fn read(w: &AppWindow, root: PathBuf) {
     .flatten() else {
         return;
     };
-    let previous = w.get_map_state();
     w.set_map_state(READING);
-    w.set_map_progress(t(lang, "正在读取…", "Reading…").into());
+    let refused = access == Access::Refused;
+    let starting = if refused {
+        t(
+            lang,
+            "没有获得管理员授权，改为逐个文件夹读取…",
+            "No administrator rights: reading folder by folder…",
+        )
+    } else {
+        t(lang, "正在读取…", "Reading…")
+    };
+    w.set_map_progress(starting.into());
     w.set_map_current(SharedString::new());
     let weak = w.as_weak();
     std::thread::spawn(move || {
         let progress_weak = weak.clone();
         let result = scan_job::read_drive(&root, &excludes, &cancel, |progress| {
             let text = match lang {
+                Lang::Zh if refused => format!(
+                    "没有获得管理员授权，改为逐个文件夹读取 · 已读取 {} 个文件夹、{} 个文件，共 {}",
+                    count(progress.dirs, lang),
+                    count(progress.files, lang),
+                    format_bytes(progress.allocated)
+                ),
+                Lang::En if refused => format!(
+                    "No administrator rights, reading folder by folder · {} folders and {} files, {} in all",
+                    count(progress.dirs, lang),
+                    count(progress.files, lang),
+                    format_bytes(progress.allocated)
+                ),
                 Lang::Zh => format!(
                     "已读取 {} 个文件夹、{} 个文件，共 {}",
                     count(progress.dirs, lang),
@@ -1448,7 +1523,7 @@ fn read(w: &AppWindow, root: PathBuf) {
             let resolved = scan_job::bundled_rules()
                 .0
                 .resolve(&diskmate_rules::SystemEnvironment);
-            Data::build(drive, &resolved, lang)
+            Data::build(drive, &resolved, lang).with_access(access)
         });
         let _ = weak.upgrade_in_event_loop(move |w| {
             let target = with_map(|m| {
@@ -1482,6 +1557,7 @@ fn read(w: &AppWindow, root: PathBuf) {
         };
         match disks_page::Report::of_reading(drive, &CancelToken::new()) {
             Ok(report) => {
+                let report = report.with_access(access);
                 let _ = weak.upgrade_in_event_loop(move |w| disks_page::adopt(&w, letter, report));
             }
             Err(err) => tracing::warn!(%err, "cannot list the big files for the disks page"),
@@ -1541,9 +1617,19 @@ mod tests {
         let text = summary(&data, Lang::En);
         assert!(text.contains("4 folders"), "{text}");
         assert!(text.contains("4 files"), "{text}");
-        // Read folder by folder: the hint offers the faster way.
-        let note = walk_note(&data, Lang::Zh);
+        // Nothing to say about the way it was read, unless rights were
+        // missing.
+        assert_eq!(walk_note(&data, Lang::Zh), (String::new(), false));
+        // Read folder by folder as chosen: the hint offers the faster way.
+        let data = data.walked();
+        let (note, offer) = walk_note(&data, Lang::Zh);
         assert!(note.contains("93.9 秒"), "{note}");
+        assert!(offer);
+        // A refused prompt: the hint says why, without the offer.
+        let data = data.with_access(Access::Refused);
+        let (note, offer) = walk_note(&data, Lang::En);
+        assert!(note.contains("93.9 s"), "{note}");
+        assert!(!offer);
     }
 
     #[test]

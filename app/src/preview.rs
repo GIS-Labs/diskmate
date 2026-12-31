@@ -180,6 +180,12 @@ pub fn apply(window: &AppWindow, lang: Lang) {
                 }
             });
         }
+        // The question before reading a whole drive without administrator
+        // rights (the space map's "Read", a scan on the disks page).
+        "read-ask" => {
+            window.set_page(9);
+            window.set_read_ask_open(true);
+        }
         // The disks page after the made-up drive was read whole on the
         // space map: its folders and big files come from that reading.
         "disks-after-map" => disks_after_map(window),
@@ -1041,7 +1047,10 @@ fn disks_after_map(w: &AppWindow) {
             ),
             (r"C:\hiberfil.sys", gb(4.8), 0),
             (
-                r"C:\Users\alex\Documents\WeChat Files\wxid_a1\FileStorage\Video\家庭聚会.mp4",
+                pick((
+                    r"C:\Users\alex\Documents\WeChat Files\wxid_a1\FileStorage\Video\家庭聚会.mp4",
+                    r"C:\Users\alex\Documents\WeChat Files\wxid_a1\FileStorage\Video\family-dinner.mp4",
+                )),
                 gb(1.3),
                 40,
             ),

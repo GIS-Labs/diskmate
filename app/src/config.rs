@@ -85,6 +85,9 @@ pub struct Config {
     pub ignored_rules: Vec<String>,
     /// The first-start guide was shown (finished or skipped).
     pub onboarded: bool,
+    /// Reading a whole drive starts with the UAC prompt instead of asking
+    /// whether to authorize first (see `read_rights`).
+    pub always_authorize: bool,
 }
 
 impl Default for Config {
@@ -99,6 +102,7 @@ impl Default for Config {
             low_space_gb: DEFAULT_LOW_SPACE_GB,
             ignored_rules: Vec::new(),
             onboarded: false,
+            always_authorize: false,
         }
     }
 }
@@ -260,6 +264,15 @@ mod tests {
     }
 
     #[test]
+    fn older_files_ask_before_authorizing() {
+        // Config files written before the setting existed.
+        let config = Config::from_toml(r#"language = "en""#).unwrap();
+        assert!(!config.always_authorize);
+        let config = Config::from_toml("always_authorize = true").unwrap();
+        assert!(config.always_authorize);
+    }
+
+    #[test]
     fn theme_indices_round_trip() {
         for theme in [Theme::System, Theme::Dark, Theme::Light] {
             assert_eq!(Theme::from_index(theme.index()), theme);
@@ -284,6 +297,7 @@ mod tests {
             snapshot_keep: 3,
             ignored_rules: vec!["npm-cache".into()],
             onboarded: true,
+            always_authorize: true,
         };
         let text = config.to_toml().unwrap();
         assert_eq!(Config::from_toml(&text).unwrap(), config);

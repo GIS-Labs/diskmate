@@ -20,12 +20,15 @@ export global AppSettings {
     in property <string> version;
     // Why the last folder could not be added to the excluded list.
     in property <string> exclude-error;
+    // Reading a whole drive starts with the UAC prompt instead of asking.
+    in property <bool> always-authorize;
 
     callback set-language(int);
     callback add-exclude(string);
     callback remove-exclude(int);
     callback restore-ignored(string);
     callback set-snapshot-keep(int);
+    callback set-always-authorize(bool);
     callback check-update();
 }
 
@@ -294,6 +297,25 @@ export component SettingsPage inherits Rectangle {
                                         text: "English";
                                         checked: AppSettings.language == 2;
                                         clicked => { AppSettings.set-language(2); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle { height: 6px; }
+                    GroupTitle { text: @tr("Reading drives"); }
+                    Surface {
+                        VerticalLayout {
+                            SettingRow {
+                                first: true;
+                                icon: Icons.shield;
+                                title: @tr("Always ask for administrator rights before reading a whole drive");
+                                detail: @tr("Off: diskmate asks each time whether to authorize. The rights last until diskmate is idle for 5 minutes or closes");
+                                VerticalLayout {
+                                    alignment: center;
+                                    Toggle {
+                                        on: AppSettings.always-authorize;
+                                        toggled(on) => { AppSettings.set-always-authorize(on); }
                                     }
                                 }
                             }
