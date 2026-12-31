@@ -6,6 +6,8 @@ action = { type = "delete" }
 delete = "permanent"
 paths = ["%LOCALAPPDATA%/pip/Cache"]
 detect = { path = "%LOCALAPPDATA%/pip/Cache" }
+verdict = "depends"
+recover = "none"
 
 [rule.name]
 zh = "pip 缓存"
@@ -14,3 +16,7 @@ en = "pip cache"
 [rule.explain]
 zh = "Python 的 pip 下载和编译过的包副本。删除后需要时会重新下载，已经装好的包不受影响。直接删除，不进回收站，空间立即释放，不能撤销。"
 en = "Copies of packages pip (Python) has downloaded and built. They are downloaded again when needed; installed packages are not affected. They are deleted directly, not moved to the Recycle Bin, so the space is freed at once; this cannot be undone."
+
+[rule.effect]
+zh = "下次安装包时要重新下载，需要联网；已经装好的包不受影响。"
+en = "Packages are downloaded again on the next install, which needs the internet; installed packages are not affected."

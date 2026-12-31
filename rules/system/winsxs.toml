@@ -8,6 +8,8 @@ action = { type = "command", run = '%SystemRoot%\System32\Dism.exe /Online /Clea
 admin = true
 paths = ["%WINDIR%/WinSxS"]
 estimate = "component-store"
+verdict = "depends"
+recover = "none"
 
 [rule.name]
 zh = "系统组件存储（WinSxS）"
@@ -16,3 +18,7 @@ en = "Component store (WinSxS)"
 [rule.explain]
 zh = "Windows 存放系统组件和被更新替换掉的旧版本的目录。绝不能直接删里面的文件，只能用系统自带的 DISM 清理被取代的旧组件，可能要几十分钟。显示的大小包含大量和系统共享的硬链接，实际能释放的通常只有一小部分。需要管理员权限。清理后已装的更新不能再卸载，不能撤销。"
 en = "Where Windows keeps system components and the older versions replaced by updates. Never delete files here directly; only the built-in DISM tool may remove superseded components, which can take tens of minutes. The size shown includes many hard links shared with the system, so usually only a small part is freed. Needs administrator rights. Installed updates can no longer be uninstalled afterwards; cannot be undone."
+
+[rule.effect]
+zh = "已经装的更新不能再卸载，清理可能要几十分钟。"
+en = "Installed updates can no longer be uninstalled; cleaning can take tens of minutes."

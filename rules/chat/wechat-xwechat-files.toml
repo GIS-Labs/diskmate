@@ -5,6 +5,8 @@ risk = "migrate"
 action = { type = "migrate" }
 paths = ["%USERPROFILE%/Documents/xwechat_files"]
 detect = { path = "%USERPROFILE%/Documents/xwechat_files" }
+verdict = "depends"
+recover = "move-back"
 
 [rule.name]
 zh = "微信聊天文件（新版 4.x）"
@@ -13,3 +15,7 @@ en = "WeChat files (version 4.x)"
 [rule.explain]
 zh = "新版微信（4.x）保存的聊天记录、图片、视频和收发的文件，目录名是 xwechat_files，用久了常有几十 GB。不要直接删除，否则聊天记录和文件会丢失。建议迁移到其他盘：可以在微信「设置 → 存储空间」里更改位置，或由 diskmate 迁移并在原处留下目录链接。迁移前请先退出微信。迁移可以撤销。"
 en = "Chat history, pictures, videos and files sent or received in WeChat 4.x, in a folder named xwechat_files; often tens of GB after a while. Do not delete it, or the history and files are lost. Move it to another drive instead: change the location in WeChat Settings > Storage, or let diskmate move it and leave a directory link behind. Quit WeChat first. The move can be undone."
+
+[rule.effect]
+zh = "迁移后微信照常使用，文件改存在其他盘；迁移前要先退出微信。"
+en = "WeChat keeps working and its files live on the other drive; quit WeChat before moving."

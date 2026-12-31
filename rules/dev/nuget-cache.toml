@@ -9,6 +9,8 @@ paths = [
     "%LOCALAPPDATA%/NuGet/v3-cache",
 ]
 detect = { path = "%USERPROFILE%/.nuget/packages" }
+verdict = "depends"
+recover = "none"
 
 [rule.name]
 zh = "NuGet 缓存"
@@ -17,3 +19,7 @@ en = "NuGet cache"
 [rule.explain]
 zh = ".NET 的 NuGet 全局包目录和 HTTP 缓存。删除后下次还原或构建项目时会重新下载。请先关闭 Visual Studio 和正在运行的 dotnet 进程。直接删除，不进回收站，空间立即释放，不能撤销。"
 en = "The NuGet global packages folder and HTTP cache used by .NET. Packages are downloaded again the next time a project is restored or built. Close Visual Studio and running dotnet processes first. They are deleted directly, not moved to the Recycle Bin, so the space is freed at once; this cannot be undone."
+
+[rule.effect]
+zh = "下次还原或构建项目时要重新下载包，需要联网。"
+en = "Packages are downloaded again on the next restore or build, which needs the internet."

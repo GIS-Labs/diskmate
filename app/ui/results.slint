@@ -24,6 +24,14 @@ export struct Card {
     // How it is handled: 0 not automatically, 1 deleted directly,
     // 2 Recycle Bin, 3 system command, 4 virtual disk compacted, 5 moved.
     how: int,
+    // The answer to "can I clean this?": 0 safe to clean, 1 depends,
+    // 2 better keep (see VerdictText).
+    verdict: int,
+    // What happens after cleaning, one sentence.
+    effect: string,
+    // Whether it can be got back: -1 no label, 0 Recycle Bin, 1 cannot,
+    // 2 can be moved back, 3 data stays, 4 can be turned back on.
+    recover: int,
     // Has a check box (everything but migrations and info-only items).
     checkable: bool,
     checked: bool,
@@ -65,12 +73,19 @@ export struct LegendItem {
     migrate: bool,
 }
 
+// One row of the expanded item's list: a file or folder, or the heading
+// of a group of them (temporary folders are grouped by source).
 export struct PathRow {
+    // A group heading: `path` is the group's name, `age` what it is,
+    // `size` how many entries and their size, `checked` all of them ticked.
+    header: bool,
     path: string,
     age: string,
     size: string,
     checked: bool,
     blocked: bool,
+    // Tag shown: -1 none, otherwise as Card.verdict.
+    verdict: int,
 }
 
 // An item the user chose to ignore.
@@ -95,11 +110,34 @@ export global HowText {
         return @tr("Safe to clean");
     }
 
+    public pure function verdict(v: int) -> string {
+        if v == 1 { return @tr("Depends"); }
+        if v == 2 { return @tr("Better keep"); }
+        return @tr("OK to clean");
+    }
+
+    public pure function recover(r: int) -> string {
+        if r == 0 { return @tr("To the Recycle Bin, can be restored"); }
+        if r == 1 { return @tr("Deleted directly, cannot be restored"); }
+        if r == 2 { return @tr("Moved, can be moved back"); }
+        if r == 3 { return @tr("Data stays"); }
+        if r == 4 { return @tr("Can be turned back on"); }
+        return "";
+    }
+
     public pure function sort(kind: int) -> string {
         if kind == 1 { return @tr("Category"); }
         if kind == 2 { return @tr("Risk"); }
         return @tr("Size");
     }
+}
+
+// The verdict as a small coloured tag.
+component VerdictTag inherits Tag {
+    in property <int> verdict;
+    text: HowText.verdict(root.verdict);
+    fg: root.verdict == 0 ? Theme.success : root.verdict == 1 ? Theme.caution : Theme.accent;
+    fill: root.verdict == 0 ? Theme.success-bg : root.verdict == 1 ? Theme.caution-bg : Theme.selected;
 }
 
 component GroupHeader inherits Rectangle {
@@ -185,6 +223,8 @@ component Details inherits VerticalLayout {
     in property <bool> actionable;
     in property <bool> runnable;
     in property <int> checked-count;
+    // Files and folders in `paths`, without the group headings.
+    in property <int> path-total;
     in property <string> chosen;
     in property <[PathRow]> paths;
     in property <bool> busy;
@@ -237,8 +277,48 @@ component Details inherits VerticalLayout {
                         }
                     }
                 }
-                background: path-touch.has-hover ? Theme.hover : transparent;
-                HorizontalLayout {
+                background: row.header ? Theme.window-bg : path-touch.has-hover ? Theme.hover : transparent;
+                // A group heading: name, verdict, what it is, count and size.
+                if row.header: HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 10px;
+                    if root.per-path && root.actionable: VerticalLayout {
+                        alignment: center;
+                        CheckMark {
+                            checked: row.checked;
+                            enabled: !root.busy;
+                            clicked => { root.path-toggled(i, !row.checked); }
+                        }
+                    }
+                    Text {
+                        text: row.path;
+                        font-size: Theme.caption;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        VerdictTag { verdict: row.verdict; }
+                    }
+                    Text {
+                        text: row.age;
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: row.size;
+                        font-size: Theme.caption;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                    }
+                }
+                if !row.header: HorizontalLayout {
                     padding-left: 14px;
                     padding-right: 14px;
                     spacing: 12px;
@@ -266,6 +346,10 @@ component Details inherits VerticalLayout {
                             text: @tr("Protected");
                             fg: Theme.critical;
                         }
+                    }
+                    if !row.blocked && row.verdict >= 0: VerticalLayout {
+                        alignment: center;
+                        VerdictTag { verdict: row.verdict; }
                     }
                     Text {
                         text: row.age;
@@ -330,7 +414,7 @@ component Details inherits VerticalLayout {
         spacing: 10px;
         Text {
             text: !root.actionable ? @tr("Nothing is done automatically for this item.")
-                : root.per-path ? @tr("Ticked {} / {} · {} · right-click to open in Explorer or copy the path", root.checked-count, root.paths.length, root.chosen)
+                : root.per-path ? @tr("Ticked {} / {} · {} · right-click to open in Explorer or copy the path", root.checked-count, root.path-total, root.chosen)
                 : @tr("{} · right-click to open in Explorer or copy the path", root.chosen);
             font-size: Theme.caption;
             color: Theme.text-3;
@@ -371,6 +455,7 @@ component ResultRow inherits Rectangle {
     in property <bool> actionable;
     in property <bool> runnable;
     in property <int> checked-count;
+    in property <int> path-total;
     in property <string> chosen;
     in property <[PathRow]> paths;
     in property <int> group;
@@ -466,8 +551,28 @@ component ResultRow inherits Rectangle {
                                 fill: Theme.critical-bg;
                             }
                             Rectangle { horizontal-stretch: 1; }
+                            // Whether it can be got back.
+                            if root.card.recover >= 0 && root.card.state == 0: HorizontalLayout {
+                                spacing: 4px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        source: Icons.how(root.card.how);
+                                        colorize: Theme.text-3;
+                                        width: 12px;
+                                        height: 12px;
+                                    }
+                                }
+                                Text {
+                                    text: HowText.recover(root.card.recover);
+                                    font-size: Theme.caption;
+                                    color: Theme.text-3;
+                                    vertical-alignment: center;
+                                }
+                            }
                         }
-                        HorizontalLayout {
+                        // After a cleaning, what it did or why something was left.
+                        if root.card.state > 0 && root.card.note != "": HorizontalLayout {
                             spacing: 4px;
                             VerticalLayout {
                                 alignment: center;
@@ -478,12 +583,28 @@ component ResultRow inherits Rectangle {
                                     height: 12px;
                                 }
                             }
-                            // After a cleaning, what it did or why something was left.
                             Text {
-                                text: root.card.state > 0 && root.card.note != "" ? root.card.note : HowText.label(root.card.how);
+                                text: root.card.note;
                                 font-size: Theme.caption;
                                 color: root.card.state == 3 ? Theme.critical : root.card.state == 2 ? Theme.caution : Theme.text-2;
                                 overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        // Otherwise the verdict, what happens after cleaning
+                        // and whether it can be got back.
+                        if !(root.card.state > 0 && root.card.note != ""): HorizontalLayout {
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                VerdictTag { verdict: root.card.verdict; }
+                            }
+                            Text {
+                                text: root.card.effect != "" ? root.card.effect : HowText.label(root.card.how);
+                                font-size: Theme.caption;
+                                color: Theme.text-2;
+                                overflow: elide;
+                                vertical-alignment: center;
                                 horizontal-stretch: 1;
                             }
                         }
@@ -564,6 +685,7 @@ component ResultRow inherits Rectangle {
                 actionable: root.actionable;
                 runnable: root.runnable;
                 checked-count: root.checked-count;
+                path-total: root.path-total;
                 chosen: root.chosen;
                 paths: root.paths;
                 busy: root.busy;
@@ -945,6 +1067,7 @@ export component ResultsPage inherits Rectangle {
     in property <bool> detail-actionable;
     in property <bool> detail-runnable;
     in property <int> detail-checked-count;
+    in property <int> detail-path-total;
     in property <string> detail-chosen;
     in property <[PathRow]> detail-paths;
     in property <int> detail-group;
@@ -1310,6 +1433,7 @@ export component ResultsPage inherits Rectangle {
                             actionable: root.detail-actionable;
                             runnable: root.detail-runnable;
                             checked-count: root.detail-checked-count;
+                            path-total: root.detail-path-total;
                             chosen: root.detail-chosen;
                             paths: card.expanded ? root.detail-paths : [];
                             group: root.detail-group;

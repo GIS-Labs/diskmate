@@ -9,6 +9,8 @@ paths = [
     "%USERPROFILE%/.gradle/wrapper/dists",
 ]
 detect = { path = "%USERPROFILE%/.gradle" }
+verdict = "depends"
+recover = "none"
 
 [rule.name]
 zh = "Gradle 缓存"
@@ -17,3 +19,7 @@ en = "Gradle cache"
 [rule.explain]
 zh = "Gradle 下载的依赖、构建缓存和各版本的 Gradle 发行包，Android 开发时尤其大。删除后下次构建会重新下载，第一次会变慢。请先关闭 Android Studio、IntelliJ 等正在构建的程序。直接删除，不进回收站，空间立即释放，不能撤销。"
 en = "Dependencies, build caches and Gradle distributions downloaded by Gradle; especially large for Android development. The next build downloads them again and is slower the first time. Close Android Studio, IntelliJ and other running builds first. They are deleted directly, not moved to the Recycle Bin, so the space is freed at once; this cannot be undone."
+
+[rule.effect]
+zh = "下次构建要重新下载依赖，第一次会变慢，需要联网。"
+en = "The next build downloads the dependencies again: slower the first time, and it needs the internet."

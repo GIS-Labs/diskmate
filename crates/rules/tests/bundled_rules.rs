@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use diskmate_rules::{
-    load_dir, Action, Deletion, Environment, Estimate, RegistryKey, Risk, SystemEnvironment,
+    load_dir, Action, Deletion, Environment, Estimate, Recover, RegistryKey, Risk,
+    SystemEnvironment, Verdict,
 };
 
 const GROUPS: [&str; 5] = ["system", "browser", "chat", "personal", "dev"];
@@ -292,4 +293,55 @@ fn report_matches_on_this_machine() {
         resolved.rules().len(),
         report.rules.len()
     );
+}
+
+/// Every rule that can be cleaned gives the results page a verdict, what
+/// happens after cleaning and whether it can be got back, in both
+/// languages; forbidden rules give none of these.
+#[test]
+fn every_cleaning_rule_has_a_verdict_an_effect_and_a_recovery() {
+    let report = load_dir(&rules_dir());
+    assert!(report.errors.is_empty(), "{:#?}", report.errors);
+    for rule in report.rules.rules() {
+        if rule.risk == Risk::Forbidden {
+            assert!(
+                rule.verdict.is_none() && rule.effect.is_none() && rule.recover.is_none(),
+                "{}: forbidden rules have no verdict",
+                rule.origin
+            );
+            continue;
+        }
+        assert!(rule.verdict.is_some(), "{}: needs `verdict`", rule.origin);
+        assert!(rule.recover.is_some(), "{}: needs `recover`", rule.origin);
+        let effect = rule
+            .effect
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}: needs `[rule.effect]`", rule.origin));
+        assert!(
+            !effect.zh.trim().is_empty() && !effect.en.trim().is_empty(),
+            "{}: `effect` needs zh and en",
+            rule.origin
+        );
+        // One plain sentence, short enough for the card.
+        assert!(
+            effect.zh.chars().count() <= 40,
+            "{}: effect too long for the card: {}",
+            rule.origin,
+            effect.zh
+        );
+        // A rule deleted directly says it cannot be got back.
+        if rule.deletion == Deletion::Permanent {
+            assert_eq!(rule.recover, Some(Recover::None), "{}", rule.origin);
+        }
+        // Unknown entries of a temporary folder take the rule's verdict, and
+        // the details list says that means "safe to clean" when older than
+        // a day.
+        if rule.classify {
+            assert_eq!(rule.verdict, Some(Verdict::Clean), "{}", rule.origin);
+        }
+        // Personal files are never judged "clean".
+        if rule.group == "personal" {
+            assert_ne!(rule.verdict, Some(Verdict::Clean), "{}", rule.origin);
+        }
+    }
 }

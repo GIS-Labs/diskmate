@@ -5,6 +5,8 @@ risk = "migrate"
 action = { type = "migrate" }
 paths = ["%USERPROFILE%/Documents/WXWork"]
 detect = { path = "%USERPROFILE%/Documents/WXWork" }
+verdict = "depends"
+recover = "move-back"
 
 [rule.name]
 zh = "企业微信聊天文件"
@@ -13,3 +15,7 @@ en = "WeCom files"
 [rule.explain]
 zh = "企业微信保存的聊天记录、图片、视频和收发的文件，目录名是 WXWork。不要直接删除，否则聊天记录和文件会丢失。建议迁移到其他盘：可以在企业微信「设置 → 通用 → 文件存储」里更改位置，或由 diskmate 迁移并在原处留下目录链接。迁移前请先退出企业微信。迁移可以撤销。"
 en = "Chat history, pictures, videos and files sent or received in WeCom (WeChat Work), in a folder named WXWork. Do not delete it, or the history and files are lost. Move it to another drive instead: change the location in WeCom Settings > General > File storage, or let diskmate move it and leave a directory link behind. Quit WeCom first. The move can be undone."
+
+[rule.effect]
+zh = "迁移后企业微信照常使用，文件改存在其他盘；迁移前要先退出企业微信。"
+en = "WeCom keeps working and its files live on the other drive; quit WeCom before moving."

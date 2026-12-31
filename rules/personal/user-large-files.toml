@@ -14,6 +14,8 @@ paths = [
     "%USERPROFILE%/Music",
 ]
 min_size = "1GB"
+verdict = "depends"
+recover = "recycle-bin"
 
 [rule.name]
 zh = "个人文件夹里超过 1 GB 的文件"
@@ -22,3 +24,7 @@ en = "Files over 1 GB in your folders"
 [rule.explain]
 zh = "桌面、文档、视频、图片、音乐文件夹里单个超过 1 GB 的文件，常见的是视频、镜像和备份包。这些是你自己的文件，diskmate 只列出来，不会自动勾选，请确认不再需要再勾选。删除后文件就没有了（除非别处有备份），但默认移到回收站，清空回收站之前可以还原。不需要删的大文件也可以手动移到其他盘。"
 en = "Single files over 1 GB in your Desktop, Documents, Videos, Pictures and Music folders, usually videos, disk images and backups. These are your own files: diskmate only lists them and selects nothing by default, so tick only what you no longer need. Once deleted they are gone unless you have a copy elsewhere, but they go to the Recycle Bin by default and can be restored until it is emptied. Large files you want to keep can be moved to another drive by hand."
+
+[rule.effect]
+zh = "这些是你自己的文件，清空回收站后就没有了。"
+en = "These are your own files; they are gone once the Recycle Bin is emptied."

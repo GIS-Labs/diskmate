@@ -1077,3 +1077,24 @@ msgstr "C 盘剩余 {} {}"
 
 msgid "{} · right-click to open in Explorer or copy the path"
 msgstr "{} · 右键可在资源管理器中打开、复制路径"
+
+msgid "OK to clean"
+msgstr "可以清"
+
+msgid "Depends"
+msgstr "看情况"
+
+msgid "Better keep"
+msgstr "建议保留"
+
+msgid "Deleted directly, cannot be restored"
+msgstr "直接删除，不能找回"
+
+msgid "Moved, can be moved back"
+msgstr "迁移，可移回"
+
+msgid "Data stays"
+msgstr "数据不变"
+
+msgid "Can be turned back on"
+msgstr "可重新开启"
