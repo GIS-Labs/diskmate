@@ -106,13 +106,32 @@ component GroupHeader inherits Rectangle {
     in property <int> group;
     in property <int> count;
     in property <bool> open;
+    // "Safe to clean": how many of its shown items the select-all box
+    // covers, and how many of those are ticked.
+    in property <int> ticked;
+    in property <int> total;
+    in property <bool> busy;
     callback toggled();
+    callback select-all();
+    property <bool> select-box: root.group == 0 && root.total > 0;
     height: 40px;
     HorizontalLayout {
         spacing: 8px;
         padding-top: 12px;
         padding-bottom: 8px;
-        padding-left: 4px;
+        // The select-all box lines up with the check boxes of the rows.
+        padding-left: root.select-box ? 16px : 4px;
+        if root.select-box: VerticalLayout {
+            alignment: center;
+            width: 18px;
+            CheckMark {
+                checked: root.ticked == root.total;
+                partial: root.ticked > 0 && root.ticked < root.total;
+                enabled: !root.busy;
+                clicked => { root.select-all(); }
+            }
+        }
+        if root.select-box: Rectangle { width: 6px; }
         Text {
             text: root.group >= 10 ? Names.category(root.group - 10)
                 : root.group == 0 ? @tr("Safe to clean") : root.group == 1 ? @tr("Needs your decision")
@@ -120,6 +139,12 @@ component GroupHeader inherits Rectangle {
             font-size: Theme.group;
             font-weight: 600;
             color: Theme.text;
+            vertical-alignment: center;
+        }
+        if root.select-box: Text {
+            text: @tr("Selected {}/{}", root.ticked, root.total);
+            font-size: Theme.caption;
+            color: Theme.text-2;
             vertical-alignment: center;
         }
         Text {
@@ -907,6 +932,8 @@ export component ResultsPage inherits Rectangle {
     in property <bool> needs-admin;
     in property <bool> cleaned-open;
     in property <int> cleaned-count;
+    in property <int> safe-ticked;
+    in property <int> safe-total;
     // The row the keyboard is on (index into `cards`), -1 for none.
     in property <int> cursor: -1;
     // Changes when Ctrl+F asks for the search box.
@@ -924,6 +951,7 @@ export component ResultsPage inherits Rectangle {
     in-out property <string> detail-destination;
     callback open-card(int);
     callback toggle-card(int);
+    callback toggle-safe();
     callback set-filter(int);
     callback clean();
     callback cancel();
@@ -1265,7 +1293,11 @@ export component ResultsPage inherits Rectangle {
                             group: card.header;
                             count: root.cleaned-count;
                             open: root.cleaned-open;
+                            ticked: root.safe-ticked;
+                            total: root.safe-total;
+                            busy: root.busy;
                             toggled => { root.toggle-cleaned(); }
+                            select-all => { root.toggle-safe(); }
                         }
                         if !card.hidden: ResultRow {
                             card: card;

@@ -121,6 +121,8 @@ export component AppWindow inherits Window {
     in property <bool> all-safe-cleaned;
     in property <bool> cleaned-open;
     in property <int> cleaned-count;
+    in property <int> safe-ticked;
+    in property <int> safe-total;
     in property <string> session;
     in property <string> session-detail;
     in-out property <int> cursor: -1;
@@ -205,6 +207,7 @@ export component AppWindow inherits Window {
     callback open-card(int);
     callback collapse-card();
     callback toggle-card(int);
+    callback toggle-safe();
     callback set-filter(int);
     callback path-toggled(int, bool);
     callback clean();
@@ -569,6 +572,8 @@ export component AppWindow inherits Window {
                         needs-admin: root.exec-needs-admin;
                         cleaned-open: root.cleaned-open;
                         cleaned-count: root.cleaned-count;
+                        safe-ticked: root.safe-ticked;
+                        safe-total: root.safe-total;
                         cursor: root.cursor;
                         focus-request: root.search-request;
                         detail-explain: root.drawer-explain;
@@ -583,6 +588,7 @@ export component AppWindow inherits Window {
                         detail-destination <=> root.drawer-destination;
                         open-card(id) => { root.open-card(id); }
                         toggle-card(id) => { root.toggle-card(id); }
+                        toggle-safe => { root.toggle-safe(); }
                         set-filter(c) => { root.set-filter(c); }
                         clean => { root.clean(); }
                         cancel => { root.cancel-clean(); }

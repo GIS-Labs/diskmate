@@ -502,6 +502,9 @@ fn results(w: &AppWindow) {
         }
     }
     w.set_cards(model(cards));
+    let ticked = SAFE.iter().filter(|row| row.4).count();
+    w.set_safe_ticked(ticked as i32);
+    w.set_safe_total(SAFE.len() as i32);
     w.set_any_results(true);
     w.set_chosen_number(s("12.4"));
     w.set_chosen_unit(s("GB"));
@@ -660,6 +663,8 @@ fn after(w: &AppWindow) {
         cards.push(card);
     }
     w.set_cards(model(cards));
+    w.set_safe_ticked(0);
+    w.set_safe_total(0);
     w.set_cleaned_open(true);
     w.set_cleaned_count(8);
     w.set_any_results(true);
