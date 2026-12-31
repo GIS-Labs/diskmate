@@ -30,7 +30,7 @@ use crate::low_space;
 use crate::overview::{self, Plan};
 use crate::scan_job::{self, Update};
 use crate::space;
-use crate::{disks_page, growth_page, migrate_page, software_page};
+use crate::{disks_page, growth_page, migrate_page, read_rights, software_page};
 use crate::{
     history, AppSettings, AppWindow, Card, CategoryChip, DriveRow, GrowthRow, HistoryRow,
     IgnoredItem, LegendItem, PathRow, Segment, Suggestion,
@@ -170,6 +170,8 @@ fn free_space() -> Option<u64> {
 pub fn install(window: &AppWindow, options: Options, store: Rc<Store>) {
     let config = store.get();
     space::install(window, options.lang, config.exclude_dirs.clone());
+    read_rights::install(window);
+    read_rights::set_always_authorize(config.always_authorize);
     let snapshots = SnapshotStore::new(options.snapshots_dir.clone(), config.snapshot_keep);
     growth_page::install(
         window,
@@ -826,6 +828,20 @@ fn install_settings(window: &AppWindow, state: &Shared, store: &Rc<Store>) {
         publish_settings(&w, &st, &state);
     });
 
+    let weak = window.as_weak();
+    let st = store.clone();
+    settings.on_set_always_authorize(move |on| {
+        tracing::info!(
+            on,
+            "always ask for administrator rights before reading a drive"
+        );
+        st.update(|c| c.always_authorize = on);
+        read_rights::set_always_authorize(on);
+        if let Some(w) = weak.upgrade() {
+            w.global::<AppSettings>().set_always_authorize(on);
+        }
+    });
+
     settings.on_check_update(|| open_url(RELEASES_URL));
 }
 
@@ -902,6 +918,7 @@ fn publish_settings(w: &AppWindow, store: &Store, st: &State) {
             .collect(),
     ));
     settings.set_snapshot_keep(i32::try_from(config.snapshot_keep).unwrap_or(10));
+    settings.set_always_authorize(config.always_authorize);
     settings.set_version(env!("CARGO_PKG_VERSION").into());
     publish_ignored(w, st);
 }

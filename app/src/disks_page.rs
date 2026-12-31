@@ -2,9 +2,11 @@
 //! its biggest folders and files ([`diskmate_drives::scan_drive`]) and the
 //! space map. The cleaning rules stay about the system drive.
 //!
-//! A drive is scanned only when the user asks. The scan reads the MFT when
-//! diskmate or its helper has administrator rights (no UAC prompt from
-//! here) and walks the folders otherwise; it also leaves a growth snapshot.
+//! A drive is scanned only when the user asks. The rights are settled
+//! first ([`read_rights`]: asked, or the UAC prompt right away when the
+//! setting says so); the scan reads the MFT when diskmate or its helper
+//! has administrator rights and walks the folders otherwise; it also
+//! leaves a growth snapshot.
 //! Until a drive is scanned in this session, its biggest folders come from
 //! its newest snapshot, if there is one.
 //!
@@ -31,6 +33,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use crate::exec::t;
 use crate::findings::{format_bytes, split_bytes};
 use crate::low_space::GB;
+use crate::read_rights::{self, Access};
 use crate::scan_job::{self, Drive};
 use crate::{
     history, space, ui, when, AppWindow, BackgroundSettings, DiskCard, DiskFile, DiskFolder,
@@ -53,6 +56,8 @@ const LARGE_FILES: usize = 60;
 pub struct Report {
     scanned_ms: u64,
     from_mft: bool,
+    /// Why the drive was read folder by folder, if for lack of rights.
+    access: Access,
     elapsed: Duration,
     folders: Vec<(PathBuf, u64)>,
     files: Vec<(PathBuf, u64, Option<SystemTime>)>,
@@ -82,6 +87,7 @@ impl Report {
         Report {
             scanned_ms,
             from_mft: drive.from_mft,
+            access: Access::Granted,
             elapsed: drive.elapsed + large_elapsed,
             folders: biggest_folders(&drive.tree),
             files,
@@ -104,6 +110,12 @@ impl Report {
             history::now_ms(),
             modified_on_disk,
         ))
+    }
+
+    /// Records why the drive was read the way it was.
+    pub fn with_access(mut self, access: Access) -> Report {
+        self.access = access;
+        self
     }
 
     /// Sample data for screenshots: `files` as the biggest files of
@@ -564,13 +576,14 @@ fn show(w: &AppWindow) {
                             (false, Lang::En) => "folder by folder",
                         };
                         let secs = r.elapsed.as_secs_f32();
+                        let why = refused_note(r, lang);
                         match lang {
                             Lang::Zh => format!(
-                                "扫描于 {} · {how} {secs:.0} 秒",
+                                "扫描于 {} · {how} {secs:.0} 秒{why}",
                                 when::day_time(r.scanned_ms, now, lang)
                             ),
                             Lang::En => format!(
-                                "Scanned {} · {how}, {secs:.0} s",
+                                "Scanned {} · {how}, {secs:.0} s{why}",
                                 when::day_time(r.scanned_ms, now, lang)
                             ),
                         }
@@ -589,6 +602,18 @@ fn show(w: &AppWindow) {
     else {
         return;
     };
+}
+
+/// After the scan line: why the drive was read folder by folder, when the
+/// UAC prompt was refused.
+fn refused_note(r: &Report, lang: Lang) -> &'static str {
+    if r.from_mft || r.access != Access::Refused {
+        return "";
+    }
+    match lang {
+        Lang::Zh => "（没有获得管理员授权）",
+        Lang::En => " (no administrator rights were granted)",
+    }
 }
 
 fn card_name(i: &DriveInfo, lang: Lang) -> String {
@@ -620,12 +645,33 @@ fn read_mft(
     scan_job::read_mft(options, cancel, on_progress)
 }
 
+/// Scans the picked drive, once administrator rights are settled (only
+/// NTFS drives have a master file table to read with them).
 fn scan(w: &AppWindow) {
-    let Some((info, lang, store, excludes, cancel)) = with(|p| {
+    let Some((letter, ntfs)) = with(|p| {
         if p.scanning.is_some() {
             return None;
         }
         let d = p.disks.get(p.selected)?;
+        Some((d.info.letter, d.info.is_ntfs()))
+    })
+    .flatten() else {
+        return;
+    };
+    if !ntfs {
+        scan_now(w, letter, Access::Granted);
+        return;
+    }
+    read_rights::then_read(w, |_| {}, move |w, access| scan_now(w, letter, access));
+}
+
+/// Scans drive `letter` on a worker thread.
+fn scan_now(w: &AppWindow, letter: char, access: Access) {
+    let Some((info, lang, store, excludes, cancel)) = with(|p| {
+        if p.scanning.is_some() {
+            return None;
+        }
+        let d = p.disks.iter().find(|d| d.info.letter == letter)?;
         let cancel = CancelToken::new();
         p.scanning = Some(d.info.letter);
         p.cancel = Some(cancel.clone());
@@ -641,12 +687,18 @@ fn scan(w: &AppWindow) {
     .flatten() else {
         return;
     };
-    let letter = info.letter;
+    let refused = access == Access::Refused;
     let data = w.global::<DisksData>();
     data.set_fraction(-1.0);
     data.set_current(SharedString::new());
     data.set_progress(
         match lang {
+            Lang::Zh if refused => {
+                format!("没有获得管理员授权，改为逐个文件夹扫描 {letter} 盘…")
+            }
+            Lang::En if refused => {
+                format!("No administrator rights: scanning {letter}: folder by folder…")
+            }
             Lang::Zh => format!("正在扫描 {letter} 盘…"),
             Lang::En => format!("Scanning {letter}:…"),
         }
@@ -683,6 +735,14 @@ fn scan(w: &AppWindow) {
                     (Stage::ReadingMft(p), Lang::En) => {
                         (format!("Reading the MFT of {letter}:…"), Some(p))
                     }
+                    (Stage::Walking(p), Lang::Zh) if refused => (
+                        format!("没有获得管理员授权，正在逐个文件夹读取 {letter} 盘…"),
+                        Some(p),
+                    ),
+                    (Stage::Walking(p), Lang::En) if refused => (
+                        format!("No administrator rights: reading {letter}: folder by folder…"),
+                        Some(p),
+                    ),
                     (Stage::Walking(p), Lang::Zh) => {
                         (format!("正在逐个文件夹读取 {letter} 盘…"), Some(p))
                     }
@@ -728,7 +788,8 @@ fn scan(w: &AppWindow) {
                 report.large_files_elapsed,
                 history::now_ms(),
                 modified_on_disk,
-            );
+            )
+            .with_access(access);
             // The space map shows this reading too. Colouring it by the
             // rules looks up every rule path, so not on the UI thread.
             let map = map_data(&report, info.system, lang);
@@ -792,9 +853,9 @@ fn map_data(report: &Report, system: bool, lang: Lang) -> space::Data {
     if system {
         // The system drive is coloured by the cleaning rules.
         let resolved = scan_job::bundled_rules().0.resolve(&SystemEnvironment);
-        space::Data::build(drive, &resolved, lang)
+        space::Data::build(drive, &resolved, lang).with_access(report.access)
     } else {
-        space::Data::new(drive, Vec::new(), &[], HashMap::new())
+        space::Data::new(drive, Vec::new(), &[], HashMap::new()).with_access(report.access)
     }
 }
 

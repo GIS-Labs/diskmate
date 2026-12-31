@@ -51,6 +51,9 @@ export global MapPanel {
     // "This time every folder was read in turn...", empty when read fast.
     in property <string> walk-note;
     in property <bool> authorizing;
+    // The hint offers "Authorize and read again" (the user chose to read
+    // folder by folder).
+    in property <bool> offer-authorize;
 
     // The selected block (or the folder in focus when nothing is).
     in property <string> name;
@@ -738,7 +741,7 @@ export component SpacePage inherits Rectangle {
                             alignment: center;
                             Spinner { }
                         }
-                        Button {
+                        if MapPanel.offer-authorize: Button {
                             text: @tr("Authorize and read again");
                             primary: true;
                             enabled: !MapPanel.authorizing && !root.busy;

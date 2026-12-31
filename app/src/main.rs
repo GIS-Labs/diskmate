@@ -18,6 +18,7 @@ mod overview;
 mod paths;
 mod preview;
 mod preview_pages;
+mod read_rights;
 mod scan_job;
 mod software_page;
 mod space;

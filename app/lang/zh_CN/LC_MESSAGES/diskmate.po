@@ -55,6 +55,9 @@ msgstr "全部"
 msgid "All 10 ›"
 msgstr "全部 10 个 ›"
 
+msgid "Always ask for administrator rights before reading a whole drive"
+msgstr "读整盘时总是先申请授权"
+
 msgid "An open-source tool that explains what is using space on your Windows C: drive and helps you clean it up safely."
 msgstr "开源的 Windows C 盘清理工具：说明每项占用是什么、能不能删，帮你安全地清理。"
 
@@ -69,6 +72,9 @@ msgstr "切换后重启 diskmate 生效"
 
 msgid "Authorize and read again"
 msgstr "授权并重新读取"
+
+msgid "Authorize: read the MFT in seconds"
+msgstr "授权，用主文件表几秒读完"
 
 msgid "Available once the scan or the cleaning has finished."
 msgstr "扫描或清理结束后可用。"
@@ -246,6 +252,9 @@ msgstr "diskmate 的界面使用 Slint 构建。"
 
 msgid "Disks"
 msgstr "磁盘"
+
+msgid "Don't authorize: read folder by folder (slower)"
+msgstr "不授权，逐个文件夹读（较慢）"
 
 msgid "Done"
 msgstr "完成"
@@ -610,6 +619,9 @@ msgstr "npm、pip、Gradle、Maven、NuGet 缓存，node_modules，Docker 和 WS
 msgid "Off by default; you can turn it on later in Settings"
 msgstr "默认关，可以以后在设置里开"
 
+msgid "Off: diskmate asks each time whether to authorize. The rights last until diskmate is idle for 5 minutes or closes"
+msgstr "关闭时每次读取前先问是否授权。授权在 diskmate 空闲 5 分钟或关闭后失效"
+
 msgid "Off: × quits diskmate"
 msgstr "关掉后点 × 直接退出"
 
@@ -693,6 +705,12 @@ msgstr "读取整个 C 盘"
 
 msgid "Read the details first, then tick"
 msgstr "先看说明，点开详情后再勾选"
+
+msgid "Read the whole drive with administrator rights?"
+msgstr "授权后再读取整个磁盘？"
+
+msgid "Reading drives"
+msgstr "读取磁盘"
 
 msgid "Reading the snapshots…"
 msgstr "正在读取快照…"
@@ -1015,6 +1033,12 @@ msgstr "现在的位置（检测到）"
 msgid "Why it looks left over"
 msgstr "为什么认为是残留"
 
+msgid "Windows asks once (UAC). The rights last only while you use diskmate: after 5 idle minutes or once diskmate closes, they are asked for again. To skip this question, turn on \"Always ask for administrator rights before reading a whole drive\" in Settings."
+msgstr "Windows 会弹一次授权提示（UAC）。授权只在本次使用期间有效：空闲 5 分钟或关闭 diskmate 后需要重新授权。不想每次被问，可在设置里打开「读整盘时总是先申请授权」。"
+
+msgid "With administrator rights diskmate reads the master file table (MFT): a few seconds. Without them it reads every folder in turn, which can take minutes."
+msgstr "授权后 diskmate 读主文件表（MFT），几秒就能读完；不授权就逐个文件夹读取，可能要几分钟。"
+
 msgid "With administrator rights this takes seconds; otherwise every folder is read in turn, which can take a few minutes."
 msgstr "有管理员权限时几秒就能读完；否则要逐个文件夹读取，可能需要几分钟。"
 
@@ -1050,4 +1074,3 @@ msgstr "C 盘剩余 {} {}"
 
 msgid "{} · right-click to open in Explorer or copy the path"
 msgstr "{} · 右键可在资源管理器中打开、复制路径"
-
