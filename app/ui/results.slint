@@ -127,7 +127,7 @@ component GroupHeader inherits Rectangle {
                 : root.group == 0 ? @tr("Caches and temporary files, rebuilt when needed")
                 : root.group == 1 ? @tr("Read the details first, then tick")
                 : root.group == 2 ? @tr("Your own data; programs keep working after it moves to another drive")
-                : @tr("{} items · gone after the next scan. Direct deletions cannot be undone; Recycle Bin items can be restored one by one and return above", root.count);
+                : @tr("{} items · gone after the next scan. Direct deletions are final; Recycle Bin items can be restored one by one", root.count);
             font-size: Theme.caption;
             color: Theme.text-2;
             vertical-alignment: center;
@@ -484,11 +484,11 @@ component ResultRow inherits Rectangle {
                             horizontal-alignment: right;
                         }
                         Text {
-                            text: root.cleaned ? (root.card.restorable ? @tr("in the Recycle Bin") : root.card.how == 5 ? @tr("moved") : @tr("deleted, cannot be undone"))
+                            text: root.cleaned ? (root.card.restorable ? @tr("in the Recycle Bin") : root.card.how == 5 ? @tr("moved") : @tr("deleted for good"))
                                 : root.card.size-kind == 0 ? @tr("can be freed")
                                 : root.card.size-kind == 1 ? @tr("uses {}", root.card.used)
-                                : root.card.size-kind == 2 ? @tr("uses · known after compacting")
-                                : root.card.size-kind == 3 ? @tr("uses · admin needed to estimate")
+                                : root.card.size-kind == 2 ? @tr("uses · compact to see")
+                                : root.card.size-kind == 3 ? @tr("uses · needs admin")
                                 : root.card.size-kind == 5 ? @tr("can be moved")
                                 : root.card.size-kind == 6 ? @tr("cleaned")
                                 : root.card.size-kind == 7 ? @tr("moved")

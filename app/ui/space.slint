@@ -59,8 +59,10 @@ export global MapPanel {
     in property <string> time;
     in property <int> file-kind: -1;
     in property <[MapShare]> shares;
-    // The parts of `shares` named under the bar (as many as fit).
+    // The parts of `shares` named under the bar: as many as fit on the
+    // first line, then on the second.
     in property <[MapShare]> legend;
+    in property <[MapShare]> legend-2;
     in property <string> rule;
     in property <int> category: -1;
     // Rule class for "Clean", -1 when the last scan found nothing for it.
@@ -144,6 +146,36 @@ component CrumbItem inherits Rectangle {
         enabled: !root.last;
         mouse-cursor: root.last ? default : pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// One line of the kinds named under the bar of the details panel.
+component LegendLine inherits HorizontalLayout {
+    in property <[MapShare]> parts;
+    height: 16px;
+    spacing: 12px;
+    for part in root.parts: HorizontalLayout {
+        spacing: 4px;
+        horizontal-stretch: 0;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 2px;
+                background: Theme.kind(part.kind);
+            }
+        }
+        Text {
+            text: part.text;
+            font-size: Theme.caption-small;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        vertical-stretch: 0;
     }
 }
 
@@ -354,7 +386,6 @@ component DetailsPanel inherits Surface {
             color: Theme.text-2;
         }
         if MapPanel.shares.length > 0: VerticalLayout {
-            height: 30px;
             spacing: 6px;
             Rectangle {
                 height: 8px;
@@ -370,33 +401,8 @@ component DetailsPanel inherits Surface {
                     }
                 }
             }
-            HorizontalLayout {
-                height: 16px;
-                spacing: 12px;
-                for part[i] in MapPanel.legend: HorizontalLayout {
-                    spacing: 4px;
-                    horizontal-stretch: 0;
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 8px;
-                            height: 8px;
-                            border-radius: 2px;
-                            background: Theme.kind(part.kind);
-                        }
-                    }
-                    Text {
-                        text: part.text;
-                        font-size: Theme.caption-small;
-                        color: Theme.text-2;
-                        vertical-alignment: center;
-                    }
-                }
-                Rectangle {
-                    horizontal-stretch: 1;
-                    vertical-stretch: 0;
-                }
-            }
+            LegendLine { parts: MapPanel.legend; }
+            if MapPanel.legend-2.length > 0: LegendLine { parts: MapPanel.legend-2; }
         }
         if MapPanel.rule != "": HorizontalLayout {
             spacing: 8px;

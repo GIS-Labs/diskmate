@@ -505,7 +505,7 @@ export component OverviewPage inherits Rectangle {
                                 color: Theme.text;
                             }
                             Text {
-                                text: root.alert-on ? @tr("When C: has less than {} GB free, the tray shows a Windows notification. Free space is read every 10 minutes; nothing is scanned.", root.threshold)
+                                text: root.alert-on ? @tr("Under {} GB free on C:, you get a Windows notification. Only the free space is read, every 10 minutes.", root.threshold)
                                     : @tr("Turn it on to get a Windows notification before C: fills up.");
                                 font-size: Theme.caption;
                                 color: Theme.text-2;

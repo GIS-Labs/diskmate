@@ -431,7 +431,7 @@ fn show(w: &AppWindow) {
                                 format!("scanned {}", when::day_time(ms, now, lang))
                             }
                             (None, DriveKind::Removable, _) => {
-                                t(lang, "默认不扫描", "not scanned by default")
+                                t(lang, "默认不扫描", "not auto-scanned")
                             }
                             (None, _, _) => t(lang, "未扫描", "not scanned"),
                         }
