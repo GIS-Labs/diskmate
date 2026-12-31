@@ -137,13 +137,16 @@ export component Spinner inherits Rectangle {
 
 export component CheckMark inherits Rectangle {
     in property <bool> checked;
+    // Some of what it stands for is ticked: a dash instead of the tick.
+    in property <bool> partial;
     in property <bool> enabled: true;
     callback clicked();
+    property <bool> filled: root.checked || root.partial;
     width: 18px;
     height: 18px;
     border-radius: 5px;
-    background: root.checked ? Theme.accent : touch.has-hover && root.enabled ? Theme.hover : transparent;
-    border-width: root.checked ? 0 : 1px;
+    background: root.filled ? Theme.accent : touch.has-hover && root.enabled ? Theme.hover : transparent;
+    border-width: root.filled ? 0 : 1px;
     border-color: Theme.stroke-strong;
     opacity: root.enabled ? 1 : 0.45;
     animate background { duration: 100ms; }
@@ -152,6 +155,12 @@ export component CheckMark inherits Rectangle {
         colorize: Theme.on-accent;
         width: 14px;
         height: 14px;
+    }
+    if root.partial && !root.checked: Rectangle {
+        width: 10px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.on-accent;
     }
     touch := TouchArea {
         // A bigger target than the box itself.

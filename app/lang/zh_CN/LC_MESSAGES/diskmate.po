@@ -793,6 +793,9 @@ msgstr "选中项"
 msgid "Selected to free"
 msgstr "已选可释放"
 
+msgid "Selected {}/{}"
+msgstr "已选 {}/{}"
+
 msgid "Settings"
 msgstr "设置"
 

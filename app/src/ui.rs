@@ -24,7 +24,8 @@ use crate::component_store::Unavailable;
 use crate::config::{self, Store};
 use crate::exec::{self, t, Task};
 use crate::findings::{
-    format_bytes, shown_path, split_bytes, ActionKind, Category, Finding, Group, Reclaim,
+    format_bytes, select_all, select_all_count, shown_path, split_bytes, ActionKind, Category,
+    Finding, Group, Reclaim,
 };
 use crate::low_space;
 use crate::overview::{self, Plan};
@@ -444,6 +445,19 @@ fn install_clean(window: &AppWindow, state: &Shared) {
         if !f.selected && f.group == Group::Confirm {
             f.confirmed = false;
         }
+        refresh_results(&w, &mut st);
+    });
+
+    let weak = window.as_weak();
+    let s = state.clone();
+    window.on_toggle_safe(move || {
+        let Some(w) = weak.upgrade() else { return };
+        let mut st = lock(&s);
+        if st.busy {
+            return;
+        }
+        let shown = shown_safe(&st);
+        select_all(&mut st.findings, &shown);
         refresh_results(&w, &mut st);
     });
 
@@ -1468,6 +1482,16 @@ fn grouped(st: &State) -> Vec<(i32, Vec<usize>)> {
     groups
 }
 
+/// The findings listed under "safe to clean" with the current search,
+/// filters and sort; none when the list is sorted by category.
+fn shown_safe(st: &State) -> Vec<usize> {
+    grouped(st)
+        .into_iter()
+        .find(|(header, _)| *header == ui_group(Group::Safe))
+        .map(|(_, items)| items)
+        .unwrap_or_default()
+}
+
 /// Rough height of an expanded row's details, for keyboard scrolling.
 fn details_height(f: &Finding) -> f32 {
     let rows = f.paths.len().min(8) as f32;
@@ -1488,9 +1512,13 @@ fn refresh_results(w: &AppWindow, st: &mut State) {
     let mut rows = Vec::new();
     let mut top = 0.0f32;
     let mut cleaned_count = 0;
+    let mut safe = (0, 0);
     for (header, items) in grouped(st) {
         if header == CLEANED_GROUP {
             cleaned_count = items.len();
+        }
+        if header == ui_group(Group::Safe) {
+            safe = select_all_count(&st.findings, &items);
         }
         let folded = header == CLEANED_GROUP && !st.cleaned_open;
         for (n, &i) in items.iter().enumerate() {
@@ -1541,6 +1569,8 @@ fn refresh_results(w: &AppWindow, st: &mut State) {
     };
     w.set_cursor(cursor);
     w.set_cleaned_count(i32::try_from(cleaned_count).unwrap_or(0));
+    w.set_safe_ticked(i32::try_from(safe.0).unwrap_or(0));
+    w.set_safe_total(i32::try_from(safe.1).unwrap_or(0));
     w.set_any_results(!st.findings.is_empty());
     w.set_filtered(filtered(st));
     let safe_left = st.findings.iter().any(|f| {

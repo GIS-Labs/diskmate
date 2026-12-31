@@ -356,6 +356,45 @@ impl Finding {
     }
 }
 
+/// Whether the select-all box of the "safe to clean" group ticks it: a safe
+/// item left to clean that its own check box can tick without opening its
+/// details. Items that need administrator rights count too; cleaning asks
+/// for them once, as usual.
+pub fn select_all_ticks(f: &Finding) -> bool {
+    f.group == Group::Safe
+        && f.actionable
+        && !f.cleaned()
+        && !matches!(f.kind, ActionKind::Migrate | ActionKind::None)
+        && !(f.kind.per_path() && f.chosen_paths().is_empty())
+}
+
+/// How many of the shown findings `shown` the select-all box covers, and
+/// how many of those are ticked: `(ticked, total)`.
+pub fn select_all_count(findings: &[Finding], shown: &[usize]) -> (usize, usize) {
+    shown
+        .iter()
+        .filter_map(|&i| findings.get(i))
+        .filter(|f| select_all_ticks(f))
+        .fold((0, 0), |(ticked, total), f| {
+            (ticked + usize::from(f.selected), total + 1)
+        })
+}
+
+/// Clicks the select-all box: ticks every shown finding it covers, or
+/// unticks them all when all are ticked already. Findings that are not
+/// shown keep their ticks.
+pub fn select_all(findings: &mut [Finding], shown: &[usize]) {
+    let (ticked, total) = select_all_count(findings, shown);
+    let tick = ticked < total;
+    for &i in shown {
+        if let Some(f) = findings.get_mut(i) {
+            if select_all_ticks(f) {
+                f.selected = tick;
+            }
+        }
+    }
+}
+
 /// A path as shown to the user: with `\` separators, as Windows shows it.
 pub fn shown_path(path: &Path) -> String {
     path.display().to_string().replace('/', "\\")
@@ -829,5 +868,108 @@ en = "explain"
         for (i, category) in Category::ALL.into_iter().enumerate() {
             assert_eq!(category.index(), i);
         }
+    }
+
+    /// An unticked delete finding of `group` with one ticked path.
+    fn item(id: &str, group: Group) -> Finding {
+        let risk = match group {
+            Group::Safe => "safe",
+            Group::Confirm => "confirm",
+            Group::Migrate => "migrate",
+        };
+        Finding {
+            rule: rule(id, "system", risk, DELETE, &[Path::new("C:/x")]),
+            group,
+            kind: ActionKind::Delete,
+            paths: vec![FoundPath {
+                path: PathBuf::from("C:/x"),
+                size: Some(10),
+                blocked: false,
+                checked: true,
+            }],
+            total: 10,
+            reclaim: Reclaim::Measured,
+            actionable: true,
+            selected: false,
+            confirmed: false,
+            last_run: None,
+        }
+    }
+
+    fn ticks(findings: &[Finding]) -> Vec<bool> {
+        findings.iter().map(|f| f.selected).collect()
+    }
+
+    #[test]
+    fn select_all_ticks_then_unticks_the_safe_items() {
+        let mut findings = vec![
+            item("a", Group::Safe),
+            item("b", Group::Safe),
+            item("c", Group::Confirm),
+        ];
+        let shown = [0, 1, 2];
+        assert_eq!(select_all_count(&findings, &shown), (0, 2));
+
+        select_all(&mut findings, &shown);
+        assert_eq!(ticks(&findings), vec![true, true, false]);
+        assert_eq!(select_all_count(&findings, &shown), (2, 2));
+
+        select_all(&mut findings, &shown);
+        assert_eq!(ticks(&findings), vec![false, false, false]);
+        assert_eq!(select_all_count(&findings, &shown), (0, 2));
+    }
+
+    #[test]
+    fn select_all_from_partly_ticked_ticks_everything() {
+        let mut findings = vec![item("a", Group::Safe), item("b", Group::Safe)];
+        findings[1].selected = true;
+        assert_eq!(select_all_count(&findings, &[0, 1]), (1, 2));
+
+        select_all(&mut findings, &[0, 1]);
+        assert_eq!(ticks(&findings), vec![true, true]);
+    }
+
+    #[test]
+    fn select_all_only_touches_shown_items() {
+        let mut findings = vec![
+            item("a", Group::Safe),
+            item("b", Group::Safe),
+            item("c", Group::Safe),
+        ];
+        findings[2].selected = true;
+        // A search hides `b`.
+        let shown = [0, 2];
+        assert_eq!(select_all_count(&findings, &shown), (1, 2));
+
+        select_all(&mut findings, &shown);
+        assert_eq!(ticks(&findings), vec![true, false, true]);
+        assert_eq!(select_all_count(&findings, &shown), (2, 2));
+
+        select_all(&mut findings, &shown);
+        assert_eq!(ticks(&findings), vec![false, false, false]);
+    }
+
+    #[test]
+    fn select_all_includes_admin_items_and_skips_what_cannot_be_ticked() {
+        let mut admin = item("admin", Group::Safe);
+        admin.rule.admin = true;
+        let mut cleaned = item("cleaned", Group::Safe);
+        cleaned.last_run = Some(LastRun {
+            status: Status::Done,
+            removed: 10,
+            message: String::new(),
+        });
+        cleaned.paths[0].size = Some(0);
+        assert!(cleaned.cleaned());
+        let mut unticked_paths = item("unticked", Group::Safe);
+        unticked_paths.paths[0].checked = false;
+        let mut info = item("info", Group::Safe);
+        info.actionable = false;
+        let mut findings = vec![admin, cleaned, unticked_paths, info];
+        let shown = [0, 1, 2, 3];
+        assert_eq!(select_all_count(&findings, &shown), (0, 1));
+
+        select_all(&mut findings, &shown);
+        assert_eq!(ticks(&findings), vec![true, false, false, false]);
     }
 }
